@@ -1,19 +1,23 @@
 //! Remove the bytes of a path from the private commits with `gos v purge`.
 //!
-//! `purge files PATH... [--branch NAME] [--dry-run | --yes]` removes every version of
-//! each path from the private commits that name it, and keeps each commit and its
-//! hash. Without `--yes` it prints the plan and changes nothing. `--dry-run` then exits
-//! 0, and a purge with neither flag exits 1. `purge list` prints the record of the
-//! purges, and `purge --finish` ends a wipe that another process blocked. Each form
-//! takes `--repository REPO`, or else the repository of the working copy of the
-//! current folder. Each PATH is a path from the root of the working copy, as
+//! `purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes]`
+//! removes every version of each path from the private commits that name it, and keeps
+//! each commit and its hash. Without `--branch` or `--compartment`, the commits that
+//! name a path must all be of one part, the code or one compartment. `--compartment NAME`
+//! names a part, `main` for the code, and may be given once for each part.
+//!
+//! Without `--yes` it prints the plan and changes nothing. `--dry-run` then exits 0, and a
+//! purge with neither flag exits 1. `purge list` prints the record of the purges, and
+//! `purge --finish` ends a wipe that another process blocked. Each form takes
+//! `--repository REPO`, or else the repository of the working copy of the current
+//! folder. Each PATH is a path from the root of the working copy, as
 //! `purge list` prints it.
 //!
 //! ## Recommendations
 //! The section "Remove a path from the private commits" of `docs/cli.md` is the guide,
 //! with a walk in `docs/vcs.md` and `docs/tutorial.md`. Change a message here together
 //! with those pages and their tests, and keep the usage in step with the help table.
-use crate::storage::{LocalOwnerRepository, PurgeOutcome, PurgeRequest};
+use crate::storage::{LocalOwnerRepository, PurgeOutcome, PurgeRequest, PurgeScope};
 use crate::vcs_open::Access;
 use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 
@@ -21,7 +25,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 type Error = Box<dyn std::error::Error>;
 
 /// The usage of `purge`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs purge files PATH... [--branch NAME] [--dry-run | --yes] [--repository REPO]\n       gossil vcs purge list [--repository REPO]\n       gossil vcs purge --finish [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes] [--repository REPO]\n       gossil vcs purge list [--repository REPO]\n       gossil vcs purge --finish [--repository REPO]";
 
 /// The message of a purge whose wipe a reader of another process blocked.
 pub(crate) const BLOCKED: &str = "purged, but the WAL still holds old pages; close the other gos processes and run gos v purge --finish";
@@ -53,8 +57,10 @@ enum Request {
         repository: Option<PathBuf>,
         /// The paths.
         paths: Vec<String>,
-        /// The one branch, or `None` for every private branch.
+        /// The one branch of `--branch`, or `None`.
         branch: Option<String>,
+        /// The name of each part of `--compartment`, in the order given.
+        compartments: Vec<String>,
         /// What to do.
         mode: Mode,
     },
@@ -92,7 +98,8 @@ fn value(args: &mut std::slice::Iter<'_, OsString>, name: &str) -> Result<String
 /// The request, or `None` for `--help`.
 /// # Errors
 /// Refuses a missing or unknown form, an unknown or repeated option, `--dry-run` with
-/// `--yes`, `files` with no PATH, and an argument that is not UTF-8.
+/// `--yes`, `--branch` with `--compartment`, `files` with no PATH, and an argument that
+/// is not UTF-8.
 fn request(args: &[OsString]) -> Result<Option<Request>, Error> {
     let mut args = args.iter();
     let form = match args.next().and_then(|arg| arg.to_str()) {
@@ -101,6 +108,7 @@ fn request(args: &[OsString]) -> Result<Option<Request>, Error> {
         _ => return Err(USAGE.into()),
     };
     let (mut repository, mut branch, mut paths) = (None, None, Vec::new());
+    let mut compartments = Vec::new();
     let (mut dry, mut yes) = (false, false);
     while let Some(arg) = args.next() {
         let text = arg.to_str().ok_or("purge arguments must be UTF-8")?;
@@ -111,6 +119,16 @@ fn request(args: &[OsString]) -> Result<Option<Request>, Error> {
             }
             "--branch" if form == "files" && branch.is_none() => {
                 branch = Some(value(&mut args, "--branch")?);
+            }
+            "--compartment" if form == "files" => {
+                compartments.push(value(&mut args, "--compartment")?);
+            }
+            _ if form == "files" && text.starts_with("--compartment=") => {
+                let name = &text["--compartment=".len()..];
+                if name.is_empty() {
+                    return Err(format!("--compartment requires a value\n{USAGE}").into());
+                }
+                compartments.push(name.to_owned());
             }
             "--dry-run" | "-n" if form == "files" && !dry => dry = true,
             "--yes" if form == "files" && !yes => yes = true,
@@ -128,6 +146,11 @@ fn request(args: &[OsString]) -> Result<Option<Request>, Error> {
             if paths.is_empty() {
                 return Err(format!("purge files needs at least one PATH\n{USAGE}").into());
             }
+            if branch.is_some() && !compartments.is_empty() {
+                return Err(
+                    format!("purge takes --branch or --compartment, not both\n{USAGE}").into(),
+                );
+            }
             let mode = if yes {
                 Mode::Yes
             } else if dry {
@@ -139,6 +162,7 @@ fn request(args: &[OsString]) -> Result<Option<Request>, Error> {
                 repository,
                 paths,
                 branch,
+                compartments,
                 mode,
             }
         }
@@ -156,10 +180,11 @@ fn plan_text(outcome: &PurgeOutcome, done: bool) -> String {
     for plan in &outcome.plans {
         let verb = if done { "removed" } else { "would remove" };
         text.push_str(&format!(
-            "purge {}: {verb} {} versions from {} private commits, which keep their hashes\n",
+            "purge {}: {verb} {} versions from {} private commits{}, which keep their hashes\n",
             plan.path,
             plan.hashes.len(),
-            plan.commits.len()
+            plan.commits.len(),
+            parts(plan)
         ));
         for hash in &plan.hashes {
             text.push_str(&format!("  version {hash}\n"));
@@ -176,6 +201,29 @@ fn plan_text(outcome: &PurgeOutcome, done: bool) -> String {
     text.push_str(BACKUPS);
     text.push('\n');
     text
+}
+
+/// Name the compartments of a plan, after the count of its commits.
+/// # Arguments
+/// * `plan` - The plan of one path.
+/// # Returns
+/// Nothing for the code alone, or a text such as ` of the compartment agent` or
+/// ` of the code and the compartment agent`.
+fn parts(plan: &crate::storage::PurgePlan) -> String {
+    if plan.compartments.is_empty() {
+        return String::new();
+    }
+    let mut names: Vec<String> = plan
+        .code
+        .then(|| "the code".to_owned())
+        .into_iter()
+        .collect();
+    names.extend(
+        plan.compartments
+            .iter()
+            .map(|name| format!("the compartment {name}")),
+    );
+    format!(" of {}", names.join(" and "))
 }
 
 /// Give the message of the wipe after a committed purge.
@@ -277,6 +325,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
         Request::Files {
             paths,
             branch,
+            compartments,
             mode,
             ..
         } => {
@@ -285,8 +334,12 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
             // the purge is done, and the wipe after it never runs the purge again.
             let (mut owner, outcome) = runtime.block_on(crate::vcs_open::retry_locked(
                 || {
-                    let (repository, paths, branch) =
-                        (repository.clone(), paths.clone(), branch.clone());
+                    let (repository, paths, branch, compartments) = (
+                        repository.clone(),
+                        paths.clone(),
+                        branch.clone(),
+                        compartments.clone(),
+                    );
                     async move {
                         // A plan only reads. A purge tries an unfinished wipe first, as each
                         // write does, and runs its own wipe after its write.
@@ -294,9 +347,15 @@ pub(crate) fn run(args: &[OsString]) -> Result<ExitCode, Error> {
                         let mut owner =
                             crate::vcs_open::open_owner(&repository, limits, access).await?;
                         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+                        let compartments: Vec<&str> =
+                            compartments.iter().map(String::as_str).collect();
                         let request = PurgeRequest {
                             paths: &paths,
-                            branch: branch.as_deref(),
+                            scope: match (branch.as_deref(), compartments.is_empty()) {
+                                (Some(branch), _) => PurgeScope::Branch(branch),
+                                (None, true) => PurgeScope::Alone,
+                                (None, false) => PurgeScope::Parts(&compartments),
+                            },
                             apply,
                         };
                         let outcome = owner
@@ -351,7 +410,27 @@ mod tests {
                 repository: None,
                 paths: vec!["a".into(), "b".into()],
                 branch: Some("x".into()),
+                compartments: Vec::new(),
                 mode: Mode::Yes,
+            }
+        );
+        assert_eq!(
+            request(&args(&[
+                "files",
+                "a",
+                "--compartment",
+                "agent",
+                "--compartment=main",
+                "-n"
+            ]))
+            .unwrap()
+            .unwrap(),
+            Request::Files {
+                repository: None,
+                paths: vec!["a".into()],
+                branch: None,
+                compartments: vec!["agent".into(), "main".into()],
+                mode: Mode::DryRun,
             }
         );
         assert_eq!(
@@ -362,6 +441,7 @@ mod tests {
                 repository: Some(PathBuf::from("r")),
                 paths: vec!["a".into()],
                 branch: None,
+                compartments: Vec::new(),
                 mode: Mode::DryRun,
             }
         );
@@ -397,6 +477,10 @@ mod tests {
             &["list", "--yes"],
             &["--finish", "--branch", "x"],
             &["files", "a", "--frob"],
+            &["files", "a", "--compartment"],
+            &["files", "a", "--compartment="],
+            &["files", "a", "--compartment", "k", "--branch", "x"],
+            &["list", "--compartment", "k"],
         ] {
             assert!(request(&args(bad)).is_err(), "{bad:?}");
         }
@@ -411,6 +495,8 @@ mod tests {
                 hashes: vec!["h".into()],
                 commits: vec!["c".into()],
                 empty: Some("e".into()),
+                compartments: Vec::new(),
+                code: true,
             }],
         };
         let text = plan_text(&outcome, false);
@@ -419,6 +505,11 @@ mod tests {
         assert!(text.contains("  keeps the empty version e, which holds no byte\n"));
         assert!(text.ends_with(&format!("{BACKUPS}\n")));
         assert!(plan_text(&outcome, true).contains("removed 1 versions"));
+        let mut both = outcome.plans[0].clone();
+        both.compartments = vec!["agent".into()];
+        assert_eq!(parts(&both), " of the code and the compartment agent");
+        both.code = false;
+        assert_eq!(parts(&both), " of the compartment agent");
     }
 
     /// A committed purge stays committed. A blocked wipe and a failed wipe each exit 1

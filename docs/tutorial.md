@@ -941,6 +941,46 @@ version, the time of the purge and the path. A backup made before the purge stil
 change the token in any case. The [command reference](cli.md#remove-a-path-from-the-private-commits)
 gives the refusals and the limits of a purge.
 
+The purge of a working file of a compartment needs no private branch, because each check-in of a
+compartment is private. The tip of the compartment must not hold the path, so commit its removal first.
+`gos v rm` keeps the working file. A pattern of the compartment still matches it, so a later
+`gos v add` would track it again. Delete the working file too:
+
+```text
+$ printf 'API_TOKEN=sk-live-5678\n' > .agents/token.txt
+$ gos v add --path .agents/token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
+A	".agents/token.txt"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --compartment agent --comment "Save the token of the agent" --date-override 2026-12-01T09:16:30
+Recorded private check-in of the compartment agent: 6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
+User: me (from USER)
+$ gos v rm --path .agents/token.txt
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
+D	".agents/token.txt"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ rm .agents/token.txt
+$ gos v commit --compartment agent --comment "Drop the token of the agent" --date-override 2026-12-01T09:16:40
+Recorded private check-in of the compartment agent: c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+User: me (from USER)
+$ gos v purge files .agents/token.txt --yes
+purge .agents/token.txt: removed 1 versions from 1 private commits of the compartment agent, which keep their hashes
+  version 3d7b1f5a9c2e6d0b4f8a3c7e1b5d9f2a6c0e4b8d3f7a1c5e9b2d6f0a4c8e3b7d
+  commit  6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
+Each backup made before the purge still holds these bytes; gos v purge does not reach it.
+```
+
+The first line of the output names the compartment. When the private commits of the code and of a compartment both name a
+path, the purge refuses and names both parts. Then give `--compartment NAME` for each part to purge,
+with `main` for the code. The purge also refuses while another working copy shows the path, and names
+the command to run there.
+
 ## Keep the code in Git
 
 Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
@@ -1029,14 +1069,14 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 15 tables compared
+verified: 16 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 14 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
-three of `trunk`, the two of the shared branch `docs` and the two of the compartment `agent`. The two check-ins of `agent` keep their
-hashes after the purge, and the proof accepts the purged token. The count leaves out the empty
+The 16 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
+three of `trunk`, the two of the shared branch `docs` and the four of the compartment `agent`. The two check-ins of the branch `agent`
+and the four of the compartment keep their hashes after the purges, and the proof accepts both purged tokens. The count leaves out the empty
 check-in of `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
 ## Back up the repository
@@ -1112,7 +1152,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 14 check-ins, 3 issues, 15 tables compared
+verified: 16 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of

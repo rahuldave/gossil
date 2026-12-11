@@ -794,6 +794,13 @@ of the version and the fixed comment `gossil purge`. A `fossil clone`, a `fossil
 all` and a `fossil configuration pull shun` copy these rows, so a public clone gets the hash, but not
 the path. The path stays only in the Gossil table `g_purged`, which no stock command sends.
 
+Purge a working file of a compartment the same way. The purge takes it from the check-ins of the
+compartment, which are all private. First commit its removal with `gos v rm --path PATH` and
+`gos v commit --compartment NAME`. Then delete the working file, because a pattern of the compartment
+still matches it. When private commits of the code and of a compartment both name a path, the purge
+refuses and names both parts. Then give `--compartment NAME` for each part to purge, with `main` for
+the code.
+
 The [command reference](cli.md#remove-a-path-from-the-private-commits) gives the refusals and
 the rest of the rules.
 

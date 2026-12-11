@@ -155,6 +155,22 @@ const CASES: &[Case] = &[
         status: 1,
         edit: false,
     },
+    // The part of a compartment purge is chosen after the open, as a read.
+    Case {
+        args: &[
+            "v",
+            "purge",
+            "files",
+            "a.txt",
+            "--compartment",
+            "main",
+            "--dry-run",
+        ],
+        dir: "root",
+        kind: Kind::Read,
+        status: 1,
+        edit: false,
+    },
     // The public version of a.txt is refused after the open.
     Case {
         args: &["v", "purge", "files", "a.txt", "--yes"],

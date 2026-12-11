@@ -1,12 +1,17 @@
 //! Remove every version of one path from the private commits, for `gos v purge`.
 //!
 //! A purge keeps each commit and its hash, and removes the bytes of the path, as slice
-//! 1 of the purge amendment of the specification says.
+//! 1 of the purge amendment of the specification says. It takes the private commits of
+//! one part of the history, or of each part that `--compartment` names. A part is the
+//! code or one native compartment, whose check-ins C are on the branch
+//! `gossil-compartment/ID`.
+//!
 //! [`LocalOwnerRepository::purge_files`] works in one write transaction with
 //! `PRAGMA secure_delete=ON`. It stores in full each kept artifact whose delta source it
 //! removes, and deletes each removed blob and its rows. It sets `fid` and `pid` to 0 in
 //! each `mlink` row that named one, as a stock `fossil rebuild` of a shunned hash does,
-//! and writes one row of `shun` and one of `g_purged` for each hash. It clears the saved undo state that names the path, and
+//! and writes one row of `shun` and one of `g_purged` for each hash. It clears each saved
+//! undo state that holds a removed version or names a commit that the purge takes, and
 //! writes the config row [`UNWIPED`]. After the commit,
 //! [`LocalOwnerRepository::finish_purge`] runs `VACUUM` and empties the WAL, and then
 //! deletes the row.
@@ -24,7 +29,7 @@
 use super::recorded_history::{RecordedCommit, bounded_rows, bounded_scalar};
 use super::tracking::{TrackingLimits, capture};
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError, Value};
-use crate::storage::{WriteTransaction, content::Budget};
+use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The config row that a purge writes in its transaction, and deletes when the wipe of
@@ -52,11 +57,51 @@ const ROWS: usize = 1 << 24;
 pub struct PurgeRequest<'a> {
     /// Each exact path, relative to the root of the working copy.
     pub paths: &'a [&'a str],
-    /// The one private branch to purge, or `None` for every private branch.
-    pub branch: Option<&'a str>,
+    /// The commits that the purge takes.
+    pub scope: PurgeScope<'a>,
     /// True to remove the bytes, false to print the plan and change nothing.
     pub apply: bool,
 }
+
+/// The commits that one purge takes, as the options of `gos v purge files` give them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PurgeScope<'a> {
+    /// The one part whose private commits name each path.
+    Alone,
+    /// The one private branch of the code with this name.
+    Branch(&'a str),
+    /// The name of each part, `main` for the code or the name of a native compartment.
+    Parts(&'a [&'a str]),
+}
+
+/// One part of the history, which is the code, as `None`, or the registry ID of one native
+/// compartment, whose check-ins C are on the branch `gossil-compartment/ID`.
+type Part = Option<String>;
+
+/// The commits that one purge selects.
+#[derive(Clone, Debug)]
+enum Selection {
+    /// The private commits of the one part whose commits name each path.
+    Alone,
+    /// The private commits of one branch of the code.
+    Branch(String),
+    /// The private commits of each named part.
+    Parts(BTreeSet<Part>),
+}
+
+/// The check that no working copy shows a path that a purge removes.
+struct ShownCheck {
+    /// The path.
+    path: String,
+    /// The hash of each selected commit that names the path.
+    chosen: BTreeSet<String>,
+    /// The parts that the purge selects for the path.
+    parts: BTreeSet<Part>,
+}
+
+/// The result of [`WriteTransaction::plan_purge`], with the versions to remove, the plan
+/// of each path and the checks of the working copies.
+type Planned = (Removed, Vec<PurgePlan>, Vec<ShownCheck>);
 
 /// What a purge of one path removes, or would remove.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +116,11 @@ pub struct PurgePlan {
     /// The hash of the empty version of the path, when a selected commit holds one.
     /// The purge keeps it, because it holds no byte and every empty file shares it.
     pub empty: Option<String>,
+    /// The name of each compartment whose check-ins the purge takes the path from, in
+    /// name order. Empty when it takes the path from the code only.
+    pub compartments: Vec<String>,
+    /// True when the purge takes the path from a private commit of the code.
+    pub code: bool,
 }
 
 /// What a purge did, or would do.
@@ -114,6 +164,63 @@ struct Checkin {
     branch: String,
     /// True when the check-in is a leaf.
     leaf: bool,
+    /// The part of the check-in.
+    part: Part,
+}
+
+/// Give the part of a check-in by its branch.
+/// # Arguments
+/// * `branch` - The value of its `branch` tag.
+/// # Returns
+/// The registry ID of the compartment of a branch `gossil-compartment/ID`, or `None`
+/// for a branch of the code.
+fn part_of(branch: &str) -> Part {
+    branch
+        .strip_prefix(super::compartment_branch::PREFIX)
+        .map(str::to_owned)
+}
+
+/// Name one part in a message.
+/// # Arguments
+/// * `part` - The part.
+/// * `names` - The name of each native compartment, by registry ID.
+/// # Returns
+/// `the code`, or `the compartment NAME`.
+fn part_label(part: &Part, names: &BTreeMap<String, String>) -> String {
+    match part {
+        None => "the code".to_owned(),
+        Some(id) => format!(
+            "the compartment {}",
+            names.get(id).map_or(id.as_str(), String::as_str)
+        ),
+    }
+}
+
+/// Give the value of `--compartment` that names one part.
+/// # Arguments
+/// * `part` - The part.
+/// * `names` - The name of each native compartment, by registry ID.
+/// # Returns
+/// `main`, or the name of the compartment.
+fn part_option(part: &Part, names: &BTreeMap<String, String>) -> String {
+    match part {
+        None => "main".to_owned(),
+        Some(id) => names.get(id).cloned().unwrap_or_else(|| id.clone()),
+    }
+}
+
+/// Name several parts in a message, joined by `and`.
+/// # Arguments
+/// * `parts` - The parts.
+/// * `names` - The name of each native compartment, by registry ID.
+/// # Returns
+/// The text, such as `the code and the compartment agent`.
+fn parts_label(parts: &BTreeSet<Part>, names: &BTreeMap<String, String>) -> String {
+    parts
+        .iter()
+        .map(|part| part_label(part, names))
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// Give the refusal of an F card whose file has no row and no purge of the same path.
@@ -476,10 +583,12 @@ impl WriteTransaction<'_> {
             let commit = self
                 .recorded_version(principal, &hash, limits, work, parse)
                 .await?;
+            let branch = text(branch, "branch")?;
             checkins.push(Checkin {
                 commit,
                 private: integer(private, "private flag")? != 0,
-                branch: text(branch, "branch")?,
+                part: part_of(&branch),
+                branch,
                 leaf: integer(leaf, "leaf flag")? != 0,
             });
         }
@@ -494,23 +603,26 @@ impl WriteTransaction<'_> {
     /// also holds it. The empty version is never removed.
     /// # Arguments
     /// * `paths` - The paths.
-    /// * `branch` - The one branch, or `None` for every private branch.
+    /// * `selection` - The commits that the purge selects.
+    /// * `names` - The name of each native compartment, by registry ID.
     /// * `checkins` - Every check-in, from [`Self::purge_checkins`].
     /// * `work` - The operation ledger.
     /// # Returns
-    /// The versions to remove, and the plan of each path.
+    /// The versions to remove, the plan of each path, and the check of the working
+    /// copies of each path, which [`Self::refuse_shown`] runs.
     /// # Errors
-    /// Refuses a path that no private commit names, a path with no bytes left, an open
+    /// Refuses a path that no selected private commit names, a path that private commits
+    /// of two parts name when no part is given, a path with no bytes left, an open
     /// update journal, public bytes and a tip that holds a path. Also refuses bytes that
-    /// a commit or a path outside the selection holds, a working copy that shows a path,
-    /// and SQL failures.
+    /// a commit or a path outside the selection holds, and SQL failures.
     async fn plan_purge(
         &mut self,
         paths: &[&str],
-        branch: Option<&str>,
+        selection: &Selection,
+        names: &BTreeMap<String, String>,
         checkins: &[Checkin],
         work: &mut Budget,
-    ) -> Result<(Removed, Vec<PurgePlan>), StorageError> {
+    ) -> Result<Planned, StorageError> {
         // An open update journal holds the hashes of the files that it moves.
         let journal = bounded_rows(
             self,
@@ -529,32 +641,75 @@ impl WriteTransaction<'_> {
         }
         let mut removed = Removed::new();
         // Each pair of a selected commit and a path that the purge takes from it.
-        let mut selection: BTreeSet<(&str, &str)> = BTreeSet::new();
+        let mut selection_pairs: BTreeSet<(&str, &str)> = BTreeSet::new();
+        // The parts that the purge selects for some path.
+        let mut selected_parts: BTreeSet<Part> = BTreeSet::new();
         let mut plans = Vec::with_capacity(paths.len());
-        let mut chosen_of = Vec::with_capacity(paths.len());
+        let mut checks = Vec::with_capacity(paths.len());
         for &path in paths {
-            let names =
+            let names_path =
                 |checkin: &Checkin| checkin.commit.files.iter().any(|file| file.path == path);
+            let public = checkins
+                .iter()
+                .find(|checkin| !checkin.private && names_path(checkin));
+            // The parts whose commits name the path. A public commit is a commit of the
+            // code.
+            let holders: BTreeSet<Part> = checkins
+                .iter()
+                .filter(|checkin| names_path(checkin))
+                .map(|checkin| {
+                    if checkin.private {
+                        checkin.part.clone()
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let parts: BTreeSet<Part> = match selection {
+                Selection::Alone => {
+                    if holders.len() > 1 {
+                        return Err(StorageError::state(format!(
+                            "purge refuses: commits of more than one part name {path}: {}. Give --compartment for each part to purge, with main for the code, such as {}",
+                            parts_label(&holders, names),
+                            holders
+                                .iter()
+                                .map(|part| format!("--compartment {}", part_option(part, names)))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        )));
+                    }
+                    holders.clone()
+                }
+                Selection::Branch(_) => [None].into(),
+                Selection::Parts(parts) => parts.clone(),
+            };
             let selected: Vec<&Checkin> = checkins
                 .iter()
                 .filter(|checkin| {
                     checkin.private
-                        && names(checkin)
-                        && branch.is_none_or(|branch| checkin.branch == branch)
+                        && names_path(checkin)
+                        && parts.contains(&checkin.part)
+                        && match selection {
+                            Selection::Branch(branch) => &checkin.branch == branch,
+                            _ => true,
+                        }
                 })
                 .collect();
             if selected.is_empty() {
-                return Err(StorageError::state(match branch {
-                    Some(branch) => format!(
+                return Err(StorageError::state(match selection {
+                    Selection::Branch(branch) => format!(
                         "purge refuses: no private commit of the branch {branch} names {path}"
                     ),
-                    None => format!("purge refuses: no private commit names {path}"),
+                    Selection::Parts(parts) => format!(
+                        "purge refuses: no private commit of {} names {path}",
+                        parts_label(parts, names)
+                    ),
+                    Selection::Alone => format!("purge refuses: no private commit names {path}"),
                 }));
             }
-            // The bytes are public: a public commit names the path.
-            if let Some(checkin) = checkins
-                .iter()
-                .find(|checkin| !checkin.private && names(checkin))
+            // The bytes are public: a public commit of the selected code names the path.
+            if parts.contains(&None)
+                && let Some(checkin) = public
             {
                 return Err(StorageError::state(format!(
                     "purge refuses: the bytes are public, because the public commit {} names {path}; this slice purges only private commits",
@@ -563,15 +718,24 @@ impl WriteTransaction<'_> {
             }
             // The tip of a selected branch still holds the path.
             if let Some(checkin) = selected.iter().find(|checkin| checkin.leaf) {
-                return Err(StorageError::state(format!(
-                    "purge refuses: the tip {} of the branch {} still holds {path}; remove it with gos v rm --path {path}, commit, then purge again",
-                    checkin.commit.hash, checkin.branch
-                )));
+                return Err(StorageError::state(match &checkin.part {
+                    Some(_) => {
+                        let name = part_option(&checkin.part, names);
+                        format!(
+                            "purge refuses: the tip {} of the compartment {name} still holds {path}; remove it with gos v rm --path {path} and gos v commit --compartment {name}, delete the working file, since gos v add would track it again, then purge again",
+                            checkin.commit.hash
+                        )
+                    }
+                    None => format!(
+                        "purge refuses: the tip {} of the branch {} still holds {path}; remove it with gos v rm --path {path}, commit, then purge again",
+                        checkin.commit.hash, checkin.branch
+                    ),
+                }));
             }
             let mut hashes: BTreeMap<i64, String> = BTreeMap::new();
             let mut empty = None;
             for checkin in &selected {
-                selection.insert((checkin.commit.hash.as_str(), path));
+                selection_pairs.insert((checkin.commit.hash.as_str(), path));
                 for file in &checkin.commit.files {
                     if file.path != path || file.rid == 0 {
                         continue;
@@ -593,12 +757,25 @@ impl WriteTransaction<'_> {
                     "purge refuses: no version of {path} in the selected commits holds bytes to purge; each one is empty or already purged, as gos v purge list shows"
                 )));
             }
-            chosen_of.push(
-                selected
+            let taken: BTreeSet<Part> = selected
+                .iter()
+                .map(|checkin| checkin.part.clone())
+                .collect();
+            let mut compartments: Vec<String> = taken
+                .iter()
+                .flatten()
+                .map(|id| part_option(&Some(id.clone()), names))
+                .collect();
+            compartments.sort();
+            selected_parts.extend(parts.iter().cloned());
+            checks.push(ShownCheck {
+                path: path.to_owned(),
+                chosen: selected
                     .iter()
-                    .map(|checkin| checkin.commit.hash.as_str())
-                    .collect::<BTreeSet<&str>>(),
-            );
+                    .map(|checkin| checkin.commit.hash.clone())
+                    .collect(),
+                parts,
+            });
             plans.push(PurgePlan {
                 path: path.to_owned(),
                 hashes: hashes.into_values().collect(),
@@ -607,6 +784,8 @@ impl WriteTransaction<'_> {
                     .map(|checkin| checkin.commit.hash.clone())
                     .collect(),
                 empty,
+                compartments,
+                code: taken.contains(&None),
             });
         }
         for (hash, (rid, paths)) in &removed {
@@ -647,11 +826,31 @@ impl WriteTransaction<'_> {
                 let Some((_, paths)) = removed.get(&file.hash) else {
                     continue;
                 };
-                if !selection.contains(&(checkin.commit.hash.as_str(), file.path.as_str())) {
+                if !selection_pairs.contains(&(checkin.commit.hash.as_str(), file.path.as_str())) {
                     let path = paths.iter().next().map_or("", String::as_str);
+                    // A public commit counts as the code.
+                    let part = checkin.part.clone().filter(|_| checkin.private);
+                    let name_it = if paths.contains(&file.path) {
+                        ""
+                    } else {
+                        "name that path in the same purge, and "
+                    };
+                    let advice = if matches!(selection, Selection::Branch(_))
+                        || selected_parts.contains(&part)
+                    {
+                        "name that path in the same purge to remove both".to_owned()
+                    } else {
+                        format!(
+                            "{name_it}give --compartment for each part, --compartment {} included, to remove both",
+                            part_option(&part, names)
+                        )
+                    };
                     return Err(StorageError::state(format!(
-                        "purge refuses: the bytes of {path} at {} are also the file {} of the commit {}, which the purge keeps; name that path in the same purge to remove both",
-                        file.hash, file.path, checkin.commit.hash
+                        "purge refuses: the bytes of {path} at {} are also the file {} of the commit {} of {}, which the purge keeps; {advice}",
+                        file.hash,
+                        file.path,
+                        checkin.commit.hash,
+                        part_label(&part, names)
                     )));
                 }
             }
@@ -672,51 +871,123 @@ impl WriteTransaction<'_> {
                 )));
             }
         }
-        for (&path, chosen) in paths.iter().zip(&chosen_of) {
-            self.refuse_shown(path, chosen, work).await?;
-        }
-        Ok((removed, plans))
+        Ok((removed, plans, checks))
     }
 
-    /// Refuse a purge while a working copy shows the path.
+    /// Refuse a purge while a working copy shows a path that it removes.
+    ///
+    /// A working copy shows the path when its code is at a selected commit, when it
+    /// shows a selected check-in C of a compartment, when it tracks a removed version,
+    /// or when it has a pending add of the path in a selected part. The refusal gives the
+    /// command to run there for each one. `gos v update` takes a compartment to its tip,
+    /// except when the working copy holds it back (the held rule of the take-in). In that
+    /// case the refusal gives the reason, because an update would not move it. The advice
+    /// of `gos v update --compartment NAME` says to copy out each edit that the take-in
+    /// refuses before a revert, because the update replaces the saved state of the revert.
+    /// Each advice to update also says when the working copy has a saved undo state.
     /// # Arguments
-    /// * `path` - The path.
-    /// * `chosen` - The hash of each selected commit.
+    /// * `check` - The path, its selected commits and its parts.
+    /// * `rids` - The RID of each version that the purge removes.
+    /// * `names` - The name of each native compartment, by registry ID.
+    /// * `context` - The owner and the ceilings.
     /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
     /// # Returns
-    /// Success when no working copy tracks the path or shows a selected commit.
+    /// Success when no working copy shows the path.
     /// # Errors
-    /// Lists each such working copy with the command to run there, and SQL failures.
+    /// Lists each such working copy with the command to run there, the refusals of the
+    /// reads, and SQL failures.
     async fn refuse_shown(
         &mut self,
-        path: &str,
-        chosen: &BTreeSet<&str>,
+        check: &ShownCheck,
+        rids: &BTreeSet<i64>,
+        names: &BTreeMap<String, String>,
+        context: (&Principal, AdmissionLimits, TrackingLimits),
         work: &mut Budget,
+        parse: &mut super::ParseWork,
     ) -> Result<(), StorageError> {
+        let (principal, limits, tracking) = context;
+        let path = check.path.as_str();
         let rows = bounded_rows(
             self,
-            "SELECT c.checkout_id,c.root,c.head,EXISTS(SELECT 1 FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1) FROM g_checkout c ORDER BY c.checkout_id",
+            "SELECT c.checkout_id,c.root,c.head,(SELECT v.compartment FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),(SELECT v.rid FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),(SELECT group_concat(s.compartment_id||':'||s.head,' ') FROM g_checkout_compartment s WHERE s.checkout_id=c.checkout_id),EXISTS(SELECT 1 FROM g_vvar u WHERE u.checkout_id=c.checkout_id AND u.name='undo_available') FROM g_checkout c ORDER BY c.checkout_id",
             vec![Value::Text(path.into())],
             ROWS,
-            16384,
+            1 << 20,
             work,
         )
         .await?;
         let mut shown = Vec::new();
         for row in rows {
-            let [id, root, head, tracks] = columns(&row, "purge checkout row invalid")?;
+            let [id, root, head, owner, rid, heads, saved] =
+                columns(&row, "purge checkout row invalid")?;
             let (id, root, head) = (
                 text(id, "checkout ID")?,
                 text(root, "checkout root")?,
                 text(head, "checkout head")?,
             );
-            if integer(tracks, "tracked flag")? == 0 && !chosen.contains(head.as_str()) {
+            let owner: Part = match owner {
+                Value::Null => None,
+                other => Some(text(other, "compartment of a tracked row")?),
+            };
+            let rid = match rid {
+                Value::Null => None,
+                other => Some(integer(other, "RID of a tracked row")?),
+            };
+            let heads = match heads {
+                Value::Null => String::new(),
+                other => text(other, "shown check-ins")?,
+            };
+            // Each compartment whose selected C the working copy shows.
+            let compartments: Vec<&str> = heads
+                .split(' ')
+                .filter_map(|pair| pair.split_once(':'))
+                .filter(|(_, hash)| check.chosen.contains(*hash))
+                .map(|(compartment, _)| compartment)
+                .collect();
+            // An update replaces the saved undo state, so the advice says so first.
+            let saved = integer(saved, "saved undo state")? != 0;
+            let update = |command: String| {
+                if saved {
+                    format!(
+                        "{command}; that working copy has a saved undo state, which the update replaces, so first run gos v undo in {root} if you want that state back"
+                    )
+                } else {
+                    command
+                }
+            };
+            let removed_row = rid.is_some_and(|rid| rids.contains(&rid));
+            let pending = rid == Some(0) && check.parts.contains(&owner);
+            if !check.chosen.contains(&head) && compartments.is_empty() && !removed_row && !pending
+            {
                 continue;
             }
-            let fix = if std::path::Path::new(&root).is_dir() {
-                format!("run gos v update in {root}")
-            } else {
+            let fix = if !std::path::Path::new(&root).is_dir() {
                 format!("its folder {root} is gone, so run gos v close --force for it")
+            } else if let Some(compartment) = compartments.first() {
+                match self
+                    .held_reason(&id, compartment, (principal, limits, tracking), work, parse)
+                    .await?
+                {
+                    Some(reason) => format!(
+                        "gos v update in {root} keeps the compartment {} at an older check-in, because {reason}; close that working copy with gos v close",
+                        part_option(&Some((*compartment).to_owned()), names)
+                    ),
+                    None => {
+                        // Only the compartment moves, so the code keeps its edits. A head that the
+                        // purge takes gets its own advice once the compartment moved.
+                        let name = part_option(&Some((*compartment).to_owned()), names);
+                        update(format!(
+                            "run gos v update --compartment {name} in {root}; when it refuses an edit of a working file that the tip changed too, copy each such edit out of the working copy before you revert it, because that update replaces the saved state of the revert"
+                        ))
+                    }
+                }
+            } else if pending && !check.chosen.contains(&head) {
+                format!(
+                    "it has a pending add of {path}, so run gos v rm --path {path} in {root}, which keeps the working file"
+                )
+            } else {
+                update(format!("run gos v update in {root}"))
             };
             shown.push(format!("  the working copy {id}: {fix}"));
         }
@@ -729,12 +1000,56 @@ impl WriteTransaction<'_> {
         )))
     }
 
+    /// Say why a working copy keeps a compartment at the check-in C that it shows, by the
+    /// held rule of the take-in.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `compartment` - The registry ID of the compartment.
+    /// * `context` - The owner and the ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The reason, or `None` when `gos v update` takes the tip in.
+    /// # Errors
+    /// Refuses rows that the proof refuses, and SQL failures.
+    async fn held_reason(
+        &mut self,
+        checkout: &str,
+        compartment: &str,
+        context: (&Principal, AdmissionLimits, TrackingLimits),
+        work: &mut Budget,
+        parse: &mut super::ParseWork,
+    ) -> Result<Option<String>, StorageError> {
+        let (principal, limits, tracking) = context;
+        let parts = self
+            .validate_compartment_rows(principal, checkout, limits, work, parse)
+            .await?;
+        // Only a compartment that the working copy shows behind its tip can be held.
+        let behind = parts
+            .iter()
+            .filter_map(|part| part.tip.as_ref().map(|tip| (part, tip)))
+            .filter(|(part, tip)| {
+                part.id == compartment
+                    && part.shown.as_ref().map(|commit| &commit.hash) != Some(*tip)
+            });
+        let mut reason = None;
+        for (part, tip) in behind {
+            let tip = self
+                .recorded_version(principal, tip, limits, work, parse)
+                .await?;
+            let code = self.code_paths(checkout, tracking, work).await?;
+            reason = super::take_in::held_back(part, &tip, &code).and_then(|held| held.held);
+        }
+        Ok(reason)
+    }
+
     /// Remove the planned versions, and write the record of the purge.
     ///
     /// The record is one row of `shun` for each hash, and one row of `g_purged` for each
     /// hash and path.
     /// # Arguments
     /// * `removed` - The RID and the paths of each version to remove, by hash.
+    /// * `chosen` - The hash of each selected commit.
     /// * `work` - The operation ledger.
     /// # Returns
     /// Success after every row is written.
@@ -744,6 +1059,7 @@ impl WriteTransaction<'_> {
     async fn remove_versions(
         &mut self,
         removed: &Removed,
+        chosen: &BTreeSet<String>,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         let rids: BTreeSet<i64> = removed.values().map(|(rid, _)| *rid).collect();
@@ -817,11 +1133,13 @@ impl WriteTransaction<'_> {
                     vec![Value::Text(hash.clone()), Value::Text(path.clone())],
                 )
                 .await?;
-                // The saved undo state names the path or a removed version, so it goes.
+                // A saved row of a removed version would put it back, so that state goes.
+                // A saved row of the path at another version, or of another part, holds no
+                // removed byte, and its state stays.
                 let saved = bounded_rows(
                     self,
-                    "SELECT checkout_id FROM g_undo_vfile WHERE pathname=?1 OR rid=?2 UNION SELECT checkout_id FROM g_file_undo WHERE pathname=?1",
-                    vec![Value::Text(path.clone()), id.clone()],
+                    "SELECT checkout_id FROM g_undo_vfile WHERE rid=?1 OR mrid=?1",
+                    vec![id.clone()],
                     ROWS,
                     4096,
                     work,
@@ -834,13 +1152,43 @@ impl WriteTransaction<'_> {
             }
         }
         // A saved row of any path can hold the removed bytes, so the state of each
-        // working copy that holds one goes too.
-        let held: BTreeSet<String> = self
+        // working copy that holds one goes too. So does a saved state that shows a
+        // selected check-in C of a compartment, which an undo would show again.
+        let mut held: BTreeSet<String> = self
             .purged_undo_rows()
             .await?
             .into_iter()
             .map(|(checkout, _, _)| checkout)
             .collect();
+        for commit in chosen {
+            let saved = bounded_rows(
+                self,
+                "SELECT checkout_id FROM g_vvar WHERE name='undo_compartments' AND instr(value||' ',':'||?1||' ')>0",
+                vec![Value::Text(commit.clone())],
+                ROWS,
+                4096,
+                work,
+            )
+            .await?;
+            for row in saved {
+                held.insert(text(&row[0], "checkout ID")?);
+            }
+        }
+        // A saved state whose version of the code is a selected commit would show it again.
+        for commit in chosen {
+            let saved = bounded_rows(
+                self,
+                "SELECT v.checkout_id FROM g_vvar v JOIN blob b ON CAST(b.rid AS TEXT)=CAST(v.value AS TEXT) WHERE v.name='undo_checkout' AND b.uuid=?1",
+                vec![Value::Text(commit.clone())],
+                ROWS,
+                4096,
+                work,
+            )
+            .await?;
+            for row in saved {
+                held.insert(text(&row[0], "checkout ID")?);
+            }
+        }
         for checkout in held {
             self.reset_undo(&checkout, work).await?;
         }
@@ -859,6 +1207,12 @@ impl WriteTransaction<'_> {
 impl LocalOwnerRepository {
     /// Purge every version of each path from the private commits, or plan it.
     ///
+    /// The purge takes the private commits of one part of the history, the code or one
+    /// native compartment, as [`PurgeRequest::scope`] selects it. With
+    /// [`PurgeScope::Alone`], the commits that name a path must all be of one part.
+    /// [`PurgeScope::Branch`] limits it to one branch of the code, and
+    /// [`PurgeScope::Parts`] selects each named part, `main` for the code.
+    ///
     /// Without `apply`, the method reads one snapshot and changes nothing. With it, it
     /// plans every path together in one write transaction with
     /// `PRAGMA secure_delete=ON`. It removes the versions and writes the record and the
@@ -866,14 +1220,15 @@ impl LocalOwnerRepository {
     /// and commits, so a refusal of any path changes nothing. The caller then runs
     /// [`Self::finish_purge`], whose failure leaves the purge committed.
     /// # Arguments
-    /// * `request` - The paths, the branch and whether to remove the bytes.
+    /// * `request` - The paths, the scope, and whether to remove the bytes.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `tracking` - The path ceilings.
     /// # Returns
     /// The plan of each path.
     /// # Errors
-    /// Refuses an invalid path, each refusal of the plan before any effect, the checks
-    /// of each write, and SQL failures.
+    /// Refuses an invalid path, a branch of a compartment, a compartment name that names no native compartment or comes twice, each refusal
+    /// of the plan, and a working copy that shows a path, before any effect. Also refuses
+    /// the checks of each write, and SQL failures.
     pub async fn purge_files(
         &mut self,
         request: PurgeRequest<'_>,
@@ -882,6 +1237,13 @@ impl LocalOwnerRepository {
     ) -> Result<PurgeOutcome, StorageError> {
         for path in request.paths {
             capture::checked_path(path, tracking)?;
+        }
+        if let PurgeScope::Branch(branch) = request.scope
+            && super::compartment_branch::reserved(branch)
+        {
+            return Err(StorageError::state(format!(
+                "purge refuses --branch {branch}: it is the branch of a compartment; give --compartment NAME with the name that gos v compartment list prints"
+            )));
         }
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
         let proof = AdmissionLimits {
@@ -905,15 +1267,56 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, proof, &mut work)
                 .await?;
             tx.require_recording_empty_tables().await?;
+            let names: BTreeMap<String, String> = tx
+                .native_claims(&mut work)
+                .await?
+                .into_iter()
+                .map(|(id, name, _)| (id, name))
+                .collect();
+            let selection = match request.scope {
+                PurgeScope::Branch(branch) => Selection::Branch(branch.to_owned()),
+                PurgeScope::Alone => Selection::Alone,
+                PurgeScope::Parts(compartments) => {
+                    let mut parts = BTreeSet::new();
+                    for &name in compartments {
+                        let part = match tx.read_scope("purge", Some(name), &mut work).await? {
+                            super::compartment_read::ReadScope::One { id, .. } => Some(id),
+                            _ => None,
+                        };
+                        if !parts.insert(part) {
+                            return Err(StorageError::state(format!(
+                                "purge --compartment: {name:?} is given twice"
+                            )));
+                        }
+                    }
+                    Selection::Parts(parts)
+                }
+            };
             let checkins = tx
                 .purge_checkins(&self.principal, proof, &mut work, &mut parse)
                 .await?;
-            let (removed, plans) = tx
-                .plan_purge(request.paths, request.branch, &checkins, &mut work)
+            let (removed, plans, checks) = tx
+                .plan_purge(request.paths, &selection, &names, &checkins, &mut work)
                 .await?;
             drop(checkins);
+            let rids: BTreeSet<i64> = removed.values().map(|(rid, _)| *rid).collect();
+            for check in &checks {
+                tx.refuse_shown(
+                    check,
+                    &rids,
+                    &names,
+                    (&self.principal, proof, tracking),
+                    &mut work,
+                    &mut parse,
+                )
+                .await?;
+            }
             if request.apply {
-                tx.remove_versions(&removed, &mut work).await?;
+                let chosen: BTreeSet<String> = checks
+                    .iter()
+                    .flat_map(|check| check.chosen.iter().cloned())
+                    .collect();
+                tx.remove_versions(&removed, &chosen, &mut work).await?;
                 tx.full_proof(&self.principal, limits, content, &mut work, &mut parse)
                     .await?;
             }

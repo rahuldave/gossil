@@ -76,7 +76,8 @@ impl WriteTransaction<'_> {
     /// check-in C of its branch. Each working file of a compartment has a row whose
     /// compartment claims its path, by the one claim rule of add and commit. A row with a
     /// version names a working file of the C that the working copy shows, with its mode,
-    /// and a row without one is a pending add. Each working file of that C has a row.
+    /// and a row without one is a pending add. Each working file of that C has a row. No
+    /// working copy shows a C whose working file a purge removed.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `checkout` - The working copy.
@@ -87,8 +88,8 @@ impl WriteTransaction<'_> {
     /// Each native compartment, in the order of its registry ID, with the C that the
     /// working copy shows and the tip of its branch.
     /// # Errors
-    /// Refuses each row that differs from these rules, a C that the proof refuses, and
-    /// the refusals of the reads.
+    /// Refuses each row that differs from these rules, a C that the proof refuses, a C
+    /// with a purged working file, and the refusals of the reads.
     pub(super) async fn validate_compartment_rows(
         &mut self,
         principal: &Principal,
@@ -150,10 +151,19 @@ impl WriteTransaction<'_> {
                             "the working copy {checkout} shows the check-in {head} as one of the compartment {name}, but it is not on the branch {branch}"
                         )));
                     }
-                    Some(
-                        self.recorded_version(principal, head, limits, work, parse)
-                            .await?,
-                    )
+                    let commit = self
+                        .recorded_version(principal, head, limits, work, parse)
+                        .await?;
+                    // Rule 5 of the proof of a purged history: no working copy shows a
+                    // check-in whose working file a purge removed.
+                    if let Some(file) = commit.files.iter().find(|file| file.rid == 0) {
+                        return Err(StorageError::state(super::purge::shown_tombstone(
+                            checkout,
+                            &commit.hash,
+                            &file.path,
+                        )));
+                    }
+                    Some(commit)
                 }
             };
             shown.push(ShownCompartment {

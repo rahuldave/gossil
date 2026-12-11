@@ -207,7 +207,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "purge",
-            "Usage: gossil vcs purge files PATH... [--branch NAME] [--dry-run | --yes] [--repository REPO]\n       gossil vcs purge list [--repository REPO]\n       gossil vcs purge --finish [--repository REPO]\n",
+            "Usage: gossil vcs purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes] [--repository REPO]\n       gossil vcs purge list [--repository REPO]\n       gossil vcs purge --finish [--repository REPO]\n",
         ),
         (
             "test-delta-apply",
