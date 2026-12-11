@@ -258,38 +258,81 @@ pub(super) fn plan_take_in(
     command: &str,
     tracking: TrackingLimits,
 ) -> Result<TakeIn, StorageError> {
+    let hash = tip.hash.clone();
+    let refusal = |edits: &[String]| two_edits(command, &compartment.name, &hash, edits);
+    plan_move(
+        pass,
+        compartment,
+        tip,
+        (states, code),
+        command,
+        tracking,
+        &refusal,
+    )
+}
+
+/// Plan the move of one compartment from the C that the working copy shows to another C
+/// of its branch.
+///
+/// The other C is the tip of the branch for a take-in, or the C that
+/// `update --compartment NAME VERSION` names.
+///
+/// It refuses an edit of a working file that the move changes, with `refusal`, and the
+/// other refusals of [`plan_take_in`]. Each refusal comes before any write.
+/// # Arguments
+/// * `pass` - The pass over the working copy.
+/// * `compartment` - What the working copy shows of the compartment.
+/// * `target` - The C that the working copy shows after the move.
+/// * `known` - The state of each tracked path, by status's rule, and each path that the
+///   working copy holds as code, before and after the command.
+/// * `command` - The command, for the refusals.
+/// * `tracking` - The path ceilings.
+/// * `refusal` - The refusal of the edits, built from one line of text for each edit.
+/// # Returns
+/// The plan.
+/// # Errors
+/// Gives the refusals above and failed system calls.
+pub(super) fn plan_move(
+    pass: &capture::Pass<'_>,
+    compartment: &ShownCompartment,
+    target: RecordedCommit,
+    known: (&[TrackedChange], &BTreeSet<String>),
+    command: &str,
+    tracking: TrackingLimits,
+    refusal: &dyn Fn(&[String]) -> String,
+) -> Result<TakeIn, StorageError> {
+    let (states, code) = known;
     let name = compartment.name.as_str();
-    if let Some(held) = held_back(compartment, &tip, code) {
+    if let Some(held) = held_back(compartment, &target, code) {
         return Err(StorageError::state(format!(
             "{command} refuses the changes of the compartment {name}: {}; nothing was changed",
             held.held.unwrap_or_default()
         )));
     }
-    check_target_paths(&tip, tracking, super::update::FOLDS_CASE)?;
+    check_target_paths(&target, tracking, super::update::FOLDS_CASE)?;
     let shown: Vec<RecordedFile> = compartment
         .shown
         .as_ref()
         .map_or_else(Vec::new, |commit| commit.files.clone());
-    // Only an edit of a working file that the take-in changes stops it. A pending add
-    // of a path that the tip adds is such an edit too.
+    // Only an edit of a working file that the move changes stops it. A pending add of a
+    // path that the target adds is such an edit too.
     let wanted: Vec<TrackedChange> = states
         .iter()
-        .filter(|change| differs(&shown, &tip.files, &change.path))
+        .filter(|change| differs(&shown, &target.files, &change.path))
         .cloned()
         .collect();
-    let refusal = |edits: &[String]| two_edits(command, name, &tip.hash, edits);
-    let plan = build_plan(pass, &shown, &tip.files, &wanted, tracking, &refusal)?;
+    let plan = build_plan(pass, &shown, &target.files, &wanted, tracking, refusal)?;
     let changes = plan
         .changes
         .into_iter()
-        .filter(|change| differs(&shown, &tip.files, &change.path))
+        .filter(|change| differs(&shown, &target.files, &change.path))
         .collect();
     Ok(TakeIn {
         id: compartment.id.clone(),
         name: compartment.name.clone(),
         shown_hash: compartment.shown.as_ref().map(|commit| commit.hash.clone()),
         shown,
-        tip,
+        tip: target,
         steps: plan.steps,
         changes,
         hints: plan.hints,

@@ -52,6 +52,8 @@ struct Options {
     dry_run: bool,
     /// `-v`/`--verbose`.
     verbose: bool,
+    /// The value of `--compartment`, or `None` for every part.
+    compartment: Option<String>,
 }
 
 /// Refuse a flag that this build lacks, with status 69.
@@ -83,8 +85,15 @@ fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
     };
     let (mut repository, mut checkout, mut version) = (None, None, None);
     let (mut dry_run, mut verbose, mut latest, mut nosync) = (false, false, false, false);
+    let mut compartment = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if let Some(name) =
+            crate::vcs_open::compartment_option(command, arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
+            continue;
+        }
         let text = arg.to_str().ok_or("update arguments must be UTF-8")?;
         if refused.contains(&text) {
             return Err(unsupported(command, text));
@@ -135,6 +144,7 @@ fn options(args: &[OsString], kind: MaterializeKind) -> Result<Options, Error> {
         version,
         dry_run,
         verbose,
+        compartment,
     })
 }
 
@@ -216,21 +226,35 @@ fn dry_run_text(outcome: &UpdateOutcome) -> String {
     )
 }
 
-/// Render the output of `checkout`, which is each path of the version as Fossil
-/// prints it, or nothing when the checkout is already at the version.
+/// Render the output of `checkout`.
+///
+/// The output is each path of the version as Fossil prints it, or nothing when the
+/// checkout is already at the version. Then it holds one line of output for each
+/// compartment that `--compartment NAME` moved.
 /// # Arguments
 /// * `outcome` - The result.
 /// # Returns
 /// The text.
 fn checkout_text(outcome: &UpdateOutcome) -> String {
-    if outcome.from.hash == outcome.to.hash {
-        return String::new();
+    let mut out: String = if outcome.from.hash == outcome.to.hash {
+        String::new()
+    } else {
+        outcome
+            .tree
+            .iter()
+            .map(|path| format!("{path}\n"))
+            .collect()
+    };
+    // `checkout --compartment NAME VERSION` names the C that it moved the compartment to.
+    for taken in outcome.taken.iter().filter(|taken| taken.held.is_none()) {
+        out.push_str(&format!(
+            "{:<13} {} at {}\n",
+            "compartment:",
+            taken.name,
+            short(&taken.to)
+        ));
     }
-    outcome
-        .tree
-        .iter()
-        .map(|path| format!("{path}\n"))
-        .collect()
+    out
 }
 
 /// Render what update says about undo, on standard output and on standard error.
@@ -314,6 +338,7 @@ pub(crate) fn run(args: &[OsString], kind: MaterializeKind) -> Result<(), Error>
                         kind,
                         dry_run: options.dry_run,
                         command,
+                        compartment: options.compartment.as_deref(),
                         planned,
                     },
                     crate::vcs_open::limits(),

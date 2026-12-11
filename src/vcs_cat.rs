@@ -58,6 +58,12 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
                 "gossil: cat does not support {flag} in this build"
             ))));
         }
+        if let Some(name) =
+            crate::vcs_open::compartment_option("cat", arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
+            continue;
+        }
         let text = arg.to_str().ok_or("cat arguments must be UTF-8")?;
         match text {
             "--repository" if repository.is_none() => {
@@ -97,12 +103,6 @@ fn options(args: &[OsString], limits: TrackingLimits) -> Result<Options, Error> 
                     .to_str()
                     .ok_or("version must be UTF-8")?;
                 version = Some(value.to_owned());
-            }
-            "--compartment" if compartment.is_none() => {
-                compartment = Some(crate::vcs_open::compartment_name(
-                    "cat",
-                    args.next().map(OsString::as_os_str),
-                )?);
             }
             _ if !text.starts_with('-') => {
                 return Err(

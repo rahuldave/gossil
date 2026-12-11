@@ -128,6 +128,8 @@ struct Options {
     /// Each `--tag NAME`, in the order given, which names a tag that the new check-in
     /// carries.
     tags: Vec<String>,
+    /// `--compartment NAME`: record only that part, `main` for the code.
+    compartment: Option<String>,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -162,6 +164,7 @@ fn options(
     let mut allow_future = false;
     let mut close = false;
     let mut tags: Vec<String> = Vec::new();
+    let mut compartment = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         // Fossil also takes a flag as `--name=value`, so refuse that form by its name.
@@ -181,6 +184,12 @@ fn options(
         if !flag {
             // Each commit records every tracked path.
             return Err(unsupported("FILE"));
+        }
+        if let Some(name) =
+            crate::vcs_open::compartment_option("commit", arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
+            continue;
         }
         // Fossil also takes --branch=NAME.
         if branch.is_none()
@@ -348,6 +357,7 @@ fn options(
         branch,
         close,
         tags,
+        compartment,
     })
 }
 /// Refuse an option that commit does not take, or that it gives twice.
@@ -363,7 +373,7 @@ fn unknown_option(arg: &OsStr) -> String {
 }
 
 /// The usage line of commit.
-const COMMIT_USAGE: &str = "Usage: gos v commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync]";
+const COMMIT_USAGE: &str = "Usage: gos v commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync] [--compartment NAME]";
 
 /// The refusal of more `--tag` options than one commit takes.
 const TOO_MANY_TAGS: &str = "commit takes at most 255 --tag options";
@@ -645,13 +655,18 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 date: date.as_bytes(),
             };
             let tags: Vec<&str> = options.tags.iter().map(String::as_str).collect();
-            let outcome = if options.branch.is_some() || options.close || !tags.is_empty() {
+            let outcome = if options.branch.is_some()
+                || options.close
+                || !tags.is_empty()
+                || options.compartment.is_some()
+            {
                 let commit = crate::storage::CommitOptions {
                     branch: options.branch.as_deref(),
                     shared: options.shared,
                     close: options.close,
                     tags: &tags,
                     dry_run: options.dry_run,
+                    compartment: options.compartment.as_deref(),
                 };
                 owner
                     .commit_with_options(

@@ -296,6 +296,7 @@ async fn publication_frees_the_file_before_it_publishes() {
         .update_checkout(
             "work",
             UpdateRequest {
+                compartment: None,
                 expected: &view,
                 version: Some("trunk"),
                 kind: MaterializeKind::Update,

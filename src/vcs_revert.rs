@@ -48,6 +48,8 @@ struct Options {
     revision: Option<String>,
     /// `-n`/`--dry-run` of `undo` and `redo`.
     dry_run: bool,
+    /// The value of `--compartment`, or `None` for every part.
+    compartment: Option<String>,
 }
 
 /// Refuse a flag that this build lacks, with status 69.
@@ -75,14 +77,20 @@ fn unsupported(command: &str, flag: &str) -> Error {
 fn options(args: &[OsString], command: &str, limits: TrackingLimits) -> Result<Options, Error> {
     let revert = command == "revert";
     let usage = if revert {
-        "Usage: gos v revert [--repository REPO] [--checkout ID] [--path PATH ...] [-r VERSION]"
+        "Usage: gos v revert [--repository REPO] [--checkout ID] [--path PATH ...] [-r VERSION] [--compartment NAME]"
     } else {
-        "Usage: gos v undo|redo [--repository REPO] [--checkout ID] [-n|--dry-run]"
+        "Usage: gos v undo|redo [--repository REPO] [--checkout ID] [-n|--dry-run] [--compartment NAME]"
     };
     let (mut repository, mut checkout, mut revision) = (None, None, None);
-    let (mut paths, mut dry_run) = (Vec::new(), false);
+    let (mut paths, mut dry_run, mut compartment) = (Vec::new(), false, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if let Some(name) =
+            crate::vcs_open::compartment_option(command, arg, &mut args, compartment.is_some())
+        {
+            compartment = Some(name?);
+            continue;
+        }
         let text = arg.to_str().ok_or("revert arguments must be UTF-8")?;
         match text {
             "--noundo" if revert => return Err(unsupported(command, text)),
@@ -138,6 +146,7 @@ fn options(args: &[OsString], command: &str, limits: TrackingLimits) -> Result<O
         paths,
         revision,
         dry_run,
+        compartment,
     })
 }
 
@@ -272,6 +281,7 @@ pub(crate) fn revert(args: &[OsString]) -> Result<(), Error> {
                         expected: &view,
                         paths: &options.paths,
                         revision: options.revision.as_deref(),
+                        compartment: options.compartment.as_deref(),
                         command,
                         planned,
                     },
@@ -322,6 +332,7 @@ pub(crate) fn undo(args: &[OsString], direction: UndoDirection) -> Result<(), Er
                         expected: &view,
                         direction,
                         dry_run: options.dry_run,
+                        compartment: options.compartment.as_deref(),
                         planned,
                     },
                     crate::vcs_open::limits(),

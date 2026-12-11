@@ -21,6 +21,7 @@ impl Fixture {
             .revert_checkout(
                 "work",
                 RevertRequest {
+                    compartment: None,
                     expected: &view,
                     paths: &paths,
                     revision,
@@ -64,6 +65,7 @@ impl Fixture {
             .undo_checkout(
                 "work",
                 UndoRequest {
+                    compartment: None,
                     expected: &view,
                     direction,
                     dry_run,
@@ -554,6 +556,7 @@ async fn files_larger_than_a_row_are_not_saved() {
         .update_checkout(
             "work",
             UpdateRequest {
+                compartment: None,
                 expected: &view,
                 version: Some(&v1),
                 kind: MaterializeKind::Update,
@@ -585,6 +588,7 @@ async fn files_larger_than_a_row_are_not_saved() {
         .update_checkout(
             "work",
             UpdateRequest {
+                compartment: None,
                 expected: &view,
                 version: Some(&tip),
                 kind: MaterializeKind::Update,
@@ -958,6 +962,7 @@ async fn a_retry_gives_the_stored_plan() {
         .revert_checkout(
             "work",
             RevertRequest {
+                compartment: None,
                 expected: &view,
                 paths: &[],
                 revision: None,
@@ -983,6 +988,7 @@ async fn a_retry_gives_the_stored_plan() {
         .undo_checkout(
             "work",
             UndoRequest {
+                compartment: None,
                 expected: &view,
                 direction: UndoDirection::Undo,
                 dry_run: false,
@@ -1271,6 +1277,7 @@ async fn a_long_path_leaves_less_room_in_a_saved_row() {
         .update_checkout(
             "work",
             UpdateRequest {
+                compartment: None,
                 expected: &view,
                 version: Some(&v3),
                 kind: MaterializeKind::Update,

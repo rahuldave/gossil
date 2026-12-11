@@ -1436,11 +1436,12 @@ later paragraph of this section says.
 `fossil checkout` does. In both commands `--latest` names `tip`. Both commands
 take `--repository` and `--checkout` at most once, and read each one left out from the
 locator, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says.
+The section [Write one part](#write-one-part) gives the rules for `--compartment NAME`.
 
 | Command | Options |
 |---|---|
-| `update [VERSION]` | `-n` or `--dry-run`, `-v` or `--verbose`, `--latest`, `--nosync` |
-| `checkout VERSION` or `checkout --latest` | none |
+| `update [VERSION]` | `-n` or `--dry-run`, `-v` or `--verbose`, `--latest`, `--nosync`, `--compartment NAME` |
+| `checkout VERSION` or `checkout --latest` | `--compartment NAME` |
 
 A VERSION is one of these names:
 
@@ -1646,7 +1647,8 @@ does. The [next section](#revert-undo-and-redo) describes undo.
 takes the last revert or update back, and `vcs redo` takes the last undo back,
 as `fossil undo` and `fossil redo` do. Each takes `--repository` and
 `--checkout` at most once, and reads each one left out from the locator. Each `--path`
-of revert is relative to the current folder.
+of revert is relative to the current folder. The section [Write one part](#write-one-part) gives
+the rules for `--compartment NAME`.
 
 ```sh
 /path/to/gos v revert --path src/a.c --repository /absolute/history.gossil --checkout work
@@ -1655,8 +1657,8 @@ of revert is relative to the current folder.
 
 | Command | Options |
 |---|---|
-| `revert` | `--path PATH`, once for each path, and `-r` or `--revision VERSION` |
-| `undo`, `redo` | `-n`, `--dry-run` or `--explain` |
+| `revert` | `--path PATH`, once for each path, `-r` or `--revision VERSION`, and `--compartment NAME` |
+| `undo`, `redo` | `-n`, `--dry-run` or `--explain`, and `--compartment NAME` |
 
 ### What revert does
 
@@ -2471,6 +2473,7 @@ included, and so later than the root date. These examples assume a repository ma
 | `--hash` | Read and hash every tracked file, as `fossil commit --hash` does |
 | `-n` or `--dry-run` | Run the whole commit, print what it would record, and roll it back |
 | `--nosync` | Changes nothing, because Gossil does not sync |
+| `--compartment NAME` | Record one part only: `main` for the code, or the name of a private compartment. The section [Write one part](#write-one-part) gives the rules |
 
 `-m` and `-M` are the short names that Fossil uses. A dry run writes nothing, not even
 the times of the files that it read. If an update was interrupted, a dry run does not
@@ -2889,7 +2892,8 @@ Recorded private check-in of the compartment agent: 3c0a…
   the compartment NAME` for each C, and records nothing.
 
 `gos v timeline` and `gos v log` show each C as a private check-in with its branch and its
-compartment. `update` and `tag` refuse a C as a version, and no command takes a name that starts with
+compartment. `update` and `tag` refuse a C as a version, except `update --compartment NAME` and
+`checkout --compartment NAME`. No command takes a name that starts with
 `gossil-compartment/` for a branch or a tag. `status`, `diff`, `cat`, `timeline` and `log` read the
 code and each compartment, as the section
 [Read the code and the compartments](#read-the-code-and-the-compartments) says.
@@ -2983,6 +2987,8 @@ compartment is a part on its own branch, at the C that the working copy shows. T
   working file. It exits 1 for a compartment of a Git source, for an empty name and for a name of
   more than 255 bytes.
 
+Each of these commands also takes the option in the form `--compartment=NAME`.
+
 `status` lists the working files of the code first, then the leaf notes of the branch of the code.
 Then it prints one group for each compartment that has a tracked working file or a note, in the order
 of the registry ID. Each group starts with a heading:
@@ -3042,10 +3048,72 @@ Each of these commands stays a [read command](#read-commands-beside-a-writer). I
 takes no write lock and writes no row and no artifact. `tests/compartment_read_cli.rs` holds the
 cases.
 
+### Write one part
+
+The write commands `commit`, `revert`, `undo`, `redo`, `update` and `checkout` act on every part of
+the working copy, as the sections above say. Each of them takes `--compartment NAME` at most once, and
+then acts on one part. `NAME` takes the same names as in the read commands, and `main` names the code.
+The name `issues`, the name of a compartment of a Git source and an unknown name make the command
+exit 1 before any write. Each of these commands also takes the form `--compartment=NAME`.
+
+**Commit.** `commit --compartment NAME` records the working files of `NAME` only, in a new C. It takes
+in no other compartment. `commit --compartment main` records the code only. Each other part keeps its
+edits, pending adds and removals:
+
+```text
+$ gos v commit -m "notes" --compartment agent
+Recorded private check-in of the compartment agent: 9d2f…
+```
+
+A commit with no change of its part exits 1. A commit of one compartment refuses `--branch`, `--tag`
+and `--close`, because they name the check-in of the code.
+
+**Revert.** `revert --compartment NAME` drops the edits of that part only. It refuses a `--path` of
+another part, and the message names the part of that path:
+
+```text
+"a.txt" is a working file of main, and --compartment agent covers only the working files of agent; nothing was changed
+```
+
+`revert -r VERSION --compartment NAME` exits 1, because `-r` names a version of the code. Without
+`-r`, a working file of a compartment goes back to the C that the working copy shows. `-r` with
+`--compartment main` keeps its meaning.
+
+**Undo and redo.** Gossil keeps one saved state, as Fossil does, and takes it back whole.
+`undo --compartment NAME` and `redo --compartment NAME` take it back only when it differs from the
+working copy in `NAME` alone. A pending add that a later `gos v add` made in another part does not
+count, and the command keeps it. With any other saved state, the command exits 1 and changes nothing,
+also with `-n`:
+
+```text
+undo --compartment main refuses: the saved state of gos v revert --compartment agent differs from the working copy in agent, which --compartment main leaves out, and undo takes a saved state back whole. Run gos v undo without --compartment to take all of it back; nothing was changed
+```
+
+**Update and checkout.** `update --compartment main` moves the code only, as `update VERSION` does,
+and leaves each compartment at its C. `update --compartment NAME` moves `NAME` only, and leaves the
+code and its edits as they are:
+
+- With no version, `tip` or `--latest`, `NAME` goes to the tip of its branch.
+- A full hash or a unique prefix of a C of its branch moves `NAME` to that C. `current` leaves `NAME`
+  where it is.
+- The command exits 1 for a version of the code, for a branch name and for a prefix that matches no
+  C of the branch.
+- When the move would change a working file that has an edit, the command stops, and its message
+  starts with `update --compartment NAME refuses:`.
+
+The summary of update ends with the line of output `compartment:  NAME at HASH`, and
+`checkout --compartment NAME` prints only that line. `update --compartment NAME` saves a state that one
+`undo` takes back. `checkout --compartment NAME` clears the saved state, as `checkout` does. `open`
+takes no `--compartment`.
+
+A commit of a private compartment writes no public artifact. `tests/compartment_write_cli.rs` holds
+the cases. Its ignored test, which `just tutorial-fossil` runs, checks a rebuild, an open, both clone
+forms and a push with the pinned Fossil.
+
 ### Grammar, limits and failures
 
-Commit accepts separate option values only. It rejects positional
-arguments, unknown or duplicate options, `--name=value`, `--root` and
+Commit accepts separate option values only, except `--compartment=NAME`. It rejects positional
+arguments, unknown or duplicate options, each other `--name=value`, `--root` and
 `--json`. Commit refuses a positional FILE with status 69. Commit also refuses
 with status 69 each flag of `fossil commit` in the list above that is written as
 `--name=value`. A lone `--help` or `-h` prints the usage of the command. Both
@@ -3605,7 +3673,7 @@ Each one left out comes from the locator of the current folder.
 
 Repository text is bounded to 4096 UTF-8 bytes and checkout text to 1024 bytes.
 Empty values, NUL, invalid UTF-8, duplicate or unknown options, positional
-arguments and `--name=value` forms fail. The one filter is `--compartment NAME`. There are no
+arguments and `--name=value` forms other than `--compartment=NAME` fail. The one filter is `--compartment NAME`. There are no
 revision selectors or `--json` options. By default the output is newline-delimited JSON (NDJSON), with
 one object per line, for a program to read.
 

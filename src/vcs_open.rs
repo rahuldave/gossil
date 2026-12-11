@@ -209,8 +209,48 @@ const SQLITE_BUSY: i32 = 5;
 /// The primary result code `SQLITE_PROTOCOL`.
 const SQLITE_PROTOCOL: i32 = 15;
 
-/// Read the value of `--compartment` of a read command: `main` for the code, or the name
-/// of one compartment. Storage resolves the name.
+/// Read `--compartment NAME` or `--compartment=NAME` when an argument is that option.
+///
+/// Every command that takes the option reads it here, so that both forms mean the same in
+/// each of them.
+/// # Arguments
+/// * `command` - The command, for the refusals.
+/// * `arg` - The argument.
+/// * `rest` - The arguments after it, which give the value of the first form.
+/// * `seen` - Whether the command line gave the option before.
+/// # Returns
+/// `None` when the argument is not the option, or else the name.
+/// # Errors
+/// Refuses the option twice, and each value that [`compartment_name`] refuses.
+pub(crate) fn compartment_option(
+    command: &str,
+    arg: &OsStr,
+    rest: &mut dyn Iterator<Item = &OsString>,
+    seen: bool,
+) -> Option<Result<String, Error>> {
+    let bytes = arg.as_encoded_bytes();
+    let attached = if bytes == b"--compartment" {
+        None
+    } else {
+        Some(bytes.strip_prefix(b"--compartment=")?)
+    };
+    if seen {
+        return Some(Err(format!(
+            "{command} takes --compartment once: give one name, or main for the code"
+        )
+        .into()));
+    }
+    Some(match attached {
+        None => compartment_name(command, rest.next().map(OsString::as_os_str)),
+        Some(value) => match std::str::from_utf8(value) {
+            Ok(text) => compartment_name(command, Some(OsStr::new(text))),
+            Err(_) => Err(format!("{command} --compartment NAME must be UTF-8").into()),
+        },
+    })
+}
+
+/// Read the value of `--compartment` of a command, which is `main` for the code or the
+/// name of one compartment. Storage resolves the name.
 /// # Arguments
 /// * `command` - The command, for the refusal.
 /// * `value` - The value, or `None` when the arguments ended.
@@ -1109,6 +1149,7 @@ async fn first_update(
                 kind: crate::storage::MaterializeKind::Open,
                 dry_run: false,
                 command: "open",
+                compartment: None,
                 planned: &planned,
             },
             limits(),

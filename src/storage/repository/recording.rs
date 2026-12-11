@@ -360,6 +360,7 @@ impl LocalOwnerRepository {
             close,
             tags: wanted_tags,
             dry_run,
+            compartment,
         } = options;
         if shared_start && new_branch.is_none() {
             return Err(StorageError::state(
@@ -423,7 +424,9 @@ impl LocalOwnerRepository {
         let enabled = PREPARE.with(std::cell::Cell::get);
         #[cfg(not(test))]
         let enabled = true;
-        let mut prepared = if enabled {
+        // A commit of one part reads its working files under the write lock, since the
+        // preparation reads every tracked working file.
+        let mut prepared = if enabled && compartment.is_none() {
             self.prepare_commit(
                 checkout,
                 request.expected,
@@ -469,6 +472,13 @@ impl LocalOwnerRepository {
             // It trusts the stored content of the files that it carries forward.
             tx.require_recording_empty_tables().await?;
             tx.require_ready_checkout(checkout).await?;
+            // `--compartment` limits the commit to one part, the code or one compartment (D1
+            // of the compartment addressing amendment). Each other part keeps its changes.
+            let scope = tx.read_scope("commit", compartment, &mut work).await?;
+            let code_in = scope.covers(None);
+            if !code_in && (new_branch.is_some() || close || !tags.is_empty()) {
+                return Err(StorageError::state(PART_OPTIONS));
+            }
             let root = tx.public_root().await?;
             let walk = tx.walk_recorded_history(&self.principal, &root, limits, &mut work, &mut parse, Reach::Parent, Some(checkout)).await?;
             let trunk_tip = walk.trunk().clone();
@@ -545,16 +555,29 @@ impl LocalOwnerRepository {
                 Err(error) if !code_options => (None, None, Some(error)),
                 Err(error) => return Err(error),
             };
+            // A commit of one compartment writes no code check-in, so the code branch
+            // cannot refuse it.
+            let deferred = deferred.filter(|_| code_in);
             let public = branch_mode.is_none();
             // The tracked rows hold the tree of the head.
             tx.validate_recorded_tracking(checkout, &head, walk.generation, walk.pending, limits, &mut work).await?;
             // A path that a compartment claims goes on no code branch, so a pending add of
             // one stops the commit.
-            tx.refuse_claimed_adds(checkout, &mut work).await?;
+            if code_in {
+                tx.refuse_claimed_adds(checkout, &mut work).await?;
+            }
             // The rows of the working files of each compartment hold the tree of the check-in
             // C of that compartment that the working copy shows, and that C is the tip of
-            // the branch of the compartment.
-            let shown = tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
+            // the branch of the compartment. A commit of one part records, and takes in,
+            // only the compartments of that part.
+            let mut shown = tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
+            shown.retain(|compartment| scope.covers(Some(&compartment.id)));
+            // The commit of one part reads only its working files, and stores a new racy
+            // stamp. So no row of another part may keep a time that the new stamp would
+            // trust before a command reads its working file.
+            if scope != super::compartment_read::ReadScope::Every {
+                tx.forget_racy_times(checkout, &mut work).await?;
+            }
             // The branch of the new check-in, which only its T cards of a new branch name.
             let branch = match (&branch_mode, &shared_mode) {
                 (Some(commit), _) => commit.name.clone(),
@@ -605,9 +628,10 @@ impl LocalOwnerRepository {
             if kept.len() != unique.len() || kept.iter().any(|path|!unique.contains(path.as_str())) {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
             }
-            // The commit records every tracked path, and each removal.
-            let paths = kept.clone();
-            let removed = marked.clone();
+            // The commit records every tracked path of its parts, and each removal.
+            let in_scope = |path: &&String| scope.covers(owners.get(*path).map(String::as_str));
+            let paths: Vec<String> = kept.iter().filter(in_scope).cloned().collect();
+            let removed: Vec<String> = marked.iter().filter(in_scope).cloned().collect();
             // The one parent of the new check-in: the head, or the check-in that a new
             // branch starts from, which is the head too.
             let primary = match (&branch_mode, &shared_mode) {
@@ -637,7 +661,7 @@ impl LocalOwnerRepository {
             };
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
-            if deferred.is_none() {
+            if deferred.is_none() && code_in {
                 check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},code_paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
             }
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
@@ -838,7 +862,7 @@ impl LocalOwnerRepository {
                 Some(id) => { owned_files.entry(id.clone()).or_default().push(file.clone()); false }
                 None => true,
             });
-            let changed = files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode);
+            let changed = code_in && (files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode));
             // The paths of each compartment that `rm` marked.
             let mut owned_marked: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
             for path in &removed {
@@ -1795,6 +1819,9 @@ pub struct CommitOptions<'a> {
     pub tags: &'a [&'a str],
     /// Roll the transaction back at the end.
     pub dry_run: bool,
+    /// The value of `commit --compartment NAME`. `main` records the code only, and the
+    /// name of a compartment records that compartment only. `None` records every part.
+    pub compartment: Option<&'a str>,
 }
 
 /// What a shared commit on a shared branch other than `trunk` builds on.
@@ -1851,6 +1878,10 @@ pub(super) fn first_date(rows: &[Vec<Value>]) -> f64 {
 
 /// The refusal of a change of the code of a working copy whose root holds `.git`.
 const GIT_CODE: &str = "commit refuses the changes of the code: the root of this working copy holds .git, so Git holds the code of this working copy, and Gossil records only the working files of the compartments here (decision 9). Commit the code with git. This build cannot yet stop tracking a working file of the code here, so a commit of the compartments waits until each such working file holds the bytes that Gossil recorded";
+
+/// The refusal of `--branch`, `--tag` or `--close` beside `--compartment NAME` of a
+/// compartment, which writes no check-in of the code.
+const PART_OPTIONS: &str = "commit refuses --branch, --tag and --close with --compartment NAME of a compartment: they name the check-in of the code, which a commit of one compartment does not write. Commit the code with --compartment main, or without --compartment";
 
 /// The refusal of `--branch`, `--tag` or `--close` in a commit that changes only the
 /// working files of the compartments.
