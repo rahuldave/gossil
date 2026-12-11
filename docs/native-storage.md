@@ -1045,6 +1045,17 @@ A command that writes refuses such a file by name.
 no log beside it. `gos v backup --restore` calls `write_open` in the same file, which refuses
 such a file by name before SQLite opens it.
 
+`read_open` opens and closes the file to test it. A close drops each POSIX lock that the
+process holds on the file, those of SQLite included. So a backup calls `read_open` before
+it opens the file with SQLite. A restore holds the write lock while it copies the
+repository to `REPO.before-restore-TIME`. So that copy opens the file for reading and
+writing, and never calls `read_open`.
+
+A call of `read_open` in that copy would drop the locks of the restore. A commit of another
+process could then go into a log that the restore discards. The test
+`a_restore_keeps_its_locks_while_it_copies_the_repository` in `src/storage/backup.rs`
+checks that the restore keeps its locks.
+
 A `commit`, `branch` or `tag` command with no date takes its date after it holds the
 write lock. The date is the time of the clock, or one millisecond after the newest
 check-in or control artifact when the clock does not pass it. While the command holds
