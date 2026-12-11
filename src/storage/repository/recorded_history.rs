@@ -1742,7 +1742,9 @@ impl WriteTransaction<'_> {
                 retained_bytes: limits.content.max_total_decoded_bytes,
                 io_buffer_bytes: 4096,
             };
-            super::tracking::capture::checked_path(&path, bounds)?;
+            // A check-in C of a compartment may hold a captured path, below
+            // `.gossil/capture/`, which no working copy shows.
+            super::tracking::capture::checked_name(&path, bounds)?;
             let mode = file_mode(file.permissions(), &path)?;
             let name = std::str::from_utf8(
                 file.hash()
@@ -2328,6 +2330,48 @@ impl WriteTransaction<'_> {
         .await
     }
 
+    /// Read the shared root: the empty check-in that each chain of commits starts from.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `shared_hash` - The hash of the shared root.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The root, with no file and no parent, and the bytes of its U and C cards.
+    /// # Errors
+    /// Refuses a root that is not the empty check-in, and the refusals of the read.
+    pub(super) async fn read_shared_root(
+        &mut self,
+        principal: &Principal,
+        shared_hash: &str,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<(RecordedCommit, (Option<Vec<u8>>, Option<Vec<u8>>)), StorageError> {
+        let (srid, sreceipt, sbytes) = self.recorded_content(principal, shared_hash, work).await?;
+        charge_manifest_retention(&sbytes, work)?;
+        let root = parse_recording_budgeted(self, &sbytes, parse, work).await?;
+        require_empty_shared_root(&root)?;
+        let shared_cards = (
+            root.user().map(|card| card.bytes.clone()),
+            root.comment().map(|card| card.bytes.clone()),
+        );
+        let shared = RecordedCommit {
+            rid: srid,
+            hash: shared_hash.into(),
+            date: root
+                .date_token()
+                .ok_or(StorageError::state("recording root date"))?
+                .to_vec(),
+            julian: root
+                .date()
+                .ok_or(StorageError::state("recording root Julian date"))?,
+            receipt: sreceipt,
+            files: vec![],
+            parents: vec![],
+        };
+        Ok((shared, shared_cards))
+    }
+
     /// Walk the lines of the history that `lines` selects, as
     /// [`Self::walk_recorded_history`] walks them all.
     ///
@@ -2363,28 +2407,9 @@ impl WriteTransaction<'_> {
     ) -> Result<Walk, StorageError> {
         let (work, parse) = ledgers;
         let width = limits.parser.input_bytes;
-        let (srid, sreceipt, sbytes) = self.recorded_content(principal, shared_hash, work).await?;
-        charge_manifest_retention(&sbytes, work)?;
-        let root = parse_recording_budgeted(self, &sbytes, parse, work).await?;
-        require_empty_shared_root(&root)?;
-        let shared_cards = (
-            root.user().map(|card| card.bytes.clone()),
-            root.comment().map(|card| card.bytes.clone()),
-        );
-        let shared = RecordedCommit {
-            rid: srid,
-            hash: shared_hash.into(),
-            date: root
-                .date_token()
-                .ok_or_else(|| StorageError::state("recording root date"))?
-                .to_vec(),
-            julian: root
-                .date()
-                .ok_or_else(|| StorageError::state("recording root Julian date"))?,
-            receipt: sreceipt,
-            files: vec![],
-            parents: vec![],
-        };
+        let (shared, shared_cards) = self
+            .read_shared_root(principal, shared_hash, work, parse)
+            .await?;
         // The working copy is at its one head. `None` names the root.
         let count = self.checkout_inventory().await?;
         let checkouts = bounded_rows(
@@ -2433,7 +2458,7 @@ impl WriteTransaction<'_> {
         // The walk starts at the tips, and not at the version that the checkout is at,
         // which an update can move to an older version.
         self.lenient = !self.writes() && reach != Reach::Proof;
-        let mut tips = self.line_tips(srid, limits, work).await?;
+        let mut tips = self.line_tips(shared.rid, limits, work).await?;
         let mut currents = currents;
         match &lines {
             Lines::All => {}

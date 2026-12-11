@@ -45,6 +45,35 @@ pub(crate) fn reserved(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
+/// The folder of the captured paths in a check-in C. `gos v capture` records a file from
+/// outside the working copy at `.gossil/capture/NAME/REL`. No pattern and no working file
+/// can have a path whose first part is `.gossil`, so this prefix alone marks a captured
+/// path.
+pub(crate) const CAPTURED: &str = ".gossil/capture/";
+
+/// Say whether a path of a check-in C is a captured path.
+/// # Arguments
+/// * `path` - A path of a check-in.
+/// # Returns
+/// True for a path below [`CAPTURED`].
+pub(crate) fn captured(path: &str) -> bool {
+    path.starts_with(CAPTURED)
+}
+
+/// Give the working part of a check-in C: its files less the captured paths.
+///
+/// A working copy shows the working files of a C, and never a captured path. So each
+/// command that maps a C to the rows of a working copy, writes its working files, or
+/// checks a working copy against it reads this part only.
+/// # Arguments
+/// * `commit` - The check-in.
+/// # Returns
+/// The check-in with its captured paths left out.
+pub(super) fn working_part(mut commit: RecordedCommit) -> RecordedCommit {
+    commit.files.retain(|file| !captured(&file.path));
+    commit
+}
+
 /// The rows of `g_checkout_compartment` of one working copy, by compartment.
 const SHOWN_ROWS: &str = "SELECT compartment_id,line_id,head,agentic FROM g_checkout_compartment WHERE checkout_id=?1 ORDER BY compartment_id";
 
@@ -66,6 +95,49 @@ pub(super) struct ShownCompartment {
     /// The hash of the open leaf of the branch of the compartment, or `None` before its
     /// first C.
     pub(super) tip: Option<String>,
+    /// The captured paths of the C that the working copy shows, which `shown` leaves
+    /// out, in path order.
+    pub(super) captured: Vec<RecordedFile>,
+}
+
+/// Give the tree of a new C from the tree of its working files and its parent C: the
+/// working files, with each captured path of the parent as it is there.
+///
+/// A commit records the working files of a compartment and never a captured path, and a
+/// capture records captured paths and never a working file. So each new C keeps what the
+/// other kind of write recorded, and no write drops a captured path.
+/// # Arguments
+/// * `working` - The working files of the new C.
+/// * `parent` - The files of its parent C, whole.
+/// # Returns
+/// The tree, in path order.
+pub(super) fn with_captured(
+    working: &[RecordedFile],
+    parent: &[RecordedFile],
+) -> Vec<RecordedFile> {
+    let mut tree: Vec<RecordedFile> = working
+        .iter()
+        .filter(|file| !captured(&file.path))
+        .chain(parent.iter().filter(|file| captured(&file.path)))
+        .cloned()
+        .collect();
+    tree.sort_by(|a, b| a.path.cmp(&b.path));
+    tree
+}
+
+impl ShownCompartment {
+    /// Give the whole C that the working copy shows, its captured paths included, for a
+    /// read of its files.
+    /// # Returns
+    /// The C, or `None` before the working copy shows one.
+    pub(super) fn whole(&self) -> Option<RecordedCommit> {
+        self.shown.as_ref().map(|commit| {
+            let mut commit = commit.clone();
+            commit.files.extend(self.captured.iter().cloned());
+            commit.files.sort_by(|a, b| a.path.cmp(&b.path));
+            commit
+        })
+    }
 }
 
 impl WriteTransaction<'_> {
@@ -134,6 +206,7 @@ impl WriteTransaction<'_> {
             let tip = branch_tip(&branch, name, &leaves)?;
             // A C on the branch makes a leaf of it, so a working copy that shows one shows
             // a branch with a tip.
+            let mut captured = Vec::new();
             let commit = match heads.get(id) {
                 None => None,
                 Some(head) => {
@@ -151,11 +224,22 @@ impl WriteTransaction<'_> {
                             "the working copy {checkout} shows the check-in {head} as one of the compartment {name}, but it is not on the branch {branch}"
                         )));
                     }
-                    let commit = self
+                    // The working copy shows the working part of the C, and no captured
+                    // path.
+                    let whole = self
                         .recorded_version(principal, head, limits, work, parse)
                         .await?;
+                    captured.extend(
+                        whole
+                            .files
+                            .iter()
+                            .filter(|file| self::captured(&file.path))
+                            .cloned(),
+                    );
+                    let commit = working_part(whole);
                     // Rule 5 of the proof of a purged history: no working copy shows a
-                    // check-in whose working file a purge removed.
+                    // check-in whose working file a purge removed. A captured path is no
+                    // working file, so a purge of one leaves the C fit to show.
                     if let Some(file) = commit.files.iter().find(|file| file.rid == 0) {
                         return Err(StorageError::state(super::purge::shown_tombstone(
                             checkout,
@@ -171,6 +255,7 @@ impl WriteTransaction<'_> {
                 name: name.clone(),
                 shown: commit,
                 tip,
+                captured,
             });
         }
         let owned = bounded_rows(
@@ -304,7 +389,7 @@ impl WriteTransaction<'_> {
     }
 
     /// Give the path of each working file of each check-in C of the branch of a
-    /// compartment, so that an edit of its patterns cannot free a path that `update` or
+    /// compartment, less the captured paths, so that an edit of its patterns cannot free a path that `update` or
     /// `checkout` of an older C would write again.
     /// # Arguments
     /// * `principal` - The authenticated owner.
@@ -339,7 +424,8 @@ impl WriteTransaction<'_> {
             let commit = self
                 .recorded_version(principal, &hash, limits, work, parse)
                 .await?;
-            paths.extend(commit.files.into_iter().map(|file| file.path));
+            // A captured path is no working file, and no pattern claims it.
+            paths.extend(working_part(commit).files.into_iter().map(|file| file.path));
         }
         Ok(paths)
     }

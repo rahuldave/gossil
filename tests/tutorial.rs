@@ -87,6 +87,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v compartment show ",
         "gos v purge files ",
         "gos v purge list",
+        "gos v capture ",
         "gos i init",
         "gos i task create ",
         "gos i task list",

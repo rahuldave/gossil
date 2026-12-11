@@ -866,6 +866,42 @@ The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agen
 so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
 [command reference](cli.md#rules-of-add-for-compartments) gives these rules of add.
 
+## Capture a transcript from outside the working copy
+
+Some agents write their transcripts outside the working copy, for example under `~/.claude/projects/`.
+`gos v capture --from PATH --as NAME` records the file or the folder at PATH in a private check-in of
+a compartment, at `.gossil/capture/NAME/`. It writes no working file, and `gos v status` does not
+list a captured path. Here a folder `~/demo/session` stands in for the folder of the agent:
+
+```text
+$ mkdir ~/demo/session
+$ printf '{"role":"user","text":"Write a greeting script"}\n' > ~/demo/session/chat.jsonl
+$ gos v capture --from ~/demo/session --as claude --date-override 2026-12-01T09:14:50
+Captured claude in the compartment agent: 7c1e3a5b9d2f4e6a8c0b1d3f5a7e9c2b4d6f8a0e1c3b5d7f9a2e4c6b8d0f1a3c
+  STORED .gossil/capture/claude/chat.jsonl
+User: me (from USER)
+```
+
+Only the compartment `agent` can take a capture, so the capture needs no `--compartment`. Capture again with the
+same NAME after the transcript grows. The new check-in stores the change on top of the last one, and
+a file that did not change stores nothing:
+
+```text
+$ printf '{"role":"agent","text":"Wrote hello.py"}\n' >> ~/demo/session/chat.jsonl
+$ gos v capture --from ~/demo/session --as claude --date-override 2026-12-01T09:14:55
+Captured claude in the compartment agent: 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d
+  STORED .gossil/capture/claude/chat.jsonl
+User: me (from USER)
+$ gos v cat --path .gossil/capture/claude/chat.jsonl
+{"role":"user","text":"Write a greeting script"}
+{"role":"agent","text":"Wrote hello.py"}
+```
+
+A capture refuses a path inside a working copy and the SQLite file. Inside the folder, it
+skips each symbolic link. A stock clone gets no captured file, because each check-in of a compartment
+is private. The [command reference](cli.md#capture-a-file-from-outside-the-working-copy) gives the
+rules.
+
 ## Remove a secret with purge
 
 Your agent pasted an API token into a working file, and a commit recorded it. `gos v purge files PATH`
@@ -1069,7 +1105,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 16 check-ins, 3 issues, 15 tables compared
+verified: 18 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
@@ -1152,7 +1188,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 16 check-ins, 3 issues, 15 tables compared
+verified: 18 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1378,6 +1414,7 @@ file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 | Check the repository | `git fsck` | `fossil test-integrity` | `gos v verify` |
 | Back up the repository | Copy the `.git` folder, or `git bundle create FILE --all` | `fossil backup FILE` | `gos v backup FILE` |
 | Remove a secret from the history | `git filter-repo`, which gives each later commit a new hash | `fossil purge files PATH`, then a shun on the page `/shun` | `gos v purge files PATH --yes`, on a private branch |
+| Record a file from outside the working copy, such as an agent transcript | No command | No command | `gos v capture --from PATH --as NAME` |
 | Track tasks | No command | `fossil ticket` | `gos i task create`, `list`, `show` |
 | Make stock Fossil refuse the repository file | No command | No command | `gos v lock`, `gos v unlock` |
 

@@ -716,8 +716,14 @@ impl WriteTransaction<'_> {
                     checkin.commit.hash
                 )));
             }
-            // The tip of a selected branch still holds the path.
-            if let Some(checkin) = selected.iter().find(|checkin| checkin.leaf) {
+            // The tip of a selected branch still holds the path. A captured path is no
+            // working file, so its tip keeps the purged version, which each later C carries
+            // as it is (2026-12-11, call of the developer).
+            if let Some(checkin) = selected
+                .iter()
+                .find(|checkin| checkin.leaf)
+                .filter(|_| !super::compartment_branch::captured(path))
+            {
                 return Err(StorageError::state(match &checkin.part {
                     Some(_) => {
                         let name = part_option(&checkin.part, names);
@@ -938,9 +944,11 @@ impl WriteTransaction<'_> {
                 Value::Null => String::new(),
                 other => text(other, "shown check-ins")?,
             };
-            // Each compartment whose selected C the working copy shows.
+            // Each compartment whose selected C the working copy shows. A working copy shows
+            // no captured path, so the C stays fit to show after its purge.
             let compartments: Vec<&str> = heads
                 .split(' ')
+                .filter(|_| !super::compartment_branch::captured(path))
                 .filter_map(|pair| pair.split_once(':'))
                 .filter(|(_, hash)| check.chosen.contains(*hash))
                 .map(|(compartment, _)| compartment)
@@ -1034,9 +1042,10 @@ impl WriteTransaction<'_> {
             });
         let mut reason = None;
         for (part, tip) in behind {
-            let tip = self
-                .recorded_version(principal, tip, limits, work, parse)
-                .await?;
+            let tip = super::compartment_branch::working_part(
+                self.recorded_version(principal, tip, limits, work, parse)
+                    .await?,
+            );
             let code = self.code_paths(checkout, tracking, work).await?;
             reason = super::take_in::held_back(part, &tip, &code).and_then(|held| held.held);
         }
@@ -1235,8 +1244,9 @@ impl LocalOwnerRepository {
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<PurgeOutcome, StorageError> {
+        // A captured path, below `.gossil/capture/`, is a path too.
         for path in request.paths {
-            capture::checked_path(path, tracking)?;
+            capture::checked_name(path, tracking)?;
         }
         if let PurgeScope::Branch(branch) = request.scope
             && super::compartment_branch::reserved(branch)

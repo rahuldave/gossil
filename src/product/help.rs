@@ -168,6 +168,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["capture"],
+        usage: crate::vcs_capture::USAGE,
+        summary: "Record a file or a folder from outside the working copy, such as an agent transcript, in a private check-in of a compartment",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["source"],
         usage: crate::vcs_source::USAGE,
         summary: "Register a Git repository in the source registry, or list the registered repositories",

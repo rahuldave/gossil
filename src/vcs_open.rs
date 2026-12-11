@@ -524,8 +524,19 @@ fn names(path: &Path) -> Result<Vec<String>, Error> {
         .collect()
 }
 
+/// Say whether a name given to a command is a captured path, `.gossil/capture` or a path
+/// below it, which names a path of a check-in C from the root.
+/// # Arguments
+/// * `path` - The name as given.
+/// # Returns
+/// True for a captured path.
+fn captured_name(path: &str) -> bool {
+    path == ".gossil/capture" || path.starts_with(".gossil/capture/")
+}
+
 /// Turn each path of the command line, relative to the current folder, into the path
-/// from the root of the checkout, as Fossil's `file_tree_name` does.
+/// from the root of the checkout, as Fossil's `file_tree_name` does. A captured path stays
+/// as written, from the root.
 ///
 /// In the root of the checkout, a relative path stays as written. Below
 /// the root, the command joins the path to the current folder and folds each `.` and
@@ -556,7 +567,9 @@ pub(crate) fn tree_paths(paths: Vec<String>) -> Result<Vec<String>, Error> {
             if path.is_empty() {
                 return Err(Error::from("an empty path names no file"));
             }
-            if below.is_empty() && !path.starts_with('/') {
+            // A captured path is a path of a check-in C from the root, and no working
+            // file, so it does not depend on the current folder.
+            if (below.is_empty() && !path.starts_with('/')) || captured_name(&path) {
                 return Ok(path);
             }
             if root_names.is_none() {

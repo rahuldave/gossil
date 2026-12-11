@@ -4,6 +4,7 @@
 //! Capture and recheck the complete explicit batch before publishing native tracking rows.
 use super::{StorageError, TrackingLimits};
 use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
+pub(in crate::storage::repository) mod outside;
 mod unix;
 pub(in crate::storage::repository) mod write;
 use unix::Facts;
@@ -112,6 +113,31 @@ pub(in crate::storage::repository) fn checked_path(
         ));
     }
     Ok(())
+}
+
+/// Check a name that a read of a version takes: the path of a working file, as
+/// [`checked_path`] checks it, or a captured path `.gossil/capture/NAME/REL`, whose part
+/// `NAME/REL` [`checked_path`] checks. A manifest may hold such a name, so the folder
+/// `.gossil/capture` itself is refused here, and only the filter of a diff takes it.
+/// # Arguments
+/// * `path` - The name, from the root.
+/// * `limits` - The path ceilings.
+/// # Returns
+/// Success for a valid name.
+/// # Errors
+/// The refusals of [`checked_path`].
+pub(in crate::storage::repository) fn checked_name(
+    path: &str,
+    limits: TrackingLimits,
+) -> Result<(), StorageError> {
+    use crate::storage::repository::compartment_branch::CAPTURED;
+    if path.len() > limits.path_bytes {
+        return Err(StorageError::state("invalid tracking path"));
+    }
+    match path.strip_prefix(CAPTURED) {
+        Some(rest) => checked_path(rest, limits),
+        None => checked_path(path, limits),
+    }
 }
 
 /// Open the exact registration identity; no symlink component is followed.
@@ -3261,6 +3287,27 @@ mod tests {
                 std::fs::remove_dir(&path).unwrap();
             }
         }
+    }
+
+    /// A captured path is a name of a version, and the folder that holds them is not, so
+    /// no manifest may hold a file at `.gossil/capture`.
+    /// # Panics
+    /// Panics if a name is judged wrongly.
+    #[test]
+    fn checked_name_takes_a_captured_path_and_not_its_folder() {
+        for good in ["a/b", ".gossil/capture/t/a", ".gossil/capture/t/d/e"] {
+            assert!(checked_name(good, limits()).is_ok(), "{good}");
+        }
+        for bad in [
+            ".gossil/capture",
+            ".gossil/capture/",
+            ".gossil/x",
+            ".gossil/capture/..",
+        ] {
+            assert!(checked_name(bad, limits()).is_err(), "{bad}");
+        }
+        let long = format!(".gossil/capture/t/{}", "x".repeat(limits().path_bytes));
+        assert!(checked_name(&long, limits()).is_err());
     }
 
     /// Fossil's checkout database names, with their suffixes, are reserved in any

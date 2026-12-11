@@ -86,7 +86,11 @@ impl<'a> Filter<'a> {
             if simple == "." {
                 return Ok(Self { names: None });
             }
-            capture::checked_path(&simple, tracking)?;
+            // A captured path, below `.gossil/capture/`, is a name too, and so is the
+            // folder that holds them all.
+            if simple != super::compartment_branch::CAPTURED.trim_end_matches('/') {
+                capture::checked_name(&simple, tracking)?;
+            }
             names.push((path.as_str(), simple, false));
         }
         Ok(Self {
@@ -623,12 +627,24 @@ impl LocalOwnerRepository {
                             )
                         )
                     });
+                    // A captured path is no working file, so a diff with the working
+                    // files leaves it out. A diff of two versions shows it.
+                    let working = |files: Vec<RecordedFile>| {
+                        if request.to.is_some() {
+                            files
+                        } else {
+                            files
+                                .into_iter()
+                                .filter(|file| !super::compartment_branch::captured(&file.path))
+                                .collect()
+                        }
+                    };
                     parts.push(Part {
                         header,
                         owner: part.map(|c| c.id.clone()),
-                        old: sorted_files(old),
+                        old: working(sorted_files(old)),
                         new: new.map(sorted_files),
-                        current: sorted_files(current),
+                        current: working(sorted_files(current)),
                     });
                 }
             }
@@ -821,7 +837,17 @@ impl LocalOwnerRepository {
                 for (name, path, used) in names {
                     // Fossil's `file_isdir` follows a symlink, and is 0 only when nothing
                     // is at the end of it.
-                    if !used && !pass.found(path, tracking)? {
+                    // A captured path is no working file: a diff with the working
+                    // files leaves it out, and only a diff of two versions can miss it.
+                    let captured = path
+                        == super::compartment_branch::CAPTURED.trim_end_matches('/')
+                        || super::compartment_branch::captured(path);
+                    let missing = if captured {
+                        request.to.is_some()
+                    } else {
+                        !pass.found(path, tracking)?
+                    };
+                    if !used && missing {
                         return Err(StorageError::state(format!("not found: '{name}'")));
                     }
                 }
@@ -869,7 +895,26 @@ mod tests {
             let all: Vec<String> = all.iter().map(|p| (*p).to_owned()).collect();
             assert!(Filter::new(&all, limits).unwrap().matches("y"), "{all:?}");
         }
-        for bad in ["../a", "a/../../b", "/abs", "", ".gossil/x", "e/.."] {
+        assert!(
+            Filter::new(&[".gossil/capture/t/a".to_owned()], limits)
+                .unwrap()
+                .matches(".gossil/capture/t/a")
+        );
+        assert!(
+            Filter::new(&[".gossil/capture".to_owned()], limits)
+                .unwrap()
+                .matches(".gossil/capture/t/a")
+        );
+        for bad in [
+            "../a",
+            "a/../../b",
+            "/abs",
+            "",
+            ".gossil/x",
+            "e/..",
+            ".gossil/capture/..",
+            ".gossil/capture/.gossil/x",
+        ] {
             let error = Filter::new(&[bad.to_owned()], limits).err().unwrap();
             assert_eq!(error.operation, "invalid tracking path", "{bad}");
         }

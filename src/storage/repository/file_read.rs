@@ -93,8 +93,9 @@ impl LocalOwnerRepository {
         tracking: TrackingLimits,
         out: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
     ) -> Result<Option<String>, StorageError> {
+        // A captured path, below `.gossil/capture/`, is a name too.
         for path in request.paths {
-            capture::checked_path(path, tracking)?;
+            capture::checked_name(path, tracking)?;
         }
         let (content, mut work, mut parse) = super::verification::proof_ledgers(limits)?;
         let limits = AdmissionLimits {

@@ -823,6 +823,8 @@ pub mod product;
 mod vcs_backup;
 /// List the branches and name the branch of a checkout with `branch`.
 mod vcs_branch;
+/// Record a file or a folder from outside the working copy with `capture`.
+mod vcs_capture;
 /// Print recorded files of a version with `cat`.
 mod vcs_cat;
 /// Close a checkout with `close`.

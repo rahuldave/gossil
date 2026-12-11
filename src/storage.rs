@@ -52,21 +52,22 @@ mod schema;
 pub use backup::{BackupSummary, RestoreSummary};
 pub(crate) use backup::{backup, restore};
 pub use content::Limits;
+pub use repository::check_capture_name;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
-    CHECKOUT_ROOT, CatRequest, CheckoutStatus, CheckoutView, ClaimedPath, ClockDate, CloseRequest,
-    CommitOptions, CompartmentCheckIn, CompartmentEntry, CompartmentStatus, CreateOptions,
-    DefaultLocation, DiffRequest, FileAction, FileChange, FossilLock, HeldPath, InitializeOptions,
-    IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository, MaterializeKind,
-    OtherLeaf, PathsChange, PathsEdit, PathsEdited, PendingAdd, PrivateIssueRequest,
-    PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest,
-    PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope, PurgedEntry, RecordReference,
-    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView,
-    SkippedPath, SourceEntry, SourceLocation, TagEntry, TagOutcome, TagRequest, TakenIn,
-    TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote,
-    UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
-    VersionStamp,
+    CHECKOUT_ROOT, CaptureOutcome, CaptureRequest, CatRequest, CheckoutStatus, CheckoutView,
+    ClaimedPath, ClockDate, CloseRequest, CommitOptions, CompartmentCheckIn, CompartmentEntry,
+    CompartmentStatus, CreateOptions, DefaultLocation, DiffRequest, FileAction, FileChange,
+    FossilLock, HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,
+    LocalOwnerRepository, MaterializeKind, OtherLeaf, PathsChange, PathsEdit, PathsEdited,
+    PendingAdd, PrivateIssueRequest, PrivateRecordWrite, PrivateRecordingOutcome,
+    PrivateRecordingRequest, ProjectInitRequest, PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope,
+    PurgedEntry, RecordReference, RecordedCheckin, RevertAction, RevertLine, RevertOutcome,
+    RevertRequest, SharedView, SkippedEntry, SkippedPath, SourceEntry, SourceLocation, TagEntry,
+    TagOutcome, TagRequest, TakenIn, TrackedChange, TrackedState, TrackingLimits, UndoAction,
+    UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
+    UserSource, VerifySummary, VersionStamp,
 };
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]
