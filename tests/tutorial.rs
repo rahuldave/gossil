@@ -88,6 +88,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v purge files ",
         "gos v purge list",
         "gos v capture ",
+        "gos v capture list",
+        "gos v capture export ",
         "gos i init",
         "gos i task create ",
         "gos i task list",

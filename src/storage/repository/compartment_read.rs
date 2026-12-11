@@ -317,6 +317,33 @@ pub(super) struct ReadWork<'a> {
 /// Find each check-in C whose hash starts with a prefix, and the branch of each.
 const C_BY_PREFIX: &str = "SELECT CAST(b.uuid AS BLOB),CAST(x.value AS BLOB) FROM blob b JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE substr(b.uuid,1,length(?1))=?1 AND x.value GLOB 'gossil-compartment/*' ORDER BY b.rid LIMIT 2";
 
+/// Give the full hash of the one check-in C that a hash prefix names, for the refusal
+/// of a command that takes only a version of the code.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `name` - A hash prefix of hexadecimal digits.
+/// * `width` - The ceiling of one value.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The hash, or `None` when the name is no hash prefix of exactly one C.
+/// # Errors
+/// Refuses SQL failures.
+pub(super) async fn c_named(
+    tx: &mut WriteTransaction<'_>,
+    name: &str,
+    width: usize,
+    work: &mut Budget,
+) -> Result<Option<String>, StorageError> {
+    // The caller gives only a hash prefix, which `version_name::parse` found.
+    let prefix = name.to_ascii_lowercase();
+    let rows = bounded_rows(tx, C_BY_PREFIX, vec![Value::Text(prefix)], 2, width, work).await?;
+    let [row] = rows.as_slice() else {
+        return Ok(None);
+    };
+    let [hash, _] = columns(row, "compartment version shape")?;
+    text_value(hash, "compartment version shape").map(Some)
+}
+
 /// Resolve the name of a version for a read command.
 ///
 /// A hash or a unique hash prefix may name a check-in C of a compartment, and must then

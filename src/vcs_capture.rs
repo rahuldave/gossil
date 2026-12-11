@@ -9,6 +9,9 @@
 //! has exactly one. The comment is `Capture NAME` without `-m`. The date and the user
 //! follow the rules of a commit. A capture that changes nothing exits 1.
 //!
+//! `gos v capture export` and `gos v capture list`, in the module `export`, read the captures
+//! back.
+//!
 //! ## Recommendations
 //! Capture again with the same NAME after the source grows. The new C stores the
 //! change on top of the last one.
@@ -19,11 +22,13 @@ use std::{
     path::PathBuf,
 };
 
+mod export;
+
 /// Preserve underlying grammar, admission, storage and output failures.
 type Error = Box<dyn std::error::Error>;
 
-/// The usage line of capture.
-pub(crate) const USAGE: &str = "Usage: gossil vcs capture --from PATH --as NAME [--compartment NAME] [-m|--comment TEXT] [--user ACTOR] [--date-override DATE] [--allow-future] [--repository REPO] [--checkout ID]";
+/// The usage lines of capture, of its export and of its list.
+pub(crate) const USAGE: &str = "Usage: gossil vcs capture --from PATH --as NAME [--compartment NAME] [-m|--comment TEXT] [--user ACTOR] [--date-override DATE] [--allow-future] [--repository REPO] [--checkout ID]\n       gossil vcs capture export [-r VERSION] --as NAME --to DIR [--compartment NAME] [--repository REPO] [--checkout ID]\n       gossil vcs capture list [--compartment NAME] [--repository REPO] [--checkout ID]";
 
 /// The refusal of a capture that records nothing, which exits 1.
 const NO_CHANGE: &str =
@@ -181,17 +186,25 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
     })
 }
 
-/// Admit the existing locator binding and run one capture.
+/// Admit the binding of the existing locator, and run one capture.
+///
+/// When the first argument is `export` or `list`, run [`export::run`] or
+/// [`export::list`] instead.
 /// # Arguments
-/// * `args` - Exact suffix following the capture verb.
+/// * `args` - The exact arguments that follow the capture verb.
 /// # Returns
-/// Success after the result has been written to standard output.
+/// Success, after the command writes the result to standard output.
 /// # Errors
-/// Propagates grammar, locator, admission, capture, SQL and output errors. A capture
-/// that records nothing exits 1.
+/// Passes on the errors of the grammar, the locator, admission, the capture, SQL and the
+/// output. A capture that records nothing exits 1.
 /// # Panics
-/// Panics if called from an already running Tokio runtime.
+/// Panics if the caller already runs inside a Tokio runtime.
 pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
+    match args.first().and_then(|arg| arg.to_str()) {
+        Some("export") => return export::run(&args[1..]),
+        Some("list") => return export::list(&args[1..]),
+        _ => (),
+    }
     let options = options(args)?;
     // `--from` is relative to the folder where the command runs.
     let from = std::path::absolute(&options.from)?;

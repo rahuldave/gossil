@@ -349,7 +349,7 @@ fn rename_new(directory: &File, from: &CStr, to: &CStr) -> std::io::Result<()> {
 /// * `to` - The new name.
 /// # Returns
 /// The result. `EINVAL`, `ENOSYS` or `ENOTSUP` means that the file system lacks it.
-fn native_rename_new(directory: &File, from: &CStr, to: &CStr) -> std::io::Result<()> {
+pub(super) fn native_rename_new(directory: &File, from: &CStr, to: &CStr) -> std::io::Result<()> {
     #[cfg(test)]
     if NO_NATIVE_RENAME.with(std::cell::Cell::get) {
         return Err(std::io::Error::from_raw_os_error(libc::ENOSYS));
@@ -388,6 +388,24 @@ fn link_rename(directory: &File, from: &CStr, to: &CStr) -> std::io::Result<()> 
 }
 
 impl Pass<'_> {
+    /// Give the mode of a new folder before the umask.
+    ///
+    /// The mode is 0700 for a private pass, and 0777 otherwise, as `mkdir` gives it.
+    /// # Returns
+    /// The mode.
+    fn folder_mode(&self) -> libc::mode_t {
+        if self.private { 0o700 } else { 0o777 }
+    }
+
+    /// Give the mode of a new file before the umask.
+    ///
+    /// The mode is 0600 for a private pass, and 0666 otherwise.
+    /// # Returns
+    /// The mode.
+    fn file_mode(&self) -> u16 {
+        if self.private { 0o600 } else { 0o666 }
+    }
+
     /// Say what a path names, with no symlink followed, without changing anything.
     /// # Arguments
     /// * `path` - A checked relative path.
@@ -449,8 +467,8 @@ impl Pass<'_> {
     /// Open the directory that holds a path, for writes, and create each absent
     /// directory of the path when `create` is set.
     ///
-    /// Each new directory has mode 0777 less the umask, as `mkdir` gives it, and its
-    /// parent is synced after it.
+    /// Each new directory has mode 0777 less the umask, as `mkdir` gives it, or 0700
+    /// less the umask in a private pass, and its parent is synced after it.
     /// # Arguments
     /// * `path` - A checked relative path.
     /// * `create` - Whether to create absent directories.
@@ -480,8 +498,9 @@ impl Pass<'_> {
                 Ok(next) => next,
                 Err(error) if absent(&error) && create => {
                     // SAFETY: the descriptor and the name stay live through the call.
-                    let made =
-                        check(unsafe { libc::mkdirat(current.as_raw_fd(), child.as_ptr(), 0o777) });
+                    let made = check(unsafe {
+                        libc::mkdirat(current.as_raw_fd(), child.as_ptr(), self.folder_mode())
+                    });
                     // Another process may make the directory first.
                     if let Err(error) = made
                         && error.raw_os_error() != Some(libc::EEXIST)
@@ -663,8 +682,9 @@ impl Pass<'_> {
     /// it, gives it its mode and syncs it. It then renames a new file into place by a
     /// rename that refuses a name that exists. A replaced file must still have the
     /// facts in `replace` immediately before the rename. It syncs the directory after
-    /// the rename. A new file has mode 0666 less the umask, and a replaced file keeps
-    /// its old permission bits, as Fossil's write in place does. Then it sets the
+    /// the rename. A new file has mode 0666 less the umask, or 0600 less the umask in a
+    /// private pass, and a replaced file keeps its old permission bits, as Fossil's
+    /// write in place does. Then it sets the
     /// executable bits as Fossil's `file_setexe` sets them.
     /// # Arguments
     /// * `parent` - The directory of the path.
@@ -700,7 +720,7 @@ impl Pass<'_> {
                 directory.as_raw_fd(),
                 temp.as_ptr(),
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                0o666 as libc::c_uint,
+                libc::c_uint::from(self.file_mode()),
             )
         })
         .map_err(failed(path))?;

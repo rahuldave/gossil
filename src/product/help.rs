@@ -170,7 +170,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["capture"],
         usage: crate::vcs_capture::USAGE,
-        summary: "Record a file or a folder from outside the working copy, such as an agent transcript, in a private check-in of a compartment",
+        summary: "Record a file or a folder from outside the working copy, such as an agent transcript, in a private check-in of a compartment, list the captures, or export one into a new folder",
         own_help: false,
     },
     VcsCommand {

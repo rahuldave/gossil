@@ -490,7 +490,7 @@ impl LocalOwnerRepository {
 /// The fence.
 /// # Errors
 /// Refuses a row of a working copy that does not decode, and SQL failures.
-async fn fence(
+pub(super) async fn fence(
     tx: &mut crate::storage::WriteTransaction<'_>,
     work: &mut crate::storage::content::Budget,
 ) -> Result<Fence, StorageError> {

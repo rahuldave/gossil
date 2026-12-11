@@ -806,4 +806,27 @@ fn capture_finds_its_checkout() {
     ok(f.run(&d, &["v", "capture", "--from", "../../src", "--as", "s"]));
     let cat = ok(f.run(&d, &["v", "cat", "--path", ".gossil/capture/s/t.txt"]));
     assert_eq!(text(&cat), "t2\n");
+    // Export and list find the checkout from a subfolder, and a relative --to counts
+    // from the current folder.
+    let list = ok(f.run(&d, &["v", "capture", "list"]));
+    assert!(
+        text(&list).starts_with("s in agent: 1 file, at "),
+        "{}",
+        text(&list)
+    );
+    ok(f.run(
+        &d,
+        &["v", "capture", "export", "--as", "s", "--to", "../../out"],
+    ));
+    assert_eq!(
+        std::fs::read_to_string(f.home.join("out/t.txt")).unwrap(),
+        "t2\n"
+    );
+    for args in [
+        &["v", "capture", "list"][..],
+        &["v", "capture", "export", "--as", "s", "--to", "out2"],
+    ] {
+        refused(f.run(&f.home, args), &["no checkout holds", "gos v open"]);
+    }
+    assert!(!f.home.join("out2").exists());
 }

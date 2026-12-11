@@ -489,6 +489,8 @@ Some agents write their transcripts outside the working copy, for example under 
 gos v capture --from ~/.claude/projects/hello/session.jsonl --as claude-session
 gos v capture --from ~/.claude/projects/hello --as claude --compartment agent
 gos v cat --path .gossil/capture/claude-session/session.jsonl
+gos v capture list
+gos v capture export --as claude --to ~/claude-read-back
 ```
 
 When only one compartment can take a capture, such as `agent`, `--compartment` may be left out. A
@@ -497,6 +499,11 @@ grows stores a small delta.
 A capture writes no working file, and status, diff, update and revert never show a captured path as a
 working file. `cat` reads it, and `gos v purge files` removes it. The
 [command reference](cli.md#capture-a-file-from-outside-the-working-copy) gives the rules.
+
+`gos v capture list` names each capture, and `gos v capture export` writes every file of one capture
+into a new folder outside each working copy. That folder holds private bytes, and no `gos`
+command tracks or purges it. The [command reference](cli.md#read-a-capture-back) gives the rules of
+export.
 
 ## Register the Git repository of your code
 
