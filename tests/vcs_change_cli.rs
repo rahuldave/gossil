@@ -501,9 +501,9 @@ fn change_refuses_each_bad_request() {
         ),
         (vec!["v", "change", "done"], 69, "not available"),
         (
-            vec!["v", "change", "show", "kkk", "--at", "p"],
-            69,
-            "not available",
+            vec!["v", "change", "show", "kkk", "--at", "abcd"],
+            64,
+            "takes no CHANGE and no --path",
         ),
         (
             vec!["v", "change", "start", "task:zzzzzz"],

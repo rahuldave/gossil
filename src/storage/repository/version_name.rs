@@ -11,6 +11,12 @@
 //! 6. A branch or tag name, the newest check-in with that name. A name that both scopes
 //!    hold is refused, and the message shows both prefixed forms.
 //!
+//! `point:PREFIX` names a point of a change by a prefix of its payload hash, of at least
+//! `POINT_DIGITS` (10) hexadecimal digits. Only `update`, `checkout`, `cat` and `diff` take it,
+//! and they resolve it to the member of the point in one compartment. `task:ID` names the
+//! changes of a task, not one version. So every command refuses it as a version name, and
+//! names `gos v change show --at task:ID`.
+//!
 //! A branch or tag NAME is the tag `sym-NAME` of Fossil, and the newest check-in is the
 //! one with the latest `event.mtime`, as `most_recent_event_with_tag` of Fossil's
 //! `name.c` selects it. The scope of a check-in is private when the `private` table
@@ -33,6 +39,13 @@ pub(super) const MAX_NAME_BYTES: usize = 255;
 
 /// The names that work, for a refusal of a name that selects no check-in.
 pub(super) const NAMES: &str = "A version is a full hash, a unique prefix of at least 4 hexadecimal digits, tip, latest, trunk, current, prev, previous, next, a branch or tag name, or private:NAME, shared:NAME or tag:NAME. gos v branch list -a lists the branches.";
+
+/// The fewest hexadecimal digits of `point:PREFIX`, the digits of the address that
+/// `gos v change show` prints.
+pub(crate) const POINT_DIGITS: usize = 10;
+
+/// The prefix of the version name of a point.
+pub(crate) const POINT: &str = "point:";
 
 /// The prefixes of Fossil that the first cut does not read yet.
 const LATER_PREFIXES: [&str; 4] = ["date", "root", "start", "merge-in"];
@@ -66,6 +79,8 @@ pub(super) enum Name<'a> {
     /// A plain name that starts like a date. It selects a branch or tag of that name,
     /// and [`dated`] refuses it as a date when no check-in has the name.
     Dated(&'a str),
+    /// The prefix of the payload hash of a point, in lower case, for `point:PREFIX`.
+    Point(String),
     /// A branch or tag name, and the scope that it selects from.
     Symbol {
         /// The name, without its prefix.
@@ -124,7 +139,8 @@ pub(super) fn check_length(name: &str) -> Result<(), StorageError> {
 /// The kind of the name.
 /// # Errors
 /// Refuses with status 69 a date, a name with a date, a prefix that the first cut lacks
-/// and every other prefix. Refuses with status 1 an empty name and a name over 255 bytes.
+/// and every other prefix. Refuses with status 1 an empty name, a name over 255 bytes,
+/// `task:ID`, and a point prefix that is not 10 to 64 hexadecimal digits.
 pub(super) fn parse(name: &str) -> Result<Name<'_>, StorageError> {
     match name {
         "tip" | "latest" => return Ok(Name::Tip),
@@ -145,6 +161,10 @@ pub(super) fn parse(name: &str) -> Result<Name<'_>, StorageError> {
         check_length(name)?;
         return Ok(Name::Dated(name));
     }
+    if let Some(prefix) = name.strip_prefix(POINT) {
+        return point_prefix(prefix).map(Name::Point);
+    }
+    not_a_task(name)?;
     if let Some((prefix, rest)) = name.split_once(':') {
         let scope = match prefix {
             "private" => NameScope::Private,
@@ -177,6 +197,42 @@ pub(super) fn parse(name: &str) -> Result<Name<'_>, StorageError> {
         name,
         scope: NameScope::Either,
     })
+}
+
+/// Refuse `task:ID` as a version name.
+///
+/// A task can have several changes, and each change several points, so `task:ID` names
+/// not one version.
+/// # Arguments
+/// * `name` - The name of the command line.
+/// # Returns
+/// Success for each name that does not start with `task:`.
+/// # Errors
+/// Refuses `task:ID` with status 1, and names `gos v change show --at task:ID`.
+pub(super) fn not_a_task(name: &str) -> Result<(), StorageError> {
+    if name.starts_with("task:") {
+        return Err(StorageError::state(format!(
+            "{name:?} names the changes of a task, and no one version; gos v change show --at {name} lists the points of the task, and point:PREFIX names one of them"
+        )));
+    }
+    Ok(())
+}
+
+/// Check the prefix of `point:PREFIX`.
+/// # Arguments
+/// * `prefix` - The text after `point:`.
+/// # Returns
+/// The prefix in lower case.
+/// # Errors
+/// Refuses a prefix that is not [`POINT_DIGITS`] to 64 hexadecimal digits.
+pub(crate) fn point_prefix(prefix: &str) -> Result<String, StorageError> {
+    if (POINT_DIGITS..=64).contains(&prefix.len()) && prefix.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(prefix.to_ascii_lowercase());
+    }
+    Err(StorageError::state(format!(
+        "point:{prefix} is no address of a point: an address has {POINT_DIGITS} to 64 hexadecimal digits after point:, as gos v change show prints it"
+    )))
 }
 
 /// Find the newest check-in of one scope that carries the tag `sym-NAME`.
@@ -378,6 +434,44 @@ mod tests {
         assert!(!is_date("2026-12-0"));
         assert!(!is_date("2026_12_01"));
         assert!(!is_date("20261201xx"));
+    }
+
+    /// `point:PREFIX` takes 10 to 64 hexadecimal digits, and `task:ID` is no version name.
+    /// Both refusals exit 1.
+    #[test]
+    fn points_and_tasks() {
+        assert_eq!(
+            parse("point:ABCDEF0123").unwrap(),
+            Name::Point("abcdef0123".into())
+        );
+        assert_eq!(
+            parse(&format!("point:{}", "a".repeat(64))).unwrap(),
+            Name::Point("a".repeat(64))
+        );
+        for name in [
+            "point:abcdef012".to_owned(),
+            "point:".to_owned(),
+            "point:abcdefghij".to_owned(),
+            format!("point:{}", "a".repeat(65)),
+        ] {
+            let error = parse(&name).unwrap_err();
+            assert!(!crate::storage::unsupported(&error), "{name}");
+            assert!(
+                error.to_string().contains("is no address of a point"),
+                "{name}"
+            );
+        }
+        for name in ["task:kkk", "task:"] {
+            let error = parse(name).unwrap_err();
+            assert!(!crate::storage::unsupported(&error), "{name}");
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("gos v change show --at {name} lists")),
+                "{error}"
+            );
+        }
+        assert!(not_a_task("trunk").is_ok());
     }
 
     /// A name of 0 or more than 255 bytes is refused with status 1, and names the rule.

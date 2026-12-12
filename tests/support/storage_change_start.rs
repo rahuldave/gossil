@@ -1474,6 +1474,25 @@ fn an_address_grows_until_no_other_point_shares_it() {
     let two = format!("{}2{}", "a".repeat(11), "0".repeat(52));
     let other = "b".repeat(64);
     let all = [one.clone(), two.clone(), other.clone()];
-    assert_eq!(address(&one, &all), format!("point:{}1", "a".repeat(11)));
-    assert_eq!(address(&other, &all), format!("point:{}", "b".repeat(10)));
+    assert_eq!(
+        address(&one, &all).unwrap(),
+        format!("point:{}1", "a".repeat(11))
+    );
+    assert_eq!(
+        address(&other, &all).unwrap(),
+        format!("point:{}", "b".repeat(10))
+    );
+    // A hash that a hand edit left as other than lowercase hex is refused, not sliced.
+    for bad in [
+        String::new(),
+        format!("{}é{}", "a".repeat(9), "0".repeat(53)),
+        "z".repeat(64),
+        "A".repeat(64),
+    ] {
+        let error = address(&bad, &all).unwrap_err();
+        assert!(
+            error.to_string().contains("is not lowercase hex"),
+            "{error}"
+        );
+    }
 }

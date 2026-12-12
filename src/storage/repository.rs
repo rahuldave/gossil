@@ -135,6 +135,12 @@ pub use change_start::{
 #[path = "change_bind.rs"]
 mod change_bind;
 pub use change_bind::{BoundWorkingCopy, ChangeBind, ChangeBound, PointEntry, PointMember};
+/// Read the points that name a Git commit, a check-in or a task, and resolve `point:PREFIX`.
+///
+/// The module is a child of this one so that it shares the owner's admission.
+#[path = "change_at.rs"]
+mod change_at;
+pub use change_at::{AtRef, PointAt, PointsAt};
 /// Change the path patterns of a native compartment with a ticket change.
 ///
 /// The module is a child of this one so that it shares the owner's admission.

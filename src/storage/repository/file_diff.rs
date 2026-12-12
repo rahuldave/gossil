@@ -12,7 +12,7 @@
 //! Give the output to a buffered writer, as it comes. The diff holds in memory only the
 //! two versions of one file at a time.
 use super::compartment_read::{
-    ReadParts, ReadVersion, ReadWork, part_at, read_parts, read_version,
+    ReadParts, ReadVersion, ReadWork, part_at, point_parts, read_parts, read_version,
 };
 use super::recorded_history::RecordedFile;
 use super::tracking::{TrackingLimits, capture};
@@ -605,8 +605,20 @@ impl LocalOwnerRepository {
                     work: &mut work,
                     parse: &mut parse,
                 };
+                // A point covers only the compartments that it names.
+                let named = point_parts(
+                    "diff",
+                    &scope,
+                    note.as_deref(),
+                    &[from.as_ref(), to.as_ref()],
+                )?;
                 let all = std::iter::once(None).chain(shown.iter().map(Some));
-                for part in all.filter(|part| scope.covers(part.map(|c| c.id.as_str()))) {
+                for part in all.filter(|part| {
+                    scope.covers(part.map(|c| c.id.as_str()))
+                        && named
+                            .as_ref()
+                            .is_none_or(|ids| part.is_some_and(|c| ids.contains(&c.id)))
+                }) {
                     let current = part_at(&mut tx, &line, part, None, &mut read).await?;
                     let old = match &from {
                         Some(from) => part_at(&mut tx, &line, part, Some(from), &mut read).await?,

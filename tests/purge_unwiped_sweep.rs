@@ -294,6 +294,19 @@ const CASES: &[Case] = &[
         Kind::Write,
     ),
     case(&["v", "change", "show", "task:{task}"], Kind::Read),
+    case(&["v", "change", "show", "--at", "task:{task}"], Kind::Read),
+    case(
+        &[
+            "v",
+            "change",
+            "show",
+            "--at",
+            "git:{commit}",
+            "--repository",
+            "{repo}",
+        ],
+        Kind::Read,
+    ),
     // No working copy holds the root of `source`, so both hooks commands refuse with 78
     // after they print the note.
     Case {

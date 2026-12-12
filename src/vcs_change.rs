@@ -46,15 +46,15 @@
 use crate::change_record::CommitAlgorithm;
 use crate::product::issue::IssueFailure;
 use crate::storage::{
-    BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeQuery, ChangeSource,
-    ChangeStarted, PointEntry, PointMember, SourceEntry,
+    AtRef, BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeQuery, ChangeSource,
+    ChangeStarted, PointEntry, PointMember, PointsAt, SourceEntry,
 };
 use std::{ffi::OsString, io::Write, path::Path, path::PathBuf};
 
 mod hooks;
 
 /// The usage of `change`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
 
 /// The prefix of an argument that names a task.
 const TASK: &str = "task:";
@@ -94,6 +94,13 @@ enum Request {
         /// Install the hook, rather than print it.
         install: bool,
     },
+    /// Show each point that names a Git commit, a check-in or a task.
+    ShowAt {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// REF.
+        at: At,
+    },
     /// Show one change.
     Show {
         /// The repository, or `None` for the repository of the current checkout.
@@ -103,6 +110,45 @@ enum Request {
         /// The path of the source, or `None` for the current folder.
         path: Option<PathBuf>,
     },
+}
+
+/// REF of `change show --at`, with each prefix in lowercase hex.
+#[derive(Debug, PartialEq)]
+enum At {
+    /// `git:OID`, the ID or a prefix of a Git commit.
+    Git(String),
+    /// `checkin:HASH`, the hash or a prefix of a check-in.
+    Checkin(String),
+    /// `task:ID`, a task ID or a prefix of one.
+    Task(String),
+    /// A bare prefix of a Git commit or of a check-in.
+    Bare(String),
+}
+
+/// Read REF of `change show --at`.
+/// # Arguments
+/// * `text` - REF.
+/// # Returns
+/// REF, with each prefix in lowercase hex.
+/// # Errors
+/// Refuses each other form with status 64.
+fn at_ref(text: &str) -> Result<At, IssueFailure> {
+    let hex = |prefix: &str| {
+        ((4..=64).contains(&prefix.len()) && prefix.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| prefix.to_ascii_lowercase())
+    };
+    let at = match text.split_once(':') {
+        Some(("git", oid)) => hex(oid).map(At::Git),
+        Some(("checkin", hash)) => hex(hash).map(At::Checkin),
+        Some(("task", task)) => is_id(task).then(|| At::Task(task.to_owned())),
+        Some(_) => None,
+        None => hex(text).map(At::Bare),
+    };
+    at.ok_or_else(|| {
+        usage(&format!(
+            "change show --at takes git:OID, checkin:HASH, task:ID or a prefix of 4 to 64 hex digits, not {text}"
+        ))
+    })
 }
 
 /// The commit that `bind` binds.
@@ -133,6 +179,41 @@ fn is_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 32 && text.bytes().all(|byte| (b'k'..=b'z').contains(&byte))
 }
 
+/// Split an option of the form `--NAME=VALUE`.
+/// # Arguments
+/// * `text` - An argument.
+/// # Returns
+/// The option and its value, or the argument and `None` when it has no such form.
+fn split_flag(text: &str) -> (&str, Option<&str>) {
+    match text.split_once('=') {
+        Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+        _ => (text, None),
+    }
+}
+
+/// Take the value of an option, from its `=VALUE` or from the next argument.
+/// # Arguments
+/// * `flag` - The option.
+/// * `inline` - The value after `=`, if any.
+/// * `args` - The arguments that follow.
+/// # Returns
+/// The value.
+/// # Errors
+/// Refuses a missing or empty value with status 64.
+fn option_value(
+    flag: &str,
+    inline: Option<&str>,
+    args: &mut std::slice::Iter<'_, OsString>,
+) -> Result<OsString, IssueFailure> {
+    let value = match inline {
+        Some(value) => Some(OsString::from(value)),
+        None => args.next().cloned(),
+    };
+    value
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| usage(&format!("{flag} needs a value")))
+}
+
 /// Parse the arguments of `change`.
 /// # Arguments
 /// * `args` - The arguments after `change`.
@@ -161,6 +242,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         }
     };
     let (mut repository, mut path, mut name, mut commit) = (None, None, None, None);
+    let mut at = None;
     let mut head = false;
     while let Some(arg) = args.next() {
         let text = arg
@@ -169,17 +251,13 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         if matches!(text, "--help" | "-h") {
             return Ok(Request::Help);
         }
-        let slot = match text {
+        let (flag, inline) = split_flag(text);
+        let slot = match flag {
             "--repository" => &mut repository,
             "--path" => &mut path,
             "--commit" if verb == "bind" => &mut commit,
-            "--at" if verb == "show" => {
-                return Err(IssueFailure::new(
-                    69,
-                    "gossil: change show --at is not available in this build",
-                ));
-            }
-            "--head" if verb == "bind" => {
+            "--at" if verb == "show" => &mut at,
+            "--head" if verb == "bind" && inline.is_none() => {
                 if head {
                     return Err(usage("--head is given twice"));
                 }
@@ -193,16 +271,21 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
             _ => return Err(usage(&format!("unknown change argument {text}"))),
         };
         if slot.is_some() {
-            return Err(usage(&format!("{text} is given twice")));
+            return Err(usage(&format!("{flag} is given twice")));
         }
-        let value = args
-            .next()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| usage(&format!("{text} needs a value")))?;
-        *slot = Some(PathBuf::from(value));
+        *slot = Some(PathBuf::from(option_value(flag, inline, &mut args)?));
     }
     if verb == "bind" {
         return bind_request(repository, (commit, head), name, path);
+    }
+    if let Some(at) = at {
+        if name.is_some() || path.is_some() {
+            return Err(usage("change show --at REF takes no CHANGE and no --path"));
+        }
+        return Ok(Request::ShowAt {
+            repository,
+            at: at_ref(&at.to_string_lossy())?,
+        });
     }
     let name = name.ok_or_else(|| {
         usage(&format!(
@@ -312,20 +395,17 @@ fn hooks_request(args: &[OsString]) -> Result<Request, IssueFailure> {
         if matches!(text, "--help" | "-h") {
             return Ok(Request::Help);
         }
-        let slot = match text {
+        let (flag, inline) = split_flag(text);
+        let slot = match flag {
             "--repository" => &mut repository,
             "--path" => &mut path,
             "--hook" if install => &mut hook,
             _ => return Err(usage(&format!("unknown change hooks argument {text}"))),
         };
         if slot.is_some() {
-            return Err(usage(&format!("{text} is given twice")));
+            return Err(usage(&format!("{flag} is given twice")));
         }
-        let value = args
-            .next()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| usage(&format!("{text} needs a value")))?;
-        *slot = Some(PathBuf::from(value));
+        *slot = Some(PathBuf::from(option_value(flag, inline, &mut args)?));
     }
     if install {
         match hook.as_deref().and_then(Path::to_str) {
@@ -1217,6 +1297,122 @@ async fn show(
     }
 }
 
+/// Read the points that REF of `change show --at` names.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder, or `None` for a SQLite file that
+///   `--repository` names, which the read opens with no working copy.
+/// * `at` - REF.
+/// # Returns
+/// What the read found.
+/// # Errors
+/// Gives the refusals of the open, of [`full_task`] and of the read.
+async fn show_at(
+    repository: PathBuf,
+    checkout: Option<String>,
+    at: &At,
+) -> Result<PointsAt, IssueFailure> {
+    let mut owner = match checkout {
+        Some(checkout) => {
+            crate::vcs_open::admit_existing_read(repository, checkout)
+                .await
+                .map_err(boxed_failure)?
+                .0
+        }
+        None => crate::vcs_open::open_owner(
+            &repository,
+            crate::vcs_open::limits(),
+            crate::vcs_open::Access::Read,
+        )
+        .await
+        .map_err(failure_of)?,
+    };
+    let task = match at {
+        At::Task(prefix) => Some(full_task(&mut owner, prefix).await?),
+        _ => None,
+    };
+    let at = match (at, &task) {
+        (At::Git(oid), _) => AtRef::Git(oid),
+        (At::Checkin(hash), _) => AtRef::Checkin(hash),
+        (At::Bare(prefix), _) => AtRef::Bare(prefix),
+        (At::Task(_), task) => AtRef::Task(task.as_deref().unwrap_or_default()),
+    };
+    owner
+        .points_at(at, crate::vcs_open::limits())
+        .await
+        .map_err(failure_of)
+}
+
+/// Give the words of REF as the user gave it.
+/// # Arguments
+/// * `at` - REF.
+/// # Returns
+/// REF with its prefix.
+fn at_words(at: &At) -> String {
+    match at {
+        At::Git(oid) => format!("git:{oid}"),
+        At::Checkin(hash) => format!("checkin:{hash}"),
+        At::Task(task) => format!("task:{task}"),
+        At::Bare(prefix) => prefix.clone(),
+    }
+}
+
+/// Give the text of `change show --at`.
+/// # Arguments
+/// * `found` - What the read found.
+/// * `at` - REF, for the refusals.
+/// # Returns
+/// The line `at: REF`, then each point with every member, and below each check-in the
+/// words that say why it is unavailable.
+/// # Errors
+/// Refuses no match and two or more matches with status 78.
+fn at_text(found: PointsAt, at: &At) -> Result<String, IssueFailure> {
+    let words = at_words(at);
+    let (name, points) = match found {
+        PointsAt::Found { name, points } => (name, points),
+        PointsAt::NoMatch => {
+            return Err(refused(format!(
+                "no point names {words}; gos v change show CHANGE lists the points of a change"
+            )));
+        }
+        PointsAt::Many(many) => {
+            let mut text = format!(
+                "gossil: {words} matches more than one Git commit or check-in that a point names; give one of:"
+            );
+            for each in many {
+                text.push_str(&format!("\n  {each}"));
+            }
+            return Err(IssueFailure::new(78, text));
+        }
+    };
+    let mut text = format!("at: {name}\n");
+    for found in points {
+        let mut block = String::new();
+        for (index, line) in point_text(&found.point, "").lines().enumerate() {
+            block.push_str(line);
+            if index == 0 {
+                block.push_str(&format!(" change {}", found.change));
+            }
+            block.push('\n');
+            let Some(hash) = line
+                .strip_prefix("  checkin ")
+                .and_then(|rest| rest.rsplit(' ').next())
+            else {
+                continue;
+            };
+            for (_, why) in found
+                .unavailable
+                .iter()
+                .filter(|(checkin, _)| checkin == hash)
+            {
+                block.push_str(&format!("    {why}\n"));
+            }
+        }
+        text.push_str(&block);
+    }
+    Ok(text)
+}
+
 /// Give the words of the source of a change.
 /// # Arguments
 /// * `entry` - The change.
@@ -1467,6 +1663,22 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 locked,
             ))
         }
+        Request::ShowAt { repository, at } => {
+            // A given SQLite file needs no working copy, so a copy of it alone reads too.
+            let selection = match repository {
+                Some(repository) => (repository, None),
+                None => {
+                    let (repository, checkout) =
+                        crate::vcs_open::infer_selection(None, None).map_err(boxed_failure)?;
+                    (repository, Some(checkout))
+                }
+            };
+            let found = runtime.block_on(crate::vcs_open::retry_locked(
+                || show_at(selection.0.clone(), selection.1.clone(), &at),
+                locked,
+            ))?;
+            at_text(found, &at)
+        }
         Request::Show {
             repository,
             change,
@@ -1513,6 +1725,7 @@ pub(crate) fn run(args: &[OsString]) -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::PointAt;
 
     /// Build arguments.
     fn args(values: &[&str]) -> Vec<OsString> {
@@ -1584,10 +1797,134 @@ mod tests {
             (vec!["start", "task:kkk", "--frob"], 64),
             (vec!["show"], 64),
             (vec!["show", "ABC"], 64),
-            (vec!["show", "kkk", "--at", "x"], 69),
+            (vec!["show", "kkk", "--at", "abcd"], 64),
+            (vec!["show", "--at", "abcd", "--path", "w"], 64),
+            (vec!["show", "--at", "abc"], 64),
+            (vec!["show", "--at", "git:xyz1"], 64),
+            (vec!["show", "--at", "checkin:"], 64),
+            (vec!["show", "--at", "task:ABC"], 64),
+            (vec!["show", "--at", "point:abcdef0123"], 64),
+            (vec!["show", "--at"], 64),
+            (vec!["show", "--at="], 64),
+            (vec!["show", "--at", "abcd", "--at", "abce"], 64),
+            (vec!["bind", "--head=x"], 64),
+            (vec!["hooks", "show", "--frob=1"], 64),
         ] {
             let failure = request(&args(&bad)).unwrap_err();
             assert_eq!(failure.status, status, "{bad:?}");
+        }
+    }
+
+    /// Show takes `--at` with each form of REF, and each option takes `=VALUE` too.
+    #[test]
+    fn change_parses_show_at_and_inline_values() {
+        let at = |text: &str| request(&args(&["show", &format!("--at={text}")])).unwrap();
+        let show = |at: At| Request::ShowAt {
+            repository: None,
+            at,
+        };
+        assert_eq!(at("git:ABCD"), show(At::Git("abcd".into())));
+        assert_eq!(at("checkin:0f0f0f"), show(At::Checkin("0f0f0f".into())));
+        assert_eq!(at("task:kkq"), show(At::Task("kkq".into())));
+        assert_eq!(at("09A6"), show(At::Bare("09a6".into())));
+        assert_eq!(
+            request(&args(&["show", "--at", "git:abcd", "--repository", "r"])).unwrap(),
+            Request::ShowAt {
+                repository: Some(PathBuf::from("r")),
+                at: At::Git("abcd".into()),
+            }
+        );
+        let oid = "a".repeat(40);
+        assert_eq!(
+            request(&args(&["bind", &format!("--commit={oid}"), "--path=web"])).unwrap(),
+            Request::Bind {
+                repository: None,
+                commit: Commit::Id(oid),
+                change: None,
+                path: Some(PathBuf::from("web")),
+            }
+        );
+        assert_eq!(
+            request(&args(&[
+                "hooks",
+                "install",
+                "--hook=post-commit",
+                "--repository=r"
+            ]))
+            .unwrap(),
+            Request::Hooks {
+                repository: Some(PathBuf::from("r")),
+                path: None,
+                install: true,
+            }
+        );
+        assert_eq!(split_flag("-x=1"), ("-x=1", None));
+        assert_eq!(split_flag("a=b"), ("a=b", None));
+    }
+
+    /// Show `--at` prints each point with its change, and the reasons of each unavailable
+    /// check-in below it. It refuses no match and several matches with status 78.
+    #[test]
+    fn at_text_prints_the_points_or_refuses() {
+        let point = PointEntry {
+            payload: "f4".repeat(32),
+            address: "point:f4f4f4f4f4".into(),
+            members: vec![
+                PointMember::Version { oid: "ab".into() },
+                PointMember::Checkin {
+                    compartment: "my agent".into(),
+                    checkin: "cd".into(),
+                },
+                PointMember::Checkin {
+                    compartment: "notes".into(),
+                    checkin: "ef".into(),
+                },
+                PointMember::State {
+                    task: "mmmm".into(),
+                },
+            ],
+        };
+        let found = PointsAt::Found {
+            name: "git:ab".into(),
+            points: vec![PointAt {
+                change: "kkkq".into(),
+                point,
+                unavailable: vec![
+                    ("cd".into(), "unavailable: a.md, purged on X".into()),
+                    ("cd".into(), "unavailable: b.md".into()),
+                ],
+            }],
+        };
+        assert_eq!(
+            at_text(found, &At::Bare("ab".into())).unwrap(),
+            "at: git:ab\npoint:f4f4f4f4f4 change kkkq\n  version git ab\n  checkin my agent cd\n    unavailable: a.md, purged on X\n    unavailable: b.md\n  checkin notes ef\n  task mmmm\n"
+        );
+        let none = at_text(PointsAt::NoMatch, &At::Task("kkk".into())).unwrap_err();
+        assert_eq!(none.status, 78);
+        assert!(
+            none.message.contains("no point names task:kkk"),
+            "{}",
+            none.message
+        );
+        let many = at_text(
+            PointsAt::Many(vec!["git:abcd1".into(), "checkin:abcd2".into()]),
+            &At::Bare("abcd".into()),
+        )
+        .unwrap_err();
+        assert_eq!(many.status, 78);
+        assert!(
+            many.message
+                .ends_with("give one of:\n  git:abcd1\n  checkin:abcd2"),
+            "{}",
+            many.message
+        );
+        for (at, words) in [
+            (At::Git("a".into()), "git:a"),
+            (At::Checkin("b".into()), "checkin:b"),
+            (At::Task("k".into()), "task:k"),
+            (At::Bare("c".into()), "c"),
+        ] {
+            assert_eq!(at_words(&at), words);
         }
     }
 

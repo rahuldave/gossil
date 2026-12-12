@@ -148,7 +148,19 @@ pub struct ChangeBound {
 /// # Returns
 /// `point:` and the shortest prefix of at least [`ADDRESS_DIGITS`] digits that no other
 /// point shares.
-pub(super) fn address(payload: &str, all: &[String]) -> String {
+/// # Errors
+/// Refuses a payload hash that is not lowercase hex, which only a hand edit of the SQLite
+/// file leaves, since the write rule does not read the digits and `gos v verify` refuses it.
+pub(super) fn address(payload: &str, all: &[String]) -> Result<String, StorageError> {
+    if payload.is_empty()
+        || !payload
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(StorageError::state(format!(
+            "the payload hash {payload:?} of a point is not lowercase hex; gos v verify names the damage"
+        )));
+    }
     let mut digits = ADDRESS_DIGITS.min(payload.len());
     while digits < payload.len()
         && all
@@ -157,7 +169,7 @@ pub(super) fn address(payload: &str, all: &[String]) -> String {
     {
         digits += 1;
     }
-    format!("point:{}", &payload[..digits])
+    Ok(format!("point:{}", &payload[..digits]))
 }
 
 impl WriteTransaction<'_> {
@@ -170,7 +182,7 @@ impl WriteTransaction<'_> {
     /// The point.
     /// # Errors
     /// Refuses exhausted ceilings and SQL failures.
-    async fn point_entry(
+    pub(super) async fn point_entry(
         &mut self,
         payload: &str,
         all: &[String],
@@ -212,7 +224,7 @@ impl WriteTransaction<'_> {
         }
         Ok(PointEntry {
             payload: payload.to_owned(),
-            address: address(payload, all),
+            address: address(payload, all)?,
             members,
         })
     }

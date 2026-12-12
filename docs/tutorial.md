@@ -1219,6 +1219,41 @@ that binds the commit later. `gos v change hooks show` prints the hook, and writ
 [command reference](cli.md#install-the-post-commit-hook) gives the rules of the install and of the
 snapshot.
 
+## Read the work at a commit
+
+A point leads from one Git commit to the traces and the task of that commit. `gos v change show --at`
+takes a Git commit, a check-in or a task, and prints each point that names it, with every other
+member. Give the commit as `git:` and a prefix of its ID:
+
+```text
+$ gos v change show --at git:9f2d4b6a8c
+at: git:9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+point:e4a7c2f9b1 change pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+  version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+The address of the point is a version name that `cat`, `diff`, `update` and `checkout` take. Each reads the
+compartments of the point at the check-ins of the point. So `cat` prints a trace as it was when Git
+recorded the commit:
+
+```text
+$ gos v cat -r point:e4a7c2f9b1 --path .agents/fix.log
+Fixed the greeting
+```
+
+A task can have several points, so `task:ID` is no version name. `cat` exits with status 1, and its
+message names the command that lists the points of the task:
+
+```text
+$ gos v cat -r task:nsuztslk --path .agents/fix.log  # exit status 1
+"task:nsuztslk" names the changes of a task, and no one version; gos v change show --at task:nsuztslk lists the points of the task, and point:PREFIX names one of them
+```
+
+The [command reference](cli.md#read-the-work-at-a-point) gives the forms of the names, and the rules
+of `update` and `checkout` at a point.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1637,9 +1672,8 @@ The features below are planned, and this build does not have them. Look for them
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It has no
-  `change new`, `describe`, `done` or `link`, no `change show --at`, and no `commit --change` for a
-  change of the native history. Gossil cannot yet take a point as the name of a version, as in
-  `gos v cat -r point:PREFIX`.
+  `change new`, `describe`, `done` or `link`, and no `commit --change` for a change of the native
+  history.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.
