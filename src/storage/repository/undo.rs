@@ -838,6 +838,52 @@ fn counters(view: &CheckoutView) -> Result<(i64, i64), StorageError> {
     ))
 }
 
+impl LocalOwnerRepository {
+    /// Say whether a working copy holds a saved state of `undo` or `redo`.
+    ///
+    /// A commit clears that state, as Fossil's does. The snapshot of `gos v change bind
+    /// --head` runs at each `git commit`, so it reads this first and records no check-in
+    /// while the state is saved.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// Whether the key `undo_available` of the working copy exists.
+    /// # Errors
+    /// Gives each refusal of the admission and each SQL failure.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, LocalOwnerRepository, StorageError};
+    /// async fn saved(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    ///     -> Result<bool, StorageError> {
+    ///     owner.undo_saved("work", limits).await
+    /// }
+    /// ```
+    pub async fn undo_saved(
+        &mut self,
+        checkout: &str,
+        limits: AdmissionLimits,
+    ) -> Result<bool, StorageError> {
+        let mut budget = Budget::new(limits.content)?;
+        let mut tx = self.store.begin_read().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            let rows = tx
+                .query_bound(
+                    "SELECT 1 FROM g_vvar WHERE checkout_id=?1 AND name='undo_available'",
+                    vec![Value::Text(checkout.into())],
+                )
+                .await?;
+            Ok(!rows.is_empty())
+        }
+        .await;
+        let result = tx.record(result);
+        tx.rollback().await?;
+        result
+    }
+}
+
 impl WriteTransaction<'_> {
     /// Clear the saved state of undo and redo, as Fossil's `undo_reset` does.
     /// # Arguments

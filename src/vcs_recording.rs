@@ -504,7 +504,7 @@ fn dry_run_report(
 /// * `dry_run` - Whether the commit was a dry run, which recorded nothing.
 /// # Returns
 /// The lines, which name the compartment and the hash of each C.
-fn compartment_lines(
+pub(crate) fn compartment_lines(
     compartments: &[crate::storage::CompartmentCheckIn],
     dry_run: bool,
 ) -> Vec<String> {
@@ -534,7 +534,7 @@ fn compartment_lines(
 /// # Returns
 /// For each compartment, one line that names it and its tip, then one line for each
 /// working file, as update prints it.
-fn taken_lines(taken: &[crate::storage::TakenIn], dry_run: bool) -> Vec<String> {
+pub(crate) fn taken_lines(taken: &[crate::storage::TakenIn], dry_run: bool) -> Vec<String> {
     let mut lines = Vec::new();
     for take in taken {
         if let Some(reason) = &take.held {
@@ -574,7 +574,7 @@ fn taken_lines(taken: &[crate::storage::TakenIn], dry_run: bool) -> Vec<String> 
 /// * `reason` - Why the writes stopped.
 /// # Returns
 /// The warning.
-fn stopped_warning(reason: &str) -> String {
+pub(crate) fn stopped_warning(reason: &str) -> String {
     format!(
         "gossil: the commit is recorded, but the writes of the working files that it took in stopped: {reason}\ngossil: run any write command, such as gos v update, to finish them"
     )
@@ -667,6 +667,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     tags: &tags,
                     dry_run: options.dry_run,
                     compartment: options.compartment.as_deref(),
+                    compartments_only: false,
                 };
                 owner
                     .commit_with_options(

@@ -96,6 +96,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos i task show ",
         "gos v change start task:",
         "gos v change bind ",
+        "gos v change hooks install ",
         "gos v change show ",
         "fossil clone ",
         "fossil remote off ",

@@ -1000,6 +1000,7 @@ mod tests {
                 dotfiles: true,
                 ignore: Some("*.o".into()),
                 clean: Some(String::new()),
+                compartments_only: false,
             }
         );
         // `--dotfiles` before `--path` takes no value from it.

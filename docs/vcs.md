@@ -530,6 +530,14 @@ the commit, the check-in of each compartment that the working copy shows, and th
 the change. In a working copy whose root holds `.git`, `gos v add` takes only the paths of the private
 compartments, because Git holds the code there.
 
+To bind each commit as you make it, run `gos v change hooks install --hook post-commit`. Git then runs
+`gos v change bind --head` after each `git commit`. That command first commits the working files of the
+compartments, new ones included, with the comment `Snapshot at Git commit OID`. Then it binds the commit
+that `HEAD` names, so the point shows those working files as they were at the commit. The hook never
+makes `git commit` fail. The [command reference](cli.md#install-the-post-commit-hook) gives the rules
+of the install, and [the section on `--head`](cli.md#bind-head-after-a-snapshot-of-the-compartments)
+gives the rules of the snapshot.
+
 ## Work on a branch
 
 A branch is a chain of commits with a name. Gossil has two kinds. A private branch keeps work in

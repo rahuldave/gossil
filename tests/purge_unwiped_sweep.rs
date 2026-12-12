@@ -289,7 +289,36 @@ const CASES: &[Case] = &[
         ],
         Kind::Write,
     ),
+    case(
+        &["v", "change", "bind", "--head", "--path", "{source}"],
+        Kind::Write,
+    ),
     case(&["v", "change", "show", "task:{task}"], Kind::Read),
+    // No working copy holds the root of `source`, so both hooks commands refuse with 78
+    // after they print the note.
+    Case {
+        args: &["v", "change", "hooks", "show", "--path", "{source}"],
+        dir: "root",
+        kind: Kind::Read,
+        status: 78,
+        edit: false,
+    },
+    Case {
+        args: &[
+            "v",
+            "change",
+            "hooks",
+            "install",
+            "--hook",
+            "post-commit",
+            "--path",
+            "{source}",
+        ],
+        dir: "root",
+        kind: Kind::Read,
+        status: 78,
+        edit: false,
+    },
     Case {
         args: &["v", "close"],
         dir: "other",

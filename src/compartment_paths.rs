@@ -580,6 +580,25 @@ impl Claims {
         Ok(None)
     }
 
+    /// Give each pattern of a compartment with a known registry ID, which add tracks.
+    /// # Returns
+    /// The patterns, in the order of the claims.
+    /// # Examples
+    /// ```
+    /// use gossil::compartment_paths::Claims;
+    /// let id = "k".repeat(32);
+    /// let claims =
+    ///     Claims::with_ids(&[(id, "notes".to_owned(), vec!["notes/*".to_owned()])]).unwrap();
+    /// assert_eq!(claims.native_patterns(), ["notes/*"]);
+    /// ```
+    pub fn native_patterns(&self) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|list| list.id.is_some())
+            .flat_map(|list| list.patterns.iter().map(String::as_str))
+            .collect()
+    }
+
     /// Give every pattern, each once, in the order of the claims.
     /// # Returns
     /// The patterns.
