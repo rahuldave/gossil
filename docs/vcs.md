@@ -522,9 +522,12 @@ Gossil and the working files that the compartments claim. Do not add them to `.g
 commits. The entry is private, so a stock clone does not get it. The
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
-This build registers the repository. `gos v change start` then names the change of a task with the
-repository as its source, as the [command reference](cli.md#start-the-change-of-a-task) says. A later release will bind a Git commit to a
-trace check-in and a task. In a working copy whose root holds `.git`, `gos v add` takes only the paths of the private
+`gos v change start` then names the change of a task with the repository as its source, as the
+[command reference](cli.md#start-the-change-of-a-task) says. When the work is committed to Git,
+`gos v change bind --commit OID` binds the commit to the change, as the
+[command reference](cli.md#bind-a-git-commit-to-a-change) says. It writes a private point. The point names
+the commit, the check-in of each compartment that the working copy shows, and the state of each task of
+the change. In a working copy whose root holds `.git`, `gos v add` takes only the paths of the private
 compartments, because Git holds the code there.
 
 ## Work on a branch

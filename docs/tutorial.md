@@ -1064,9 +1064,9 @@ wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	~/demo/hello
 ```
 
 Git no longer sees the files of Gossil and of the agents. It still sees `agent-notes/`, a plain folder of
-the checkout, until you commit it to Git or ignore it. The entry is private, so a stock clone does not get it. This release only
-registers the repository. A later release binds a Git commit to the trace check-in and the task of the
-work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
+the checkout, until you commit it to Git or ignore it. The entry is private, so a stock clone does not get it. The section
+[Bind a Git commit to the change](#bind-a-git-commit-to-the-change) binds a Git commit to the check-in
+of the traces and to the task of the work. The [command reference](cli.md#register-a-git-repository) gives the refusals.
 
 Git holds the code here. So from now on, `gos v add` takes only the working files of the compartments in
 this working copy, and `gos v commit` records only them.
@@ -1119,8 +1119,8 @@ first run makes a private change of the task, and makes it the current change of
 run finds the same change. Git holds the code of this folder, so the source of the change is the Git
 repository `hello`.
 
-`gos v change show` prints the change. Its last line, `points: none yet`, keeps a place for work that
-[Not yet in Gossil](#not-yet-in-gossil) lists:
+`gos v change show` prints the change. Its last line, `points: none yet`, says that no Git commit is
+bound to the change yet:
 
 ```text
 $ gos v change start task:nsuztslk
@@ -1137,6 +1137,43 @@ points: none yet
 The change is a private Gest artifact, so no clone holds it. In a working copy with no Git repository,
 the source is the working copy itself. The [command reference](cli.md#start-the-change-of-a-task)
 gives the rules of `--path` and the refusals.
+
+## Bind a Git commit to the change
+
+When the agent has committed its work to Git, bind the commit to the change. `gos v change bind`
+reads the commit from the Git repository of the folder, and writes nothing into Git. With no change
+named, it binds the current change of the folder. In one transaction it records the commit as a
+version of the change, and writes a point. The point names the version, the check-in of each
+compartment that this working copy shows, and the state of each task of the change. So the point ties
+the commit to the traces of the agent, and to the task as it is at the time of the bind:
+
+```text
+$ git rev-parse HEAD
+3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+$ gos v change bind --commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+bound the Git commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
+point:5d2b8e4f1a
+  version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+  checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+$ gos v change show task:nsuztslk
+change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+source: git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk)
+privacy: private
+versions:
+  git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+points:
+  point:5d2b8e4f1a
+    version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+The point and the version are private, so no clone holds them or the hash of the check-in of
+`agent`. A second bind of the same commit writes nothing, and prints the point that it already has. The
+output shows the point as `point:` and the first 10 digits of its hash. The
+[command reference](cli.md#bind-a-git-commit-to-a-change) gives the rules and the refusals.
 
 ## Verify the repository
 
@@ -1553,9 +1590,11 @@ The features below are planned, and this build does not have them. Look for them
   other computers.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
-- **The binding of a Git commit to a trace and a task.** `gos v source add` registers a Git repository,
-  and `gos v change start` names the change of a task. The commands that bind a commit to the change,
-  and its points, come in a later release.
+- **More of the binding of a commit to a trace and a task.** `gos v change bind --commit` binds one
+  Git commit to a change. Gossil cannot yet bind the head of a Git worktree with `--head`, save a
+  snapshot of its working files, or bind a commit from a Git hook. It has no `change new`, `describe`,
+  `done` or `link`, no `change show --at`, and no `commit --change` for a change of the native history.
+  Gossil cannot yet take a point as the name of a version, as in `gos v cat -r point:PREFIX`.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

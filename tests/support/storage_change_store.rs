@@ -1741,7 +1741,7 @@ fn link_of(declaration: RecordRef) -> PlannedForLink {
     }
 }
 
-/// Give a point of the change `q`, a kind that this build does not write.
+/// Give a point of a change, with a version that no change holds.
 fn point_of(id: EntityId) -> Record {
     Record::ChangePoint(crate::change_record::ChangePoint {
         change_id: id,
@@ -1764,7 +1764,7 @@ fn q_creation() -> (Vec<u8>, String) {
 }
 
 /// The full proof refuses a second declaration of one change, a change whose Git source
-/// no entry declares, and a record of a kind that this build does not read.
+/// no entry declares, and a point of an entity that is no change.
 #[tokio::test]
 async fn the_proof_refuses_a_second_declaration_an_undeclared_source_and_a_point() {
     let (bytes, name) = q_creation();
@@ -1808,7 +1808,7 @@ async fn the_proof_refuses_a_second_declaration_an_undeclared_source_and_a_point
                 K,
                 &m,
             )],
-            "admits no stored record of the kind change_point",
+            "a change_point of the change mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm comes before the declaration of its change",
         ),
     ];
     for (case, records, expected) in cases {
@@ -1827,7 +1827,7 @@ async fn the_proof_refuses_a_second_declaration_an_undeclared_source_and_a_point
 }
 
 /// The write refuses a record that is not valid, two declarations of one change, a link to
-/// a task that the repository lacks, a kind that this build does not write and an empty
+/// a task that the repository lacks, a point of a change with no declaration and an empty
 /// user, and writes nothing.
 #[tokio::test]
 async fn the_write_refuses_each_bad_change_record() {
@@ -1869,7 +1869,7 @@ async fn the_write_refuses_each_bad_change_record() {
         (
             vec![point],
             "agent",
-            "writes no record of the kind change_point",
+            "comes before the declaration of its change",
         ),
         (vec![native], "", "user is empty"),
     ] {
@@ -2066,4 +2066,30 @@ fn the_rules_of_a_change_refuse_each_broken_fact() {
         let refused = message(check_link(link, &ticket, declaration, task));
         assert!(refused.contains(expected), "{expected}: {refused}");
     }
+}
+
+/// The facts of the entries give the object format of each Git entry, SHA1 when the row
+/// names no other, and the ID of each native compartment.
+#[test]
+fn the_entry_facts_give_each_format_and_each_native_id() {
+    use crate::change_record::ObjectFormat;
+    let row = |id: &str, backend: &str, format: Option<&str>| {
+        let mut row = vec![Value::Null; 7];
+        row[1] = Value::Text(id.into());
+        row[5] = Value::Text(backend.into());
+        row[6] = format.map_or(Value::Null, |format| Value::Text(format.into()));
+        row
+    };
+    let rows = [
+        row("g1", "git", Some("sha256")),
+        row("g2", "git", Some("sha1")),
+        row("n1", "native", None),
+    ];
+    let (formats, natives) = super::entry_facts(rows.iter());
+    assert_eq!(formats.get("g1"), Some(&ObjectFormat::Sha256));
+    assert_eq!(formats.get("g2"), Some(&ObjectFormat::Sha1));
+    assert_eq!(
+        natives.into_iter().collect::<Vec<_>>(),
+        vec!["n1".to_owned()]
+    );
 }

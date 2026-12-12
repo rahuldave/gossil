@@ -50,16 +50,16 @@ Done in 0.65.0:
   `open` of a new working copy and a plain `update` write the working files of each compartment at the
   newest check-in of its branch. A commit first takes in each check-in that another working copy
   recorded there, which means that it writes the working files of that check-in. A new repository is
-  at catalog 18, and its table `ticket` holds the column `gossil_paths`. The
+  at catalog 19, and its table `ticket` holds the column `gossil_paths`. The
   [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 18, which keeps one head for each working copy, no
+  repository is at catalog 19, which keeps one head for each working copy, no
   scope for a path and a ledger of its private artifacts. Each command refuses a
-  repository at catalog 17 or older with
+  repository at catalog 18 or older with
   exit 78, and there is no migration.
 - **Private ledger and faster checks.** Catalog 12 drops the receipts of
   `g_public_receipt`. In their place it keeps the

@@ -3712,10 +3712,10 @@ prints a `NOTE:` line and the list, and exits 0.
 
 ### Older SQLite files and the config rows
 
-Each command refuses a SQLite file of Gossil 0.71.0 or older, which is at catalog 17 or older,
-with status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment, and
-0.71.0 does not read a change of a task. So 0.71.0 and each older build refuse a SQLite file of this
-build by its marker. Each command also refuses the config row
+Each command refuses a SQLite file of Gossil 0.72.1 or older, which is at catalog 18 or older, with
+status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment, 0.71.0
+does not read a change of a task, and 0.72.1 does not read a point. So 0.72.1 and each older build
+refuse a SQLite file of this build by its marker. Each command also refuses the config row
 `gossil-agentic-glob`, where 0.62.0 kept the agentic paths. The message names the row and the
 way to remove it.
 
@@ -3968,9 +3968,9 @@ source SOURCE`.
 - a prefix of a change key that names one change;
 - `task:ID`, which names the one live change of the task for the source of PATH.
 
-The output names the change, each task of an active link and the source. The last line, `points: none yet`, keeps a place
-for work that [Not yet in Gossil](tutorial.md#not-yet-in-gossil) lists. The form of the output is
-provisional:
+The output names the change, each task of an active link and the source. Then it lists the versions
+and the points that [`change bind`](#bind-a-git-commit-to-a-change) wrote, or ends with the line
+`points: none yet` when there are none. The form of the output is provisional:
 
 ```text
 $ gos v change show task:nsuztslk
@@ -3995,9 +3995,83 @@ replay. `just tutorial-fossil` checks a change with the pinned Fossil.
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
-| 69 | A planned subcommand of `change`, or a planned option of `show`, which this build does not have. The message names it. |
+| 69 | A planned subcommand of `change`, such as `done`, or a planned option, such as `bind --head` or `show --at`, which this build does not have. The message names it. |
 | 74 | A PATH that does not exist, or another failure to read or write. |
 | 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
+
+## Bind a Git commit to a change
+
+```sh
+gos v change bind --commit OID [--path PATH] [CHANGE|task:ID] [--repository REPO]
+```
+
+`change bind` binds one Git commit to a change. OID is the full ID of the commit, 40 hex digits for a
+SHA-1 repository or 64 for a SHA-256 one, in either letter case. `git rev-parse REV` gives it. PATH is
+the current folder by default, and it must be in a registered Git worktree, as `change start` finds the
+source. The command reads the commit through the Git reader of Gossil, and writes nothing into Git.
+
+With no CHANGE, the command binds the current change of the worktree, which `change start` set. CHANGE
+names a change as in `change show`, and its source must be the Git repository of PATH. A change of the
+native history gets its versions from `commit --change`, which this build does not have. So `bind`
+refuses a PATH of a working copy.
+
+In one transaction the command writes two private records on the change:
+
+- **A version** names the commit, its Git repository and the parents that Git gives.
+- **A point** names that version, the check-in C of each compartment that the working copy at PATH
+  shows, and the state of each task that the change is planned for.
+
+The working copy at PATH is the one of the nearest `.gossil` folder at or above PATH. `bind` admits
+it as each other command run in that folder does. The repository must register its root, and its
+locator `.gossil/checkout.json` must name this SQLite file, its repository and that registration.
+
+Before any write, `bind` refuses each other `.gossil` folder at PATH with status 78. Examples are a
+folder with no locator, a locator of another SQLite file, a copy of a working copy, and a working copy
+or a SQLite file that moved. The message gives the reason and names `gos v open` to bind the working
+copy again, or `--path` of a folder of a working copy of this repository.
+
+The point names no check-in for a compartment that has no check-in yet. When no `.gossil` folder holds
+PATH, the point names no check-in, and the command prints a warning on standard error. The point is private, because a
+C is private. The state of a task names its artifacts, so the point records the task as it was when the
+commit was bound.
+
+```text
+$ gos v change bind --commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+bound the Git commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
+point:5d2b8e4f1a
+  version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+  checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+The output shows a point as `point:` and the first 10 hex digits of the hash of its payload, or more
+digits when 10 digits name two points. `change show` lists the versions and the points of a change in the same form.
+
+A second bind of a commit to the same change writes nothing. It prints `the change KEY already has the
+Git commit OID; nothing to write`, then the point that names it, and exits 0. One commit may be bound
+to several changes. A change with a done mark still takes a version, because the done mark does not
+close the change. This build writes no done mark.
+
+`gos v verify` replays the version and the point. Each write checks only that each row of
+`g_change_commit` and `g_change_point` names a change and a stored record. The proof refuses a version whose
+commit does not match the object format of its Git entry. It refuses a point that names no version of
+the change stored before it, a check-in that is not a private C of a declared native compartment, or a
+second C of one compartment. It also refuses a point whose task states differ from the tasks of the
+links stored before it, and it compares the tables `g_change_commit` and `g_change_point` with the
+replay.
+
+Stock Fossil sees the records as private attachments and payloads, so no clone and no push
+holds the version, the point or the hash of a C. `just tutorial-fossil` checks it with the pinned
+Fossil, after a rebuild, in both clone forms and after a push.
+
+`change bind` refuses these, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error. No `--commit`, an OID that is not 40 or 64 hex digits, or a prefix of an ID. An OID whose length differs from that of the IDs of the Git repository. A CHANGE that is not letters from `k` to `z`. |
+| 69 | `--head`, which this build does not have. |
+| 74 | A PATH that does not exist, a Git repository that cannot be read, or another failure to read or write. |
+| 78 | A PATH that no registered Git worktree holds, or that is in a working copy and no Git worktree. A Git worktree that is no longer the folder that `source add` read. An OID that names no object of the Git repository, or an object that is not a commit. No current change and no CHANGE. A CHANGE that names no change, or two or more. A change of another source. A `.gossil` folder at or above PATH that the admission of a command run there refuses. |
 
 ## Planned commands
 
@@ -4008,8 +4082,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to each command of
 this build. They are initialization, the three delta diagnostics, the glob diagnostic, native open and
 close, add/rm/forget/status, commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info,
-timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, the binding of a Git commit to a task
-and Gest record associations remain unsupported.
+timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, `change bind --head`
+and the other Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

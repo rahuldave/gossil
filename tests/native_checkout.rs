@@ -152,7 +152,7 @@ async fn register_reopen_preserves_unselected_files_and_native_keys() {
 
 #[tokio::test]
 /// Refuse missing and duplicate identities and an alias of a registered root, admit a
-/// second checkout at a folder that does not overlap, and retain the catalog 18
+/// second checkout at a folder that does not overlap, and retain the catalog 19
 /// private-write refusal.
 /// # Panics
 /// Panics if fixture setup fails or an asserted registration or admission result differs.

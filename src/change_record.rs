@@ -131,6 +131,19 @@ pub enum Backend {
     Native,
 }
 
+impl Backend {
+    /// Give the name of the backend, as a record and the derived tables hold it.
+    ///
+    /// # Returns
+    /// The name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Git => "git",
+            Self::Native => "native",
+        }
+    }
+}
+
 /// The hash algorithm of a commit reference (ENC-03).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitAlgorithm {
@@ -140,6 +153,20 @@ pub enum CommitAlgorithm {
     Sha256,
     /// SHA3-256, 64 hex characters, for `native`.
     Sha3_256,
+}
+
+impl CommitAlgorithm {
+    /// Give the name of the algorithm, as a record and the derived tables hold it.
+    ///
+    /// # Returns
+    /// The name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha256 => "sha256",
+            Self::Sha3_256 => "sha3-256",
+        }
+    }
 }
 
 /// The object format of a Git repository in a `compartment` declaration (SRC-03).

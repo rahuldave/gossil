@@ -44,9 +44,10 @@ use super::recorded_history::{
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, Principal, StorageError};
 use crate::artifact::ArtifactType;
 use crate::change_record::{
-    Allowance, Backend, CompartmentDeclaration, EntityState, LogicalChange, ObjectFormat,
-    PlannedForLink, ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes,
-    carrier_hash, check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
+    Allowance, Backend, ChangePoint, ChangeVersion, CommitAlgorithm, CommitRef,
+    CompartmentDeclaration, EntityState, LogicalChange, Member, ObjectFormat, PlannedForLink,
+    ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes, carrier_hash,
+    check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
 };
 use crate::native_date::NativeDate;
 use crate::storage::{WriteTransaction, content::Budget, metered_query::SqlWork};
@@ -271,6 +272,48 @@ const ALL_CHANGES: &str = "SELECT scope_key,change_key,ticket_uuid,declaration_h
 /// Read every row of `g_change_issue`, in column order and key order.
 const ALL_CHANGE_ISSUES: &str = "SELECT scope_key,payload_hash,change_key,relation_id,role,issue_key,issue_ticket,active FROM g_change_issue ORDER BY scope_key,payload_hash";
 
+/// Write one row of `g_change_commit`.
+const CHANGE_COMMIT: &str = "INSERT INTO g_change_commit(scope_key,backend,repository_id,algorithm,oid,payload_hash,change_key) VALUES(?1,?2,?3,?4,?5,?6,?7)";
+
+/// Write one row of `g_change_point`.
+const CHANGE_POINT: &str = "INSERT INTO g_change_point(scope_key,payload_hash,change_key,relation_id,active,member_kind,compartment_id,compartment_store,member_ref) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)";
+
+/// Read every row of `g_change_commit`, in key order.
+const ALL_CHANGE_COMMITS: &str = "SELECT scope_key,backend,repository_id,algorithm,oid,payload_hash,change_key FROM g_change_commit ORDER BY scope_key,backend,repository_id,algorithm,oid,payload_hash";
+
+/// Read every row of `g_change_point`, in key order.
+const ALL_CHANGE_POINTS: &str = "SELECT scope_key,payload_hash,change_key,relation_id,active,member_kind,compartment_id,compartment_store,member_ref FROM g_change_point ORDER BY scope_key,payload_hash,member_kind,member_ref";
+
+/// The rule of the guard of the tables that stay empty for `g_change_commit`.
+///
+/// Each row must be of the combined scope and of a Git commit, and name a change and a
+/// stored version. The full proof replays each row, and this rule finds a row that names
+/// nothing.
+pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_commit m WHERE m.scope_key<>'combined' OR m.backend<>'git' OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_version' AND r.change_key=m.change_key))";
+
+/// The rule of the guard of the tables that stay empty for `g_change_point`.
+///
+/// Each row must be of the combined scope, active and of a member kind of this build, and
+/// name a change and a stored point. The full proof replays each row, and this rule finds a
+/// row that names nothing.
+pub(super) const CHANGE_POINT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_point m WHERE m.scope_key<>'combined' OR m.active IS NOT 1 OR m.member_kind NOT IN('version','checkin','state') OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_point' AND r.change_key=m.change_key))";
+
+/// Read the RID and the private flag of a check-in by its hash.
+const CHECKIN_ROW: &str = "SELECT b.rid,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=?1";
+
+/// Read the reference of each version of one change by its K.
+const STORED_VERSIONS: &str = "SELECT carrier_hash,payload_hash FROM g_change_record WHERE scope_key='combined' AND record_kind='change_version' AND target_k=?1 AND status='valid' ORDER BY carrier_hash";
+
+/// Read the key and the declaration heads of the change of one K.
+const CHANGE_OF_TICKET: &str = "SELECT change_key,declaration_heads FROM g_change WHERE scope_key='combined' AND ticket_uuid=?1";
+
+/// Read the task of each active `planned_for` link of one change by its key.
+pub(super) const LINKED_TO: &str = "SELECT DISTINCT issue_key FROM g_change_issue WHERE scope_key='combined' AND role='planned_for' AND active=1 AND change_key=?1 ORDER BY 1";
+
+/// Read the hash of each carrier on a K whose Julian date is within about one second of
+/// the newest. The writer parses the D cards of these carriers to find the newest exactly.
+const NEWEST_CARRIERS: &str = "SELECT b.uuid FROM attachment a JOIN blob b ON b.rid=a.attachid WHERE a.target=?1 AND a.mtime>=(SELECT max(mtime) FROM attachment WHERE target=?1)-0.00002 ORDER BY b.rid";
+
 /// Read the K of a task by its Gest ID, which the column `gest_id` holds as a JSON string.
 const TASK_TICKET: &str =
     "SELECT tkt_uuid FROM ticket WHERE gest_id=?1 AND gossil_kind='task' ORDER BY tkt_uuid";
@@ -485,6 +528,295 @@ pub(super) fn check_link(
         )));
     }
     Ok(())
+}
+
+/// Refuse a record whose `change_id` does not name the change of its ticket.
+/// # Arguments
+/// * `id` - The `change_id` of the record.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `kind` - The record kind, for the refusal.
+/// # Returns
+/// Success when the record names its own change in the host.
+/// # Errors
+/// Refuses another entity or repository.
+fn check_change_id(
+    id: &crate::change_record::EntityId,
+    ticket: &TicketFacts<'_>,
+    kind: &str,
+) -> Result<(), StorageError> {
+    if id.key != ticket.key || id.repository_id != ticket.host || id.ticket_uuid != ticket.ticket {
+        return Err(StorageError::state(format!(
+            "the {kind} on the ticket {} names another entity or repository",
+            ticket.ticket
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a `change_version` that this build does not write (CHANGE-06, SRC-08, COMP-08).
+///
+/// The version names its own change, which has a declaration with a Git source. Its commit
+/// and each actual parent name that source, with the algorithm of the object format of
+/// its registry entry. It has no resolution, and it replaces nothing.
+/// # Arguments
+/// * `version` - The version.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `change` - The declaration and the source of the change, or `None` when it has none.
+/// * `formats` - The object format of each declared Git entry, by its registry ID.
+/// # Returns
+/// Success when the version follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_version(
+    version: &ChangeVersion,
+    ticket: &TicketFacts<'_>,
+    change: Option<&Source>,
+    formats: &BTreeMap<String, ObjectFormat>,
+) -> Result<(), StorageError> {
+    check_change_id(&version.change_id, ticket, "change_version")?;
+    let Some(source) = change else {
+        return Err(StorageError::state(format!(
+            "the change_version of the change {} comes before the declaration of its change",
+            ticket.key
+        )));
+    };
+    if version.resolution.is_some() || !version.supersedes.is_empty() {
+        return Err(StorageError::state(format!(
+            "a change_version of the change {} has a resolution or replaces a version, which this build does not write",
+            ticket.key
+        )));
+    }
+    let algorithm = match formats.get(&source.repository_id) {
+        Some(ObjectFormat::Sha1) if source.backend == Backend::Git => CommitAlgorithm::Sha1,
+        Some(ObjectFormat::Sha256) if source.backend == Backend::Git => CommitAlgorithm::Sha256,
+        _ => {
+            return Err(StorageError::state(format!(
+                "a change_version of the change {} names a Git commit, but the source of the change is no declared Git entry",
+                ticket.key
+            )));
+        }
+    };
+    let fits =
+        |commit: &CommitRef| commit.source_repository == *source && commit.algorithm == algorithm;
+    if !fits(&version.commit) || !version.actual_parents.iter().all(fits) {
+        return Err(StorageError::state(format!(
+            "a change_version of the change {} names a commit of another source or object format than its change (SRC-08)",
+            ticket.key
+        )));
+    }
+    Ok(())
+}
+
+/// The facts of one check-in that a `checkin` member of a point names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckinFacts {
+    /// The RID of the check-in.
+    pub(super) rid: i64,
+    /// Whether the check-in is private.
+    pub(super) private: bool,
+    /// The branch of the check-in, or `None` when it has none.
+    pub(super) branch: Option<String>,
+}
+
+/// The facts of the repository that the rules of a point need.
+pub(super) struct PointFacts<'a> {
+    /// Whether the change has a declaration stored before the point.
+    pub(super) declared: bool,
+    /// The reference of each version of the change stored before the point.
+    pub(super) versions: &'a [RecordRef],
+    /// The registry ID of each declared native compartment.
+    pub(super) natives: &'a BTreeSet<String>,
+    /// The facts of each check-in that a member names, by its hash, or `None` for a hash
+    /// that names no check-in.
+    pub(super) checkins: &'a BTreeMap<String, Option<CheckinFacts>>,
+    /// The facts of each task, by its K.
+    pub(super) tasks: &'a BTreeMap<String, TaskFacts>,
+    /// The Gest ID of each task that a `planned_for` link of the change stored before the
+    /// point names.
+    pub(super) linked: &'a BTreeSet<String>,
+}
+
+/// Refuse a `change_point` that this build does not write ("The point" of the compartment
+/// addressing amendment, CHANGE-06, decisions 10 and 11).
+///
+/// The point names its own change, which has a declaration. It is active and replaces
+/// nothing. It has exactly one `version` member, a version of the same change stored before
+/// it. Each `checkin` member names a declared native compartment, at most once, and a
+/// private check-in on the branch of that compartment, stored before the point. The
+/// `state` members name exactly the tasks of the `planned_for` links of the change, each
+/// with the Gest ID of its project and an exact state of it.
+/// # Arguments
+/// * `point` - The point.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `facts` - The facts of the repository.
+/// # Returns
+/// Success when the point follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_point(
+    point: &ChangePoint,
+    ticket: &TicketFacts<'_>,
+    facts: &PointFacts<'_>,
+) -> Result<(), StorageError> {
+    check_change_id(&point.change_id, ticket, "change_point")?;
+    let refuse = |why: String| {
+        Err(StorageError::state(format!(
+            "a change_point of the change {} {why}",
+            ticket.key
+        )))
+    };
+    if !facts.declared {
+        return refuse("comes before the declaration of its change".into());
+    }
+    if !point.active || !point.supersedes.is_empty() {
+        return refuse("is withdrawn or replaces a point, which this build does not write".into());
+    }
+    let mut versions = 0;
+    let mut compartments = BTreeSet::new();
+    let mut tasks = BTreeSet::new();
+    for member in &point.members {
+        match member {
+            Member::Version(reference) => {
+                versions += 1;
+                if !facts.versions.contains(reference) {
+                    return refuse(format!(
+                        "names the version {}, which is no version of the change stored before it",
+                        reference.payload
+                    ));
+                }
+            }
+            Member::Checkin {
+                compartment,
+                checkin,
+            } => {
+                if !facts.natives.contains(compartment) || !compartments.insert(compartment) {
+                    return refuse(format!(
+                        "names the compartment {compartment}, which is no declared native compartment, or names it twice"
+                    ));
+                }
+                let branch = super::compartment_branch::branch_name(compartment);
+                let held = facts.checkins.get(checkin).and_then(Option::as_ref);
+                let fits = held.is_some_and(|held| {
+                    held.private
+                        && held.branch.as_deref() == Some(branch.as_str())
+                        && ticket.before.is_none_or(|before| held.rid < before)
+                });
+                if !fits {
+                    return refuse(format!(
+                        "names {checkin}, which is no private check-in on {branch} stored before the point"
+                    ));
+                }
+            }
+            Member::State { project, state } => {
+                let task = facts
+                    .tasks
+                    .get(&state.ticket_uuid)
+                    .filter(|task| task.key == state.key && state.repository_id == ticket.host);
+                let Some(task) = task else {
+                    return refuse(format!(
+                        "names the task {}, which this repository does not hold",
+                        state.key
+                    ));
+                };
+                if task.project != *project {
+                    return refuse(format!(
+                        "names the task {} in the project {project}, which is not its project",
+                        state.key
+                    ));
+                }
+                check_state(state, &task.artifacts, ticket.before, "state member")?;
+                tasks.insert(state.key.clone());
+            }
+        }
+    }
+    if versions != 1 {
+        return refuse(format!(
+            "has {versions} version members, and this build writes one"
+        ));
+    }
+    if tasks != *facts.linked {
+        return refuse(
+            "does not name the state of each task that a planned_for link of the change names"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Give the derived `g_change_commit` row of a version, in column order.
+/// # Arguments
+/// * `version` - The version.
+/// * `payload` - The payload hash of the version.
+/// * `key` - The key of the change.
+/// # Returns
+/// The row.
+pub(super) fn commit_row(version: &ChangeVersion, payload: &str, key: &str) -> Vec<Value> {
+    let commit = &version.commit;
+    let algorithm = commit.algorithm.as_str();
+    let backend = commit.source_repository.backend.as_str();
+    vec![
+        Value::Text("combined".into()),
+        Value::Text(backend.into()),
+        Value::Text(commit.source_repository.repository_id.clone()),
+        Value::Text(algorithm.into()),
+        Value::Text(commit.oid.clone()),
+        Value::Text(payload.into()),
+        Value::Text(key.into()),
+    ]
+}
+
+/// The kind, the compartment and its store, and the reference of one member of a point.
+type MemberRow<'a> = (&'static str, Option<(&'a str, &'static str)>, String);
+
+/// Give the derived `g_change_point` rows of a point, one for each member, in key order.
+///
+/// The `member_ref` of a version is the payload hash of the version, of a check-in its
+/// hash, and of a state the Gest ID of the task.
+/// # Arguments
+/// * `point` - The point.
+/// * `payload` - The payload hash of the point.
+/// * `key` - The key of the change.
+/// # Returns
+/// The rows, in column order.
+pub(super) fn point_rows(point: &ChangePoint, payload: &str, key: &str) -> Vec<Vec<Value>> {
+    let mut rows: Vec<MemberRow<'_>> = point
+        .members
+        .iter()
+        .map(|member| match member {
+            Member::Version(reference) => ("version", None, reference.payload.clone()),
+            Member::Checkin {
+                compartment,
+                checkin,
+            } => (
+                "checkin",
+                Some((compartment.as_str(), "native")),
+                checkin.clone(),
+            ),
+            Member::State { project, state } => {
+                ("state", Some((project.as_str(), "gest")), state.key.clone())
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| (a.0, &a.2).cmp(&(b.0, &b.2)));
+    rows.into_iter()
+        .map(|(kind, compartment, reference)| {
+            let (id, store) = match compartment {
+                Some((id, store)) => (Value::Text(id.into()), Value::Text(store.into())),
+                None => (Value::Null, Value::Null),
+            };
+            vec![
+                Value::Text("combined".into()),
+                Value::Text(payload.into()),
+                Value::Text(key.into()),
+                Value::Text(point.relation_id.clone()),
+                Value::Integer(i64::from(point.active)),
+                Value::Text(kind.into()),
+                id,
+                store,
+                Value::Text(reference),
+            ]
+        })
+        .collect()
 }
 
 /// One record reference: the carrier and the payload, both SHA3-256 names (ENC-04).
@@ -741,6 +1073,52 @@ fn derived_rows(record: &Record, title: &str, payload: &str) -> Option<Vec<Value
         Value::Text(declaration.registry.ticket_uuid.clone()),
         Value::Text(payload.into()),
     ])
+}
+
+/// Give the sort key of a row of text, as SQLite orders it by some of its columns.
+/// # Arguments
+/// * `row` - The row.
+/// * `columns` - The columns of the order, in order.
+/// # Returns
+/// The text of each column, in order.
+fn row_key(row: &[Value], columns: &[usize]) -> Vec<String> {
+    columns
+        .iter()
+        .map(|at| {
+            row.get(*at)
+                .and_then(Value::as_text)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Give the object format of each declared Git entry and the ID of each declared native
+/// compartment, from their `g_compartment` rows.
+/// # Arguments
+/// * `rows` - The rows, in the column order of [`ALL_COMPARTMENTS`].
+/// # Returns
+/// The format of each Git entry by its registry ID, and the IDs of the native ones.
+fn entry_facts<'a>(
+    rows: impl Iterator<Item = &'a Vec<Value>>,
+) -> (BTreeMap<String, ObjectFormat>, BTreeSet<String>) {
+    let mut formats = BTreeMap::new();
+    let mut natives = BTreeSet::new();
+    // The proof built each row from a declaration, so each value is text or NULL.
+    for row in rows {
+        let text = |at: usize| row.get(at).and_then(Value::as_text).map(String::as_str);
+        let id = text(1).unwrap_or_default().to_owned();
+        let format = match text(6) {
+            Some("sha256") => ObjectFormat::Sha256,
+            _ => ObjectFormat::Sha1,
+        };
+        if text(5) == Some("git") {
+            formats.insert(id, format);
+        } else {
+            natives.insert(id);
+        }
+    }
+    (formats, natives)
 }
 
 /// Read payload bytes as a valid record.
@@ -1104,6 +1482,12 @@ impl WriteTransaction<'_> {
         let mut changes: BTreeMap<String, (String, RecordRef, Source)> = BTreeMap::new();
         let mut links: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut relations = BTreeSet::new();
+        // The versions and the linked tasks of each change by K, and the expected rows of
+        // `g_change_commit` and `g_change_point`.
+        let mut versions: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
+        let mut linked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut commits: Vec<Vec<Value>> = Vec::new();
+        let mut points: Vec<Vec<Value>> = Vec::new();
         let mut after = i64::MIN;
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -1258,7 +1642,7 @@ impl WriteTransaction<'_> {
                 } else if let Record::PlannedFor(link) = record {
                     let task = tasks
                         .get(&link.issue.ticket_uuid)
-                        .map(|(key, artifacts)| (key.as_str(), artifacts.as_slice()));
+                        .map(|task| (task.key.as_str(), task.artifacts.as_slice()));
                     let declaration = changes
                         .get(&carrier.target)
                         .map(|(_, declaration, _)| declaration);
@@ -1269,6 +1653,10 @@ impl WriteTransaction<'_> {
                             link.relation_id
                         )));
                     }
+                    linked
+                        .entry(carrier.target.clone())
+                        .or_default()
+                        .insert(link.issue.key.clone());
                     links.insert(
                         carrier.payload_hash.clone(),
                         vec![
@@ -1282,6 +1670,41 @@ impl WriteTransaction<'_> {
                             Value::Integer(1),
                         ],
                     );
+                } else if let Record::ChangeVersion(version) = record {
+                    let (formats, _) = entry_facts(compartments.values());
+                    let source = changes.get(&carrier.target).map(|(_, _, source)| source);
+                    check_version(&version, &ticket, source, &formats)?;
+                    commits.push(commit_row(&version, &carrier.payload_hash, &entity.gest_id));
+                    versions
+                        .entry(carrier.target.clone())
+                        .or_default()
+                        .push(RecordRef {
+                            carrier: hash.clone(),
+                            payload: carrier.payload_hash.clone(),
+                        });
+                } else if let Record::ChangePoint(point) = record {
+                    let (_, natives) = entry_facts(compartments.values());
+                    let checkins = self.member_checkins(&point, width, work).await?;
+                    let none = BTreeSet::new();
+                    check_point(
+                        &point,
+                        &ticket,
+                        &PointFacts {
+                            declared: changes.contains_key(&carrier.target),
+                            versions: versions.get(&carrier.target).map_or(&[], Vec::as_slice),
+                            natives: &natives,
+                            checkins: &checkins,
+                            tasks,
+                            linked: linked.get(&carrier.target).unwrap_or(&none),
+                        },
+                    )?;
+                    if !relations.insert(point.relation_id.clone()) {
+                        return Err(StorageError::state(format!(
+                            "two records share the relation ID {}",
+                            point.relation_id
+                        )));
+                    }
+                    points.extend(point_rows(&point, &carrier.payload_hash, &entity.gest_id));
                 }
                 facts.push(RecordFact {
                     carrier_rid: rid,
@@ -1363,6 +1786,25 @@ impl WriteTransaction<'_> {
         .await?;
         if held != expected {
             return Err(StorageError::state(CHANGES_DIFFER));
+        }
+        let tables = [
+            (commits, ALL_CHANGE_COMMITS, &[0, 1, 2, 3, 4, 5][..]),
+            (points, ALL_CHANGE_POINTS, &[0, 1, 5, 8][..]),
+        ];
+        for (mut expected, sql, columns) in tables {
+            expected.sort_by_key(|row| row_key(row, columns));
+            let held = bounded_rows(
+                self,
+                sql,
+                vec![],
+                expected.len().saturating_add(1),
+                row_bytes,
+                work,
+            )
+            .await?;
+            if held != expected {
+                return Err(StorageError::state(CHANGES_DIFFER));
+            }
         }
         let mut compartments: Vec<Vec<Value>> = compartments.into_values().collect();
         compartments.sort_by(|a, b| a[1].as_text().cmp(&b[1].as_text()));
@@ -1473,13 +1915,10 @@ impl WriteTransaction<'_> {
                 }
                 check_paths_for(declaration, entity.paths.as_deref(), &entity.gest_id)?;
             }
-            Record::LogicalChange(_) | Record::PlannedFor(_) => {}
-            Record::ChangeVersion(_) | Record::ChangePoint(_) => {
-                return Err(StorageError::state(format!(
-                    "this build admits no stored record of the kind {}",
-                    record.kind().as_str()
-                )));
-            }
+            Record::LogicalChange(_)
+            | Record::PlannedFor(_)
+            | Record::ChangeVersion(_)
+            | Record::ChangePoint(_) => {}
         }
         Ok(CarrierReplay {
             rid,
@@ -1578,6 +2017,147 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
+    /// Read the facts of each check-in that a `checkin` member of a point names.
+    /// # Arguments
+    /// * `point` - The point.
+    /// * `width` - The ceiling of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The facts by hash, or `None` for a hash that names no check-in.
+    /// # Errors
+    /// Refuses exhausted ceilings and SQL failures.
+    pub(super) async fn member_checkins(
+        &mut self,
+        point: &ChangePoint,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<BTreeMap<String, Option<CheckinFacts>>, StorageError> {
+        let mut found = BTreeMap::new();
+        for member in &point.members {
+            let Member::Checkin { checkin, .. } = member else {
+                continue;
+            };
+            let rows = bounded_rows(
+                self,
+                CHECKIN_ROW,
+                vec![Value::Text(checkin.clone())],
+                1,
+                256,
+                work,
+            )
+            .await?;
+            let facts = match rows.first() {
+                Some(row) => {
+                    let rid = integer(row.first())?;
+                    Some(CheckinFacts {
+                        rid,
+                        private: row.get(1) == Some(&Value::Integer(1)),
+                        branch: self.checkin_branch(rid, width, work).await?,
+                    })
+                }
+                None => None,
+            };
+            found.insert(checkin.clone(), facts);
+        }
+        Ok(found)
+    }
+
+    /// Read the change of a stored K, with its source.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `k` - The K.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The key and the source of the change, or `None` when no change has the K.
+    /// # Errors
+    /// Refuses a declaration that is no logical change of the change, exhausted ceilings and
+    /// SQL failures.
+    pub(super) async fn stored_change(
+        &mut self,
+        principal: &Principal,
+        k: &str,
+        work: &mut Budget,
+    ) -> Result<Option<(String, Source)>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            CHANGE_OF_TICKET,
+            vec![Value::Text(k.into())],
+            1,
+            1024,
+            work,
+        )
+        .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let key = text(row.first())?;
+        let heads: Vec<String> = serde_json::from_str(&text(row.get(1))?)
+            .map_err(|error| StorageError::caused("declaration heads of a change", error))?;
+        let source = match heads.as_slice() {
+            [payload] => {
+                let (_, _, bytes) = self.recorded_content(principal, payload, work).await?;
+                match valid_record(&bytes, payload)? {
+                    Record::LogicalChange(change) if change.change_id.key == key => {
+                        change.source_repository
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let source = source.ok_or_else(|| {
+            StorageError::state(format!(
+                "the change {key} has no one declaration with a source"
+            ))
+        })?;
+        Ok(Some((key, source)))
+    }
+
+    /// Give the D card of the newest artifact of a stored K: its newest ticket artifact or
+    /// its newest record carrier (ENC-07).
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `k` - The K.
+    /// * `limits` - The admission ceilings.
+    /// * `work` - The operation's content ledger.
+    /// * `parse` - The operation's parser ledger.
+    /// # Returns
+    /// The date.
+    /// # Errors
+    /// Gives the refusals of the proof of the ticket, refuses a carrier that does not
+    /// parse, and refuses exhausted ceilings and SQL failures.
+    pub(super) async fn newest_on(
+        &mut self,
+        principal: &Principal,
+        k: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<NativeDate, StorageError> {
+        let (creation, _) = self.prove_ticket(principal, k, limits, work, parse).await?;
+        let mut newest = creation.latest_date();
+        let rows = bounded_rows(
+            self,
+            NEWEST_CARRIERS,
+            vec![Value::Text(k.into())],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        for name in texts(&rows)? {
+            let (_, _, bytes) = self.recorded_content(principal, &name, work).await?;
+            let carrier = parse_carrier(&bytes).map_err(|not| {
+                StorageError::state(format!(
+                    "the attachment {name} is not the carrier of a Gossil record: {}",
+                    not.0
+                ))
+            })?;
+            newest = newest.max(carrier.date);
+        }
+        Ok(newest)
+    }
+
     /// Give the anchor commits of every declared Git entry, with the entry that holds each.
     /// # Arguments
     /// * `principal` - The authenticated owner.
@@ -1621,8 +2201,15 @@ impl WriteTransaction<'_> {
     }
 }
 
-/// The Gest ID and the artifacts, by RID and native name, of one task.
-pub(super) type TaskFacts = (String, Vec<(i64, String)>);
+/// The Gest ID, the project and the artifacts of one task.
+pub(super) struct TaskFacts {
+    /// The Gest ID of the task.
+    pub(super) key: String,
+    /// The Gest ID of the project of the task.
+    pub(super) project: String,
+    /// The RID and the native name of each artifact of the ticket, the creation first.
+    pub(super) artifacts: Vec<(i64, String)>,
+}
 
 /// The replay of one carrier, which holds its facts, and the record, carrier and Julian date.
 struct CarrierReplay {
@@ -1668,9 +2255,9 @@ struct Planned {
     carrier: Vec<u8>,
     /// The native name of the carrier.
     carrier_name: String,
-    /// The statement and the values of the derived row of a change or a link, or `None`
-    /// for a declaration of a compartment.
-    row: Option<(&'static str, Vec<Value>)>,
+    /// The statement and the values of each derived row of a change, a link, a version or
+    /// a point. A declaration of a compartment has none here.
+    rows: Vec<(&'static str, Vec<Value>)>,
 }
 
 /// Give the D card of the next carrier on a K.
@@ -1810,7 +2397,16 @@ impl WriteTransaction<'_> {
         }
         let mut anchors: BTreeMap<String, String> = BTreeMap::new();
         let mut git = BTreeSet::new();
+        // The object format of each Git entry and the ID of each native compartment.
+        let mut formats = BTreeMap::new();
+        let mut natives = BTreeSet::new();
         for (row, declaration) in tx.declared_entries(principal, budget).await? {
+            if let (Backend::Git, Some(format)) = (declaration.backend, declaration.object_format) {
+                formats.insert(text(row.first())?, format);
+            }
+            if declaration.backend == Backend::Native {
+                natives.insert(text(row.first())?);
+            }
             if declaration.backend == Backend::Git {
                 git.insert(text(row.first())?);
             }
@@ -1830,6 +2426,9 @@ impl WriteTransaction<'_> {
         // The declaration of each new change, by K, and the relation ID of each new link.
         let mut changes: BTreeMap<String, RecordRef> = BTreeMap::new();
         let mut relations = BTreeSet::new();
+        // The versions of each change of this write, by K.
+        let mut new_versions: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
+        let width = admission.parser.input_bytes;
         for record in request.records {
             let payload = encode_checked(record)
                 .map_err(|why| StorageError::state(format!("the record is not valid: {why}")))?;
@@ -1860,21 +2459,36 @@ impl WriteTransaction<'_> {
                 slots.push(Err(index));
                 continue;
             }
-            let Some(Fresh {
-                creation,
-                key,
-                title,
-                name,
-                ..
-            }) = fresh.get(&k)
-            else {
-                return Err(StorageError::state(format!(
-                    "a record of this build is stored with its new entity, and the ticket {k} is not one"
-                )));
+            let entity = fresh.get(&k);
+            // A version or a point targets a stored change.
+            let stored = match (entity, record) {
+                (None, Record::ChangeVersion(_) | Record::ChangePoint(_)) => {
+                    tx.stored_change(principal, &k, budget).await?
+                }
+                _ => None,
             };
-            let key = key.clone();
-            let registry = creation.declaration().is_some() || creation.paths().is_some();
-            let own = [(0, name.clone())];
+            let (key, title, own) = match (entity, &stored) {
+                (Some(entity), _) => (
+                    entity.key.clone(),
+                    entity.title.clone(),
+                    vec![(0, entity.name.clone())],
+                ),
+                (None, Some((key, _))) => (key.clone(), String::new(), Vec::new()),
+                (None, None) => {
+                    return Err(StorageError::state(format!(
+                        "a record of this build is stored with its new entity, or a version or a point with its stored change, and the ticket {k} is neither"
+                    )));
+                }
+            };
+            if stored.is_some() && !latest.contains_key(&k) {
+                let newest = tx
+                    .newest_on(principal, &k, admission, budget, parse)
+                    .await?;
+                latest.insert(k.clone(), newest);
+            }
+            let declared_hash = entity.and_then(|entity| entity.creation.declaration());
+            let paths = entity.and_then(|entity| entity.creation.paths());
+            let registry = declared_hash.is_some() || paths.is_some();
             let ticket = TicketFacts {
                 key: &key,
                 ticket: &k,
@@ -1882,17 +2496,17 @@ impl WriteTransaction<'_> {
                 artifacts: &own,
                 before: None,
             };
-            let row = match record {
+            let rows = match record {
                 Record::Compartment(declaration) => {
                     if declaration.registry.key != key
                         || declaration.registry.repository_id != host
-                        || creation.declaration().as_deref() != Some(hash.as_str())
+                        || declared_hash.as_deref() != Some(hash.as_str())
                     {
                         return Err(StorageError::state(format!(
                             "the declaration {hash} is not the one that the entity {key} names"
                         )));
                     }
-                    check_paths_for(declaration, creation.paths().as_deref(), &key)?;
+                    check_paths_for(declaration, paths.as_deref(), &key)?;
                     for anchor in &declaration.anchor_commits {
                         if let Some(owner) = anchors.insert(anchor.clone(), key.clone()) {
                             return Err(StorageError::state(format!(
@@ -1901,7 +2515,7 @@ impl WriteTransaction<'_> {
                         }
                     }
                     declared.insert(k.clone());
-                    None
+                    Vec::new()
                 }
                 Record::LogicalChange(change) => {
                     check_change(change, &ticket, registry, &git)?;
@@ -1910,14 +2524,14 @@ impl WriteTransaction<'_> {
                             "the change {key} gets two declarations, and this build writes one"
                         )));
                     }
-                    Some((
+                    vec![(
                         CHANGE,
                         vec![
                             Value::Text(key.clone()),
                             Value::Text(k.clone()),
                             Value::Text(declaration_heads(&hash)),
                         ],
-                    ))
+                    )]
                 }
                 Record::PlannedFor(link) => {
                     let task = match task_ticket(tx, &link.issue.key, budget).await? {
@@ -1946,7 +2560,7 @@ impl WriteTransaction<'_> {
                             link.relation_id
                         )));
                     }
-                    Some((
+                    vec![(
                         CHANGE_ISSUE,
                         vec![
                             Value::Text(hash.clone()),
@@ -1955,13 +2569,91 @@ impl WriteTransaction<'_> {
                             Value::Text(link.issue.key.clone()),
                             Value::Text(link.issue.ticket_uuid.clone()),
                         ],
-                    ))
+                    )]
                 }
-                Record::ChangeVersion(_) | Record::ChangePoint(_) => {
-                    return Err(StorageError::unsupported(format!(
-                        "this build writes no record of the kind {}",
-                        kind.as_str()
-                    )));
+                Record::ChangeVersion(version) => {
+                    let source = stored.as_ref().map(|(_, source)| source);
+                    check_version(version, &ticket, source, &formats)?;
+                    vec![(CHANGE_COMMIT, commit_row(version, &hash, &key))]
+                }
+                Record::ChangePoint(point) => {
+                    let rows = bounded_rows(
+                        tx,
+                        STORED_VERSIONS,
+                        vec![Value::Text(k.clone())],
+                        usize::MAX,
+                        256,
+                        budget,
+                    )
+                    .await?;
+                    let mut known = Vec::new();
+                    for row in &rows {
+                        known.push(RecordRef {
+                            carrier: text(row.first())?,
+                            payload: text(row.get(1))?,
+                        });
+                    }
+                    known.extend(new_versions.get(&k).into_iter().flatten().cloned());
+                    let checkins = tx.member_checkins(point, width, budget).await?;
+                    let mut tasks = BTreeMap::new();
+                    for member in &point.members {
+                        let Member::State { state, .. } = member else {
+                            continue;
+                        };
+                        let held = task_ticket(tx, &state.key, budget).await?;
+                        if held.as_deref() == Some(state.ticket_uuid.as_str()) {
+                            let task = tx
+                                .prove_task(principal, &state.ticket_uuid, admission, budget, parse)
+                                .await?;
+                            let artifacts =
+                                ticket_artifacts(tx, &state.ticket_uuid, budget).await?;
+                            let facts = TaskFacts {
+                                key: state.key.clone(),
+                                project: task.project_id.to_string(),
+                                artifacts,
+                            };
+                            tasks.insert(state.ticket_uuid.clone(), facts);
+                        }
+                    }
+                    let linked = bounded_rows(
+                        tx,
+                        LINKED_TO,
+                        vec![Value::Text(key.clone())],
+                        usize::MAX,
+                        256,
+                        budget,
+                    )
+                    .await?;
+                    let linked: BTreeSet<String> = texts(&linked)?.into_iter().collect();
+                    check_point(
+                        point,
+                        &ticket,
+                        &PointFacts {
+                            declared: stored.is_some(),
+                            versions: &known,
+                            natives: &natives,
+                            checkins: &checkins,
+                            tasks: &tasks,
+                            linked: &linked,
+                        },
+                    )?;
+                    let held = bounded_scalar(
+                        tx,
+                        "SELECT (SELECT count(*) FROM g_change_issue WHERE relation_id=?1)+(SELECT count(*) FROM g_change_point WHERE relation_id=?1)",
+                        vec![Value::Text(point.relation_id.clone())],
+                        budget,
+                    )
+                    .await?;
+                    if held != 0 || !relations.insert(point.relation_id.clone()) {
+                        return Err(StorageError::state(format!(
+                            "the relation ID {} names another record",
+                            point.relation_id
+                        )));
+                    }
+                    point_rows(point, &hash, &key)
+                        .into_iter()
+                        .map(|row| (CHANGE_POINT, row))
+                        .collect()
                 }
             };
             let held = bounded_rows(
@@ -1984,6 +2676,12 @@ impl WriteTransaction<'_> {
             let carrier =
                 carrier_bytes(kind, &hash, &k, date, request.user).map_err(carrier_refusal)?;
             let carrier_name = native_name(&carrier, budget)?;
+            if kind == RecordKind::ChangeVersion {
+                new_versions.entry(k.clone()).or_default().push(RecordRef {
+                    carrier: carrier_hash(&carrier),
+                    payload: hash.clone(),
+                });
+            }
             if kind == RecordKind::LogicalChange {
                 changes.insert(
                     k.clone(),
@@ -1999,10 +2697,10 @@ impl WriteTransaction<'_> {
                 payload,
                 hash,
                 key,
-                title: title.clone(),
+                title,
                 carrier,
                 carrier_name,
-                row,
+                rows,
             });
         }
         for (k, Fresh { creation, .. }) in &fresh {
@@ -2150,7 +2848,7 @@ impl WriteTransaction<'_> {
                 tx.execute_bound(COMPARTMENT, row.into_iter().skip(1).collect())
                     .await?;
             }
-            if let Some((statement, values)) = &plan.row {
+            for (statement, values) in &plan.rows {
                 tx.execute_bound(statement, values.clone()).await?;
             }
         }

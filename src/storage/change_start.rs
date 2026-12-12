@@ -56,6 +56,10 @@ const CHANGES_MATCHING: &str =
 /// Read the task of each active `planned_for` link of one change.
 const LINKED_TASKS: &str = "SELECT DISTINCT issue_key FROM g_change_issue WHERE scope_key='combined' AND role='planned_for' AND active=1 AND change_key=?1 ORDER BY 1";
 
+/// Read the key of the current change of one location of the owner.
+const CURRENT_CHANGE: &str =
+    "SELECT change_key FROM g_current_change WHERE owner_id=?1 AND location_id=?2";
+
 /// Read the label of a registry entry.
 const LABEL: &str =
     "SELECT name FROM g_compartment WHERE compartment_id=?1 AND declaration_payload IS NOT NULL";
@@ -126,6 +130,10 @@ pub struct ChangeEntry {
     pub label: Option<String>,
     /// The Gest ID of each task that an active `planned_for` link names.
     pub tasks: Vec<String>,
+    /// The full ID of the Git commit of each version, in the order of its carrier.
+    pub versions: Vec<String>,
+    /// Each point, in the order of its carrier.
+    pub points: Vec<super::PointEntry>,
 }
 
 /// Which changes [`LocalOwnerRepository::find_changes`] gives.
@@ -140,6 +148,8 @@ pub enum ChangeQuery<'a> {
         /// The source of the command.
         source: &'a ChangeSource,
     },
+    /// The current change of the location of a source, when it has one.
+    Current(&'a ChangeSource),
 }
 
 impl WriteTransaction<'_> {
@@ -252,6 +262,7 @@ impl WriteTransaction<'_> {
         )
         .await?;
         let tasks = texts(&linked)?;
+        let (versions, points) = self.change_points(key, work).await?;
         Ok(ChangeEntry {
             key: key.to_owned(),
             ticket,
@@ -259,6 +270,8 @@ impl WriteTransaction<'_> {
             repository_id: source.repository_id,
             label,
             tasks,
+            versions,
+            points,
         })
     }
 
@@ -295,10 +308,7 @@ impl WriteTransaction<'_> {
             let entry = self
                 .change_entry(principal, &text(row.first())?, work)
                 .await?;
-            let backend = match wanted.backend {
-                Backend::Git => "git",
-                Backend::Native => "native",
-            };
+            let backend = wanted.backend.as_str();
             if entry.backend == backend && entry.repository_id == wanted.repository_id {
                 found.push(entry);
             }
@@ -436,6 +446,36 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
+    /// Prove the ticket of a task, and give its values.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `ticket` - The K of the task.
+    /// * `admission` - The admission ceilings.
+    /// * `work` - The operation's content ledger.
+    /// * `parse` - The operation's parser ledger.
+    /// # Returns
+    /// The values of the task.
+    /// # Errors
+    /// Refuses a ticket that its proof refuses or that is no task.
+    pub(super) async fn prove_task(
+        &mut self,
+        principal: &Principal,
+        ticket: &str,
+        admission: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<crate::gest_task_values::TaskValues, StorageError> {
+        let (_, issue) = self
+            .prove_ticket(principal, ticket, admission, work, parse)
+            .await?;
+        match issue.record {
+            IssueRecord::Task(task) => Ok(task),
+            _ => Err(StorageError::state(format!(
+                "the ticket {ticket} is no task"
+            ))),
+        }
+    }
+
     /// Write the implicit change of a task, with its entity, its declaration and its link.
     /// # Arguments
     /// * `principal` - The authenticated owner.
@@ -458,14 +498,9 @@ impl WriteTransaction<'_> {
     ) -> Result<(), StorageError> {
         let (work, parse, sql) = ledgers;
         let host = principal.repository.clone();
-        let (_, issue) = self
-            .prove_ticket(principal, task_ticket, limits.admission, work, parse)
+        let task = &self
+            .prove_task(principal, task_ticket, limits.admission, work, parse)
             .await?;
-        let IssueRecord::Task(task) = &issue.record else {
-            return Err(StorageError::state(format!(
-                "the ticket {task_ticket} is no task"
-            )));
-        };
         let refuse = |why: String| {
             StorageError::state(format!("the change of the task {}: {why}", request.task))
         };
@@ -707,6 +742,26 @@ impl LocalOwnerRepository {
                 ChangeQuery::Task { task, source } => {
                     tx.live_changes(&self.principal, task, source, &mut budget)
                         .await
+                }
+                ChangeQuery::Current(source) => {
+                    let location = tx.location_of(&self.principal, source, &mut budget).await?;
+                    let current = bounded_rows(
+                        &mut tx,
+                        CURRENT_CHANGE,
+                        vec![
+                            Value::Text(self.principal.owner.clone()),
+                            Value::Text(location),
+                        ],
+                        1,
+                        256,
+                        &mut budget,
+                    )
+                    .await?;
+                    let mut found = Vec::new();
+                    for key in texts(&current)? {
+                        found.push(tx.change_entry(&self.principal, &key, &mut budget).await?);
+                    }
+                    Ok(found)
                 }
             }
         }

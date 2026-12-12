@@ -487,9 +487,15 @@ fn change_refuses_each_bad_request() {
     let outside = home.join("outside");
     std::fs::create_dir(&outside).unwrap();
     for (args, status, words) in [
-        (vec!["v", "change"], 64, "start or show"),
+        (vec!["v", "change"], 64, "start, bind or show"),
         (vec!["v", "change", "start", "kkk"], 64, "takes task:ID"),
-        (vec!["v", "change", "bind", "x"], 69, "not available"),
+        (
+            vec!["v", "change", "bind", "x"],
+            64,
+            "change bind needs --commit OID",
+        ),
+        (vec!["v", "change", "bind", "--head"], 69, "not available"),
+        (vec!["v", "change", "done"], 69, "not available"),
         (
             vec!["v", "change", "show", "kkk", "--at", "p"],
             69,
@@ -745,6 +751,577 @@ fn a_prefix_of_two_tasks_is_refused() {
     );
 }
 
+/// Make the fixture, with the Git worktree `web` registered and the change of the task
+/// started for it.
+/// # Returns
+/// The scratch folder, the home, the task, the worktree and the key of the change.
+fn bind_fixture() -> (tempfile::TempDir, PathBuf, String, PathBuf, String) {
+    let (temp, home, task) = fixture();
+    let web = worktree(&home, "web");
+    source_add(&home, &web, "web");
+    let key = key_of(&gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "start",
+            &format!("task:{task}"),
+            "--path",
+            web.to_str().unwrap(),
+        ],
+    ));
+    (temp, home, task, web, key)
+}
+
+/// Make a Git commit of one more working file of the worktree.
+/// # Returns
+/// The full ID of the commit.
+fn commit_file(home: &Path, web: &Path, name: &str) -> String {
+    std::fs::write(web.join(name), format!("{name}\n")).unwrap();
+    git(home, web, &["add", name]);
+    git(home, web, &["commit", "-q", "-m", name]);
+    git(home, web, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// Give the address of the point in the output of `bind`.
+fn address_of(bound: &str) -> String {
+    bound.lines().nth(1).unwrap().to_owned()
+}
+
+/// Bind with no working copy at PATH writes a version and a point with no check-in, and
+/// warns. A second bind of the commit writes nothing. A merge commit binds too, by the key
+/// of the change and by its task, and show lists the versions and the points.
+#[test]
+fn bind_without_a_working_copy_warns_and_writes_a_point() {
+    let (_temp, home, task, web, key) = bind_fixture();
+    let path = web.to_str().unwrap();
+    let root_commit = git(&home, &web, &["rev-parse", "HEAD"]).trim().to_owned();
+    let output = run_in(
+        &home,
+        &home.join("root"),
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &root_commit,
+            "--path",
+            path,
+        ],
+    );
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr,
+        format!(
+            "gossil: warning: no working copy of this repository holds {path}, so the point names no check-in of a compartment\n"
+        )
+    );
+    let bound = String::from_utf8(output.stdout).unwrap();
+    let first = address_of(&bound);
+    assert_eq!(
+        bound,
+        format!(
+            "bound the Git commit {root_commit} to the change {key}, private\n{first}\n  version git {root_commit}\n  task {task}\n"
+        )
+    );
+    verified(&home);
+    let before = std::fs::read(home.join("repo")).unwrap();
+    let output = run_in(
+        &home,
+        &home.join("root"),
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &root_commit.to_uppercase(),
+            "--path",
+            path,
+        ],
+    );
+    assert!(output.status.success());
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "the change {key} already has the Git commit {root_commit}; nothing to write\n{first}\n  version git {root_commit}\n  task {task}\n"
+        )
+    );
+    assert_eq!(std::fs::read(home.join("repo")).unwrap(), before);
+    // One commit binds to a second change too, of another task of the same source.
+    gos(&home, &["i", "task", "create", "second task", "-d", "body"]);
+    let list = gos(&home, &["i", "task", "list", "--json"]);
+    let parsed: serde_json::Value = serde_json::from_str(&list).unwrap();
+    let second = parsed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap().to_owned())
+        .find(|id| *id != task)
+        .unwrap();
+    let other_key = key_of(&gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "start",
+            &format!("task:{second}"),
+            "--path",
+            path,
+        ],
+    ));
+    assert_ne!(other_key, key);
+    let again = gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &root_commit,
+            "--path",
+            path,
+            &other_key,
+        ],
+    );
+    assert!(
+        again.starts_with(&format!(
+            "bound the Git commit {root_commit} to the change {other_key}, private\n"
+        )),
+        "{again}"
+    );
+    for change in [&key, &other_key] {
+        let shown = gos(&home, &["v", "change", "show", change, "--path", path]);
+        assert!(
+            shown.contains(&format!("versions:\n  git {root_commit}\n")),
+            "{shown}"
+        );
+    }
+    verified(&home);
+    // A merge commit, with two parents.
+    git(&home, &web, &["checkout", "-q", "-b", "side"]);
+    commit_file(&home, &web, "side.txt");
+    git(&home, &web, &["checkout", "-q", "main"]);
+    commit_file(&home, &web, "main.txt");
+    git(&home, &web, &["merge", "-q", "--no-edit", "side"]);
+    let merge = git(&home, &web, &["rev-parse", "HEAD"]).trim().to_owned();
+    let bound = gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &merge,
+            "--path",
+            path,
+            &key[..6],
+        ],
+    );
+    let second = address_of(&bound);
+    let again = gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &merge,
+            "--path",
+            path,
+            &format!("task:{task}"),
+        ],
+    );
+    assert!(
+        again.starts_with(&format!("the change {key} already has")),
+        "{again}"
+    );
+    verified(&home);
+    let shown = gos(&home, &["v", "change", "show", &key]);
+    assert_eq!(
+        shown,
+        format!(
+            "change: {key}\ntask: {task}\nsource: git web ({})\nprivacy: private\nversions:\n  git {root_commit}\n  git {merge}\npoints:\n  {first}\n    version git {root_commit}\n    task {task}\n  {second}\n    version git {merge}\n    task {task}\n",
+            query(
+                &home.join("repo"),
+                "SELECT compartment_id FROM g_compartment WHERE name='web'"
+            )[0]
+        )
+    );
+}
+
+/// Bind in a working copy at the root of the worktree names the check-in C that it shows
+/// of each compartment, and prints no warning. Before the first C it names none.
+#[test]
+fn bind_names_the_check_in_that_the_working_copy_shows() {
+    let (_temp, home, task, web, key) = bind_fixture();
+    let repo = home.join("repo");
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "open",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--checkout",
+            "web",
+            "--root",
+            ".",
+        ],
+    );
+    let first = commit_file(&home, &web, "b.txt");
+    let output = run_in(&home, &web, &["v", "change", "bind", "--commit", &first]);
+    assert!(output.status.success());
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bound = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        bound.ends_with(&format!("  version git {first}\n  task {task}\n")),
+        "{bound}"
+    );
+    std::fs::create_dir(web.join(".agents")).unwrap();
+    std::fs::write(web.join(".agents/plan.md"), "plan\n").unwrap();
+    gos_in(&home, &web, &["v", "add", "--path", ".agents/plan.md"]);
+    gos_in(&home, &web, &["v", "commit", "-m", "plan"]);
+    let shown = query(
+        &repo,
+        "SELECT head FROM g_checkout_compartment WHERE checkout_id='web'",
+    );
+    let second = commit_file(&home, &web, "c.txt");
+    std::fs::create_dir_all(web.join("sub")).unwrap();
+    let bound = gos_in(
+        &home,
+        &web.join("sub"),
+        &["v", "change", "bind", "--commit", &second],
+    );
+    assert_eq!(
+        bound,
+        format!(
+            "bound the Git commit {second} to the change {key}, private\n{}\n  version git {second}\n  checkin agent {}\n  task {task}\n",
+            address_of(&bound),
+            shown[0]
+        )
+    );
+    // Another working copy moves the compartment past the C that `web` shows. A bind in
+    // `web` still names the C that `web` shows, not the tip.
+    let root = home.join("root");
+    std::fs::create_dir(root.join(".agents")).unwrap();
+    std::fs::write(root.join(".agents/notes.md"), "notes\n").unwrap();
+    gos(&home, &["v", "add", "--path", ".agents/notes.md"]);
+    gos(&home, &["v", "commit", "-m", "notes"]);
+    let tip = query(
+        &repo,
+        "SELECT head FROM g_checkout_compartment WHERE checkout_id<>'web'",
+    );
+    assert_ne!(tip, shown);
+    assert_eq!(
+        query(
+            &repo,
+            "SELECT head FROM g_checkout_compartment WHERE checkout_id='web'"
+        ),
+        shown
+    );
+    let third = commit_file(&home, &web, "d.txt");
+    let bound = gos_in(&home, &web, &["v", "change", "bind", "--commit", &third]);
+    assert!(
+        bound.contains(&format!("  checkin agent {}\n", shown[0])),
+        "{bound}"
+    );
+    verified(&home);
+}
+
+/// Bind refuses each state that the specification does not allow or leaves open, and
+/// writes nothing.
+#[test]
+fn bind_refuses_each_bad_state() {
+    let (_temp, home, task) = fixture();
+    let web = worktree(&home, "web");
+    source_add(&home, &web, "web");
+    let path = web.to_str().unwrap();
+    let head = git(&home, &web, &["rev-parse", "HEAD"]).trim().to_owned();
+    let repo = home.join("repo");
+    let before = std::fs::read(&repo).unwrap();
+    let (code, stderr) = refused(
+        &home,
+        &["v", "change", "bind", "--commit", &head, "--path", path],
+    );
+    assert_eq!(code, Some(78), "{stderr}");
+    assert!(
+        stderr.contains("has no current change; gos v change start task:ID --path"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+    let native = key_of(&gos(
+        &home,
+        &["v", "change", "start", &format!("task:{task}")],
+    ));
+    gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "start",
+            &format!("task:{task}"),
+            "--path",
+            path,
+        ],
+    );
+    gos(&home, &["i", "task", "create", "other", "-d", "body"]);
+    let list = gos(&home, &["i", "task", "list", "--json"]);
+    let parsed: serde_json::Value = serde_json::from_str(&list).unwrap();
+    let other = parsed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap().to_owned())
+        .find(|id| *id != task)
+        .unwrap();
+    let tree = git(&home, &web, &["rev-parse", "HEAD^{tree}"])
+        .trim()
+        .to_owned();
+    let output = Command::new("git")
+        .args([
+            "hash-object",
+            "-t",
+            "commit",
+            "--literally",
+            "-w",
+            "--stdin",
+        ])
+        .current_dir(&web)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(b"no header\n")?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    let broken = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    // A second marker below the root, with no locator, and a copy of the locator of a
+    // working copy below its root.
+    std::fs::create_dir_all(web.join("bare/.gossil")).unwrap();
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "open",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--checkout",
+            "web",
+            "--root",
+            ".",
+        ],
+    );
+    std::fs::create_dir_all(web.join("copied/.gossil")).unwrap();
+    std::fs::copy(
+        web.join(".gossil/checkout.json"),
+        web.join("copied/.gossil/checkout.json"),
+    )
+    .unwrap();
+    let copied = web.join("copied");
+    let before = std::fs::read(&repo).unwrap();
+    let missing = "1".repeat(40);
+    let long = "1".repeat(64);
+    let root = home.join("root");
+    let cases: [(&[&str], i32, &str); 9] = [
+        (
+            &["--commit", &missing, "--path", path],
+            78,
+            &format!("holds no commit {missing}"),
+        ),
+        (
+            &["--commit", &tree, "--path", path],
+            78,
+            &format!("{tree} names a tree of the Git repository"),
+        ),
+        (
+            &["--commit", &long, "--path", path],
+            64,
+            "has sha1 IDs of 40 hex digits",
+        ),
+        (&["--commit", &broken, "--path", path], 74, "gossil: "),
+        (
+            &["--commit", &head, "--path", root.to_str().unwrap()],
+            78,
+            "is in the working copy, not in a registered Git worktree",
+        ),
+        (
+            &["--commit", &head, "--path", path, &native],
+            78,
+            "has the source native, and",
+        ),
+        (
+            &["--commit", &head, "--path", path, "zzzz"],
+            78,
+            "no change has a key that starts with zzzz",
+        ),
+        (
+            &["--commit", &head, "--path", path, &format!("task:{other}")],
+            78,
+            "has no live change for this source",
+        ),
+        (
+            &["--commit", &head, "--path", copied.to_str().unwrap()],
+            78,
+            "no checkout is registered at",
+        ),
+    ];
+    for (args, status, words) in cases {
+        let mut all = vec!["v", "change", "bind"];
+        all.extend_from_slice(args);
+        let (code, stderr) = refused(&home, &all);
+        assert_eq!(code, Some(status), "{args:?}: {stderr}");
+        assert!(stderr.contains(words), "{words}: {stderr}");
+    }
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+    // Each `.gossil` folder that the admission of a command run there refuses is refused,
+    // with the reason of the admission, so that no point leaves out the check-ins of a
+    // working copy: a marker with no locator, a locator of another SQLite file, a copy of
+    // the locator of this one at an unregistered root, a locator of another repository and
+    // a locator of this repository at another path, as after a move.
+    let own = web.join(".gossil/checkout.json");
+    let kept = std::fs::read(&own).unwrap();
+    let foreign = web.join("foreign");
+    std::fs::create_dir_all(foreign.join(".gossil")).unwrap();
+    let locator = foreign.join(".gossil/checkout.json");
+    std::fs::copy(&own, &locator).unwrap();
+    let mut value: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    value["repository_path_hex"] = serde_json::Value::String(
+        home.join("other.gossil")
+            .to_str()
+            .unwrap()
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    );
+    std::fs::write(&locator, serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut stale: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    stale["repository_id"] = serde_json::Value::String("0".repeat(40));
+    let admits = "holds no working copy that this repository admits";
+    for (folder, edit, words) in [
+        (
+            web.join("bare"),
+            None,
+            "has a .gossil folder with no checkout.json",
+        ),
+        (foreign.clone(), None, "no checkout is registered at"),
+        (
+            web.clone(),
+            Some(&stale),
+            "differs from admitted native binding",
+        ),
+        (
+            web.clone(),
+            Some(&value),
+            "differs from admitted native binding",
+        ),
+    ] {
+        if let Some(edit) = edit {
+            std::fs::write(&own, serde_json::to_vec(edit).unwrap()).unwrap();
+        }
+        let (code, stderr) = refused(
+            &home,
+            &[
+                "v",
+                "change",
+                "bind",
+                "--commit",
+                &head,
+                "--path",
+                folder.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(&own, &kept).unwrap();
+        assert_eq!(code, Some(78), "{folder:?}: {stderr}");
+        assert!(
+            stderr.contains(admits) && stderr.contains(words) && stderr.contains("gos v open"),
+            "{folder:?}: {stderr}"
+        );
+        assert!(!stderr.contains("warning"), "{stderr}");
+    }
+    assert_eq!(std::fs::read(&repo).unwrap(), before);
+    // A PATH of a working file finds the working copy of its folder, as start does.
+    let third = commit_file(&home, &web, "third.txt");
+    let output = run_in(
+        &home,
+        &root,
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &third,
+            "--path",
+            web.join("third.txt").to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    verified(&home);
+}
+
+/// Bind reads a commit of a SHA-256 Git repository, in either letter case, and the proof
+/// admits its version.
+#[test]
+fn bind_takes_a_commit_of_a_sha256_repository() {
+    let (_temp, home, task) = fixture();
+    let deep = home.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    git(
+        &home,
+        &deep,
+        &["init", "-q", "-b", "main", "--object-format=sha256"],
+    );
+    std::fs::write(deep.join("a.txt"), "a\n").unwrap();
+    git(&home, &deep, &["add", "a.txt"]);
+    git(&home, &deep, &["commit", "-q", "-m", "one"]);
+    source_add(&home, &deep, "deep");
+    let path = deep.to_str().unwrap();
+    gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "start",
+            &format!("task:{task}"),
+            "--path",
+            path,
+        ],
+    );
+    let head = git(&home, &deep, &["rev-parse", "HEAD"]).trim().to_owned();
+    assert_eq!(head.len(), 64);
+    let bound = gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "bind",
+            "--commit",
+            &head.to_uppercase(),
+            "--path",
+            path,
+        ],
+    );
+    assert!(
+        bound.starts_with(&format!("bound the Git commit {head} to the change ")),
+        "{bound}"
+    );
+    verified(&home);
+}
+
 #[path = "support/closed_stdout.rs"]
 mod closed_stdout;
 
@@ -831,9 +1408,11 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
     raw || found != "0\n"
 }
 
-/// Stock Fossil reads a repository with a change. Its integrity check passes, a rebuild
-/// of a copy keeps the change private, and neither clone form, `FILE` or `file://`, holds
-/// the change key, its ticket, its declaration, its link or the title of its task.
+/// Stock Fossil reads a repository with a change and a bound Git commit. Its integrity
+/// check passes, a rebuild of a copy keeps the change private, and neither clone form,
+/// `FILE` or `file://`, nor a push holds the change key, its ticket, its declaration, its
+/// link, the title of its task, the version, the point, the Git commit or the check-in C
+/// that the point names.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
@@ -863,18 +1442,49 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
             web.to_str().unwrap(),
         ],
     ));
+    // A bind of a Git commit, in a working copy of the worktree that shows a check-in C of
+    // the compartment agent.
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "open",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--checkout",
+            "web",
+            "--root",
+            ".",
+        ],
+    );
+    std::fs::create_dir(web.join(".agents")).unwrap();
+    std::fs::write(web.join(".agents/plan.md"), "zqplanxv of the agent\n").unwrap();
+    gos_in(&home, &web, &["v", "add", "--path", ".agents/plan.md"]);
+    gos_in(&home, &web, &["v", "commit", "-m", "zqcommentxv"]);
+    let oid = commit_file(&home, &web, "b.txt");
+    let bound = gos_in(&home, &web, &["v", "change", "bind", "--commit", &oid]);
+    assert!(bound.contains("  checkin agent "), "{bound}");
     let rows = fossil(
         &home,
         &[
             "sql",
             "-R",
             repo.to_str().unwrap(),
-            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'",
+            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'; SELECT payload_hash FROM g_change_commit; SELECT DISTINCT payload_hash FROM g_change_point; SELECT member_ref FROM g_change_point WHERE member_kind='checkin'",
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 10, "{rows}");
-    secrets.extend([key, git_key, task, "zqtaskxv parser".to_owned()]);
+    assert_eq!(secrets.len(), 15, "{rows}");
+    secrets.extend([
+        key,
+        git_key,
+        task,
+        oid,
+        "zqtaskxv parser".to_owned(),
+        "zqplanxv".to_owned(),
+        "zqcommentxv".to_owned(),
+    ]);
     let checked = fossil(&home, &["test-integrity", "-R", repo.to_str().unwrap()]);
     assert!(checked.contains("0 errors"), "{checked}");
     let rebuilt = home.join("rebuilt");

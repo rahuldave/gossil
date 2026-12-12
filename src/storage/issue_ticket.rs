@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 18 repository.
+//! Store and replay private Gest task and project tickets in a catalog 19 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -1538,7 +1538,11 @@ impl WriteTransaction<'_> {
                         tasks += 1;
                         task_tickets.insert(
                             creation.ticket_id.clone(),
-                            (task.gest_id.to_string(), artifacts),
+                            super::change_store::TaskFacts {
+                                key: task.gest_id.to_string(),
+                                project: task.project_id.to_string(),
+                                artifacts,
+                            },
                         );
                     }
                     IssueRecord::Project(_) => {
