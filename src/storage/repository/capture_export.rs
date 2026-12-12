@@ -806,6 +806,7 @@ async fn pick(
         None | Some("tip") => false,
         Some("current") => true,
         Some(given) => {
+            version_name::not_a_task(given)?;
             if !matches!(version_name::parse(given), Ok(Name::Hash(_))) {
                 return Err(not_a_c(given));
             }

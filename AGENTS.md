@@ -106,8 +106,7 @@ Read and follow @.agents/instructions/prose.md
   bind of the same commit to the same change writes nothing. `check_version` and `check_point` in
   `change_store.rs` hold the rules for the writer and for `admit_records`, which compares
   `g_change_commit` and `g_change_point` with the replay. `change show` lists the versions and the
-  points, each as `point:` and at least 10 hex digits. `show --at` exits 69, and `point:PREFIX` as
-  a version name is not built.
+  points, each as `point:` and at least 10 hex digits.
 - Change hooks: `gos v change bind --head`, `change hooks show` and `change hooks install
   --hook post-commit` build slice 3 of step 8. `head_commit` in `src/vcs_change.rs` reads `HEAD`; an
   unborn `HEAD` exits 78, and a detached one binds. `snapshot` first runs `add_paths` with
@@ -126,6 +125,18 @@ Read and follow @.agents/instructions/prose.md
   the same bytes. `source add` and `hooks install` print the lines of `.git/info/exclude` through
   `exclude_lines` in `src/vcs_source.rs`, and Gossil never writes them. `tests/change_head_cli.rs`
   holds the cases. The ignored oracle of `tests/vcs_change_cli.rs` checks a snapshot with stock Fossil.
+- Read-back: `gos v change show --at git:OID|checkin:HASH|task:ID|PREFIX` and the version name
+  `point:PREFIX` build slice 4 of step 8. `points_at` in `src/storage/change_at.rs` reads, in one read
+  snapshot, each point that names REF from `g_change_point` and `g_change_commit`. A prefix must
+  name one Git commit or one check-in that a point names, and the refusal of two lists each prefixed
+  form. `unavailable_in` names a check-in that the SQLite file no longer holds, and each working file
+  of it that `gos v purge` removed. With `--repository`, `show --at` opens the SQLite file with no
+  working copy. `point_version` there resolves `point:PREFIX`, of 10 to 64 hex digits, which
+  `version_name::point_prefix` checks. `read_version` in `compartment_read.rs` gives `cat` and `diff`
+  the C of each compartment of the point, and `point_parts` limits them to those compartments and
+  refuses `--compartment main`. `point_member` in `update.rs` gives `update` and `checkout` the one C
+  that the move takes, as `--compartment NAME HASH` does. `version_name::not_a_task` refuses
+  `task:ID` as a version name in every command. `tests/change_at_cli.rs` holds the cases.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
   and `task show` through `find_task` and `verify_issue`. The text output is
@@ -712,7 +723,10 @@ Version names: `src/storage/repository/version_name.rs` reads each name of a
 version, for update, checkout, cat, diff and revert. It takes the keywords, a hash
 prefix, a branch or tag name, and the prefixes `private:`, `shared:` and `tag:`. A
 plain name that both scopes hold is refused. A plain name that starts like a date
-selects a branch or tag of that name first. Dates and every other prefix exit 69.
+selects a branch or tag of that name first. `point:PREFIX` names a point, which only
+update, checkout, cat and diff take, and `task:ID` exits 1. Dates and every other
+prefix exit 69.
+
 `branch list`, `branch current` and `branch info`, in `src/vcs_branch.rs` and
 `src/storage/repository/branches.rs`, read the branches as `fossil branch` does.
 
@@ -1194,7 +1208,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.74.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.75.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

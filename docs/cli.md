@@ -679,7 +679,7 @@ gos v open --repository PATH --checkout ID --root ROOT [VERSION]
 | `--repository PATH` | Required existing local repository database |
 | `--checkout ID` | Required exact checkout ID, with UTF-8 text, new for a first registration |
 | `--root ROOT` | Existing directory for explicit first registration or same-root reopen |
-| `VERSION` | The version that a first registration checks out, by any name that `update` takes |
+| `VERSION` | The version that a first registration checks out, by any name that `update` takes, except `point:PREFIX` |
 
 Options take separate values and each may appear once, in any order. Unknown
 options, duplicate options, a second positional argument and missing values
@@ -1456,6 +1456,8 @@ A VERSION is one of these names:
 - `tag:NAME`, which reads NAME as a branch or tag name, as in Fossil
 - a full hash, or a unique prefix of at least 4 hexadecimal digits
 - a branch or tag name, the newest check-in with that name
+- `point:PREFIX`, a point of a change, which only `update`, `checkout`, `cat` and `diff` take, as the
+  section [read the work at a point](#read-the-work-at-a-point) says
 
 Gossil reads the names in the order of the list. A branch or tag name is the tag `sym-NAME`
 of Fossil, and the newest check-in is the one with the latest date, as Fossil
@@ -1478,6 +1480,10 @@ also exits 69. This build does not read the prefixes `date:`, `root:`, `start:`
 and `merge-in:` either, nor any other prefix, such as `teammate2:`. Each of these
 exits 69. So the tag `a:b`, which stock Fossil can write, needs the name
 `tag:a:b`. An empty name, and a name over 255 bytes, exit 1.
+
+`task:ID` names the changes of a task, not one version. Each command that reads a version name
+refuses it with status 1. Its message names `gos v change show --at task:ID`, which lists the points
+of the task.
 
 A tag of `gos v tag add` or `commit --tag` works in each form of a version name
 above, as the section [tag a check-in](#tag-a-check-in) says. A tag that stock
@@ -3995,7 +4001,7 @@ replay. `just tutorial-fossil` checks a change with the pinned Fossil.
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
-| 69 | A planned subcommand of `change`, such as `done`, or a planned option, such as `show --at`, which this build does not have. The message names it. |
+| 69 | A planned subcommand of `change`, such as `done`, which this build does not have. The message names it. |
 | 74 | A PATH that does not exist, or another failure to read or write. |
 | 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
 
@@ -4209,6 +4215,83 @@ add` does. Gossil never writes them.
 | 74 | A Git directory or a hooks folder that cannot be read or written. |
 | 78 | A PATH in no registered Git worktree. A root of the worktree that no working copy of the repository holds. A `core.hooksPath` that is or may be set. A hooks folder that is a symbolic link. A `post-commit` with other bytes, or with no mode to execute. |
 
+## Read the work at a point
+
+```sh
+gos v change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]
+gos v cat -r point:PREFIX [--compartment NAME] --path PATH
+gos v diff --from point:PREFIX [--to VERSION] [--compartment NAME]
+gos v update point:PREFIX [--compartment NAME]
+gos v checkout point:PREFIX [--compartment NAME]
+```
+
+A point of a change names one Git commit, the check-in C of each compartment that the working copy
+showed, and the state of each task. [`change bind`](#bind-a-git-commit-to-a-change) writes each point.
+The commands of this section lead from one member of a point to the others. They read the working files
+of the compartments as they were at the bind.
+
+`change show --at REF` prints each point that names REF, with every member. REF is one of these:
+
+- `git:OID`, a Git commit, by its full ID or a prefix of 4 to 64 hex digits
+- `checkin:HASH`, a check-in C, by its full hash or a prefix of 4 to 64 hex digits
+- `task:ID`, a task, by its ID or a prefix of it that names one task
+- a bare prefix of 4 to 64 hex digits, of a Git commit or of a check-in
+
+A prefix must name one Git commit or one check-in that a point names. `change show` refuses a bare prefix
+that matches both a Git commit and a check-in, and its message gives both prefixed forms. The first
+line of the output is `at:` and REF in full. The points follow, in the order of their writes, each with
+its change:
+
+```text
+$ gos v change show --at 216a019
+at: git:216a019891cbcc2ea2a27f346a7a82f4db697276
+point:06cbbd6dd4 change yuvnuuzqrwkxmmtvvsxxzmsznpussmmp
+  version git 216a019891cbcc2ea2a27f346a7a82f4db697276
+  checkin agent c57821d77baddb1f1d0742fdeeeb229a0d2909c0963a57da46293b0baaee7223
+  task mmnopsuuronuktytutqttttylmspwvkp
+```
+
+A check-in whose working file `gos v purge` removed gets the line `unavailable: PATH, purged on DATE`
+below it. A check-in whose bytes the SQLite file lacks gets the line `unavailable: the SQLite file no
+longer holds the check-in HASH`. The command reads the points in one snapshot, and writes nothing. With `--repository`, it reads that SQLite file with no working copy, so a copy of
+the SQLite file alone gives the same output. `--at` takes no CHANGE and no `--path`.
+
+The version name `point:PREFIX` names one point. PREFIX is 10 to 64 hex digits of its address, as
+`change show` prints it. The digits may be in either letter case, and the word `point:` is in lower
+case. A point names no check-in of the code, because its version names the Git commit. So `cat` and `diff` with a point read only the compartments of the
+point, each at its check-in C:
+
+```text
+$ gos v cat -r point:06cbbd6dd4 --path .agents/plan.md
+plan one
+```
+
+`--compartment NAME` selects one compartment of the point. A diff of two versions covers the
+compartments of each point. A compartment that one point does not name reads as no check-in on that
+side. A captured path, below `.gossil/capture/`, reads as it was at the bind.
+
+`update` and `checkout` with a point move one compartment to its check-in C, as `--compartment NAME
+HASH` does. They leave the code and the other compartments as they are. A point with one check-in needs
+no option. A point with two or more needs `--compartment NAME`. An edit of a working file that the move
+changes stops the move, as the section [write one part](#write-one-part) says, and `gos v undo` takes an
+`update` back.
+
+`revert`, `branch`, `tag` and `capture export` take no point. A new working copy shows a version of the
+code, so `open` refuses a point and a task as its VERSION. It exits with status 1 before it registers
+the working copy.
+
+The commands with a point refuse these with status 1, and write nothing:
+
+- a PREFIX of fewer than 10 or more than 64 hex digits, of no point, or of two points
+- `--compartment main`, or a compartment that no point of the command names
+- a point with no check-in, which a bind writes when no working copy held the bound path
+- for `update` and `checkout`, a point with two or more check-ins and no `--compartment`
+- a check-in that the SQLite file no longer holds
+
+`change show --at` exits 64 for a REF of another form. It exits 78 for a REF that no point names, or
+that matches two or more Git commits or check-ins. Each option of `change` also takes the form
+`--NAME=VALUE`, such as `--commit=OID`.
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
@@ -4218,7 +4301,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to each command of
 this build. They are initialization, the three delta diagnostics, the glob diagnostic, native open and
 close, add/rm/forget/status, commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info,
-timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, `change show --at`,
+timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync,
 the post-rewrite hook and the other Gest record associations remain unsupported.
 
 ## Read recorded ancestry

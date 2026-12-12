@@ -538,6 +538,12 @@ makes `git commit` fail. The [command reference](cli.md#install-the-post-commit-
 of the install, and [the section on `--head`](cli.md#bind-head-after-a-snapshot-of-the-compartments)
 gives the rules of the snapshot.
 
+`gos v change show --at git:OID` leads back from a commit to each point that names it. `--at` also
+takes `checkin:HASH` and `task:ID`. The address of a point, such as `point:06cbbd6dd4`, is a version name.
+`gos v cat -r point:06cbbd6dd4 --path .agents/plan.md` prints a trace as it was at the commit, and
+`update` moves one compartment to the check-in of the point. The
+[command reference](cli.md#read-the-work-at-a-point) gives the rules.
+
 ## Work on a branch
 
 A branch is a chain of commits with a name. Gossil has two kinds. A private branch keeps work in

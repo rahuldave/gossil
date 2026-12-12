@@ -355,6 +355,7 @@ pub(super) struct Step {
 /// Status's rule finds the edits of the tracked files, so they have no hint.
 pub(super) type Hints = BTreeMap<String, (Seen, String)>;
 
+use super::change_at::PointVersion;
 use super::compartment_read::ReadScope;
 use super::version_name::{self, NAMES, Name, NameScope};
 
@@ -479,6 +480,12 @@ pub(super) fn select<'a>(
                 });
         }
         Name::Symbol { name, scope } => return Ok(Selected::Symbol { name, scope }),
+        // `update`, `checkout`, `cat` and `diff` resolve a point before they select.
+        Name::Point(_) => {
+            return Err(StorageError::state(format!(
+                "{name:?} names a point, which only update, checkout, cat and diff take as a version"
+            )));
+        }
         Name::Dated(name) => {
             return Ok(Selected::Unmatched {
                 name,
@@ -504,6 +511,103 @@ pub(super) fn select<'a>(
             found.len()
         ))),
     }
+}
+
+/// Give the version that a retry of a move names once the plan is stored.
+///
+/// A move of one compartment names the C that it moves to, so that a retry names it too
+/// and moves nothing more. A move that takes nothing names the C that the working copy
+/// shows, as `current`. A point names one C for good, so a retry names the point again.
+///
+/// # Arguments
+///
+/// * `version` - The version of the command line.
+/// * `compartment` - The value of `--compartment`, if any.
+/// * `taken` - The C that the move of one compartment takes, if any.
+/// * `to` - The hash of the version of the code that the move goes to.
+///
+/// # Returns
+///
+/// The version name of the retry.
+fn planned_name(
+    version: Option<&str>,
+    compartment: Option<&str>,
+    taken: Option<&str>,
+    to: &str,
+) -> String {
+    match (version, compartment) {
+        (Some(name), _) if name.starts_with(version_name::POINT) => name.to_owned(),
+        (_, Some(name)) if name != "main" => taken.unwrap_or("current").to_owned(),
+        _ => to.to_owned(),
+    }
+}
+
+/// Choose the member of a point that `update` or `checkout` moves to.
+///
+/// A point names no check-in of the code, so `--compartment main` refuses it. With
+/// `--compartment NAME`, the move takes the C of NAME. With no option, the point must have
+/// one check-in member, which the move takes.
+/// # Arguments
+/// * `command` - The command, for the refusals.
+/// * `scope` - The scope that `--compartment` names.
+/// * `point` - The members of the point.
+/// # Returns
+/// The scope of the one compartment, and the hash of its C.
+/// # Errors
+/// Refuses the scopes above, and a point with no check-in or with two or more and no
+/// option.
+fn point_member(
+    command: &str,
+    scope: ReadScope,
+    point: &PointVersion,
+) -> Result<(ReadScope, String), StorageError> {
+    let refused = |what: String| {
+        StorageError::state(format!(
+            "{command} {}: {what}; nothing was changed",
+            point.address
+        ))
+    };
+    let member = match &scope {
+        ReadScope::Code => {
+            return Err(refused(format!(
+                "--compartment main moves the code, and the point names no check-in of the code; {}",
+                point.code_words()
+            )));
+        }
+        ReadScope::One { id, name } => point
+            .checkins
+            .iter()
+            .find(|member| member.compartment == *id)
+            .ok_or_else(|| {
+                refused(format!(
+                    "the point names no check-in of the compartment {name}. It names a check-in of: {}",
+                    point.names()
+                ))
+            })?,
+        ReadScope::Every => match point.checkins.as_slice() {
+            [one] => one,
+            [] => {
+                return Err(refused(format!(
+                    "the point names no check-in of a compartment, and {} moves only a check-in of a compartment to a point; {}",
+                    command,
+                    point.code_words()
+                )));
+            }
+            _ => {
+                return Err(refused(format!(
+                    "the point names a check-in of each of {}; give --compartment NAME to move one of them",
+                    point.names()
+                )));
+            }
+        },
+    };
+    Ok((
+        ReadScope::One {
+            id: member.compartment.clone(),
+            name: member.name.clone(),
+        },
+        member.hash.clone(),
+    ))
 }
 
 /// Find the position of a check-in that a name selects among the versions.
@@ -646,12 +750,24 @@ impl LocalOwnerRepository {
             // `--compartment` limits the move to one part (D1 of the compartment
             // addressing amendment). A compartment moves alone, and the code stays.
             let scope = tx.read_scope(command, request.compartment, &mut work).await?;
+            // `point:PREFIX` names the C of one compartment, which the move takes as
+            // `--compartment NAME HASH` does.
+            let (scope, member) = match request.version.and_then(|name| name.strip_prefix(version_name::POINT)) {
+                Some(prefix) => {
+                    let point = tx.point_version(&version_name::point_prefix(prefix)?, &mut work).await?;
+                    // The admission of a write refuses a check-in whose bytes the SQLite
+                    // file lacks, as a phantom, so the member is held here.
+                    let (scope, hash) = point_member(command, scope, &point)?;
+                    (scope, Some(hash))
+                }
+                None => (scope, None),
+            };
             let part = match &scope {
                 ReadScope::One { id, .. } => Some(id.clone()),
                 ReadScope::Every | ReadScope::Code => None,
             };
             // Fossil's update takes "current" as if no version were given.
-            let name = match (request.kind, request.version) {
+            let name = match (request.kind, member.as_deref().or(request.version)) {
                 (MaterializeKind::Update, Some("current")) if part.is_none() => None,
                 (_, name) => name,
             };
@@ -934,16 +1050,12 @@ impl LocalOwnerRepository {
             Planned::Done(outcome) => return Ok(outcome),
             Planned::Journal(outcome, hints) => (outcome, hints),
         };
-        // A move of one compartment names the C that it moves to, so that a retry
-        // names it too and moves nothing more. A move that takes nothing names the C that
-        // the working copy shows, as `current`.
-        let planned = match request.compartment {
-            Some(name) if name != "main" => outcome
-                .taken
-                .first()
-                .map_or_else(|| "current".to_owned(), |taken| taken.to.clone()),
-            _ => outcome.to.hash.clone(),
-        };
+        let planned = planned_name(
+            request.version,
+            request.compartment,
+            outcome.taken.first().map(|taken| taken.to.as_str()),
+            &outcome.to.hash,
+        );
         *request
             .planned
             .lock()
@@ -2495,6 +2607,101 @@ mod tests {
             version(2, "f0003333".repeat(8), 2),
             version(1, "0000".repeat(16), 3),
         ]
+    }
+
+    /// A retry after the plan names the point again, the C of a move of one compartment,
+    /// or the version of the code.
+    #[test]
+    fn a_retry_names_the_planned_version() {
+        let point = Some("point:abcdef0123");
+        assert_eq!(
+            planned_name(point, None, Some("c1"), "s1"),
+            "point:abcdef0123"
+        );
+        assert_eq!(
+            planned_name(point, Some("agent"), Some("c1"), "s1"),
+            "point:abcdef0123"
+        );
+        assert_eq!(
+            planned_name(Some("next"), Some("agent"), Some("c1"), "s1"),
+            "c1"
+        );
+        assert_eq!(
+            planned_name(Some("next"), Some("agent"), None, "s1"),
+            "current"
+        );
+        assert_eq!(
+            planned_name(Some("next"), Some("main"), Some("c1"), "s1"),
+            "s1"
+        );
+        assert_eq!(planned_name(None, None, None, "s1"), "s1");
+    }
+
+    /// A point selects no version of the code, and a move to a point takes one member.
+    #[test]
+    fn a_point_moves_one_compartment_only() {
+        let error = select(Some("point:abcdef0123"), &line(), 2, 0).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("names a point, which only update"),
+            "{error}"
+        );
+        let member = |id: &str, name: &str| crate::storage::repository::change_at::PointCheckin {
+            compartment: id.into(),
+            name: name.into(),
+            hash: format!("{id}hash"),
+        };
+        let mut point = PointVersion {
+            address: "point:abcdef0123".into(),
+            oid: Some("09a6".into()),
+            checkins: vec![member("a", "agent")],
+        };
+        let one = |id: &str, name: &str| ReadScope::One {
+            id: id.into(),
+            name: name.into(),
+        };
+        assert_eq!(
+            point_member("update", ReadScope::Every, &point).unwrap(),
+            (one("a", "agent"), "ahash".into())
+        );
+        assert_eq!(
+            point_member("update", one("a", "agent"), &point).unwrap(),
+            (one("a", "agent"), "ahash".into())
+        );
+        let error = point_member("update", ReadScope::Code, &point).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("its code is the Git commit 09a6"),
+            "{error}"
+        );
+        let error = point_member("checkout", one("b", "notes"), &point).unwrap_err();
+        assert!(
+            error.to_string().ends_with(
+                "the point names no check-in of the compartment notes. It names a check-in of: agent; nothing was changed"
+            ),
+            "{error}"
+        );
+        point.checkins.push(member("b", "notes"));
+        let error = point_member("update", ReadScope::Every, &point).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("each of agent, notes; give --compartment NAME"),
+            "{error}"
+        );
+        point.checkins.clear();
+        point.oid = None;
+        let error = point_member("update", ReadScope::Every, &point).unwrap_err();
+        assert!(
+            error.to_string().contains("no check-in of a compartment")
+                && error
+                    .to_string()
+                    .contains("the point names no version of the code"),
+            "{error}"
+        );
+        assert_eq!(point.names(), "none");
     }
 
     /// A refusal of an edit lists the edit lines, then the way out.

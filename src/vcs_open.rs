@@ -83,7 +83,16 @@ fn options(args: &[OsString]) -> Result<Options, Error> {
         } else if arg == "--root" && root.is_none() {
             root = Some(PathBuf::from(args.next().ok_or("--root requires ROOT")?));
         } else if version.is_none() && !arg.as_encoded_bytes().starts_with(b"-") {
-            version = Some(arg.to_str().ok_or("VERSION must be UTF-8")?.to_owned());
+            let name = arg.to_str().ok_or("VERSION must be UTF-8")?;
+            // A new working copy shows a version of the code. A point and a task name
+            // none, so open refuses them before it registers anything.
+            if name.starts_with("point:") || name.starts_with("task:") {
+                return Err(format!(
+                    "open {name}: a point or a task names no version of the code; open the working copy, then run gos v update point:PREFIX --compartment NAME; nothing was changed"
+                )
+                .into());
+            }
+            version = Some(name.to_owned());
         } else {
             return Err(OPEN_USAGE.into());
         }

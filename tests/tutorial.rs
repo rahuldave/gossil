@@ -98,6 +98,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v change bind ",
         "gos v change hooks install ",
         "gos v change show ",
+        "gos v change show --at ",
         "fossil clone ",
         "fossil remote off ",
         "fossil push ",

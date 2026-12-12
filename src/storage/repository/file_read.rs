@@ -17,7 +17,9 @@
 //! ## Recommendations
 //! Give the files to standard output as they come, so that a read holds one file at
 //! a time.
-use super::compartment_read::{ReadParts, ReadWork, part_at, read_parts, read_version};
+use super::compartment_read::{
+    ReadParts, ReadWork, part_at, point_parts, read_parts, read_version,
+};
 use super::tracking::{TrackingLimits, capture};
 use super::update::Line;
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
@@ -143,8 +145,15 @@ impl LocalOwnerRepository {
             // The tree of each part that the command covers: the code first, then each
             // compartment in the order of its registry ID.
             let mut trees = Vec::new();
+            // A point covers only the compartments that it names.
+            let named = point_parts("cat", &scope, note.as_deref(), &[version.as_ref()])?;
             let parts = std::iter::once(None).chain(shown.iter().map(Some));
-            for part in parts.filter(|part| scope.covers(part.map(|c| c.id.as_str()))) {
+            for part in parts.filter(|part| {
+                scope.covers(part.map(|c| c.id.as_str()))
+                    && named
+                        .as_ref()
+                        .is_none_or(|ids| part.is_some_and(|c| ids.contains(&c.id)))
+            }) {
                 if let Some(commit) =
                     part_at(&mut tx, &line, part, version.as_ref(), &mut read).await?
                 {

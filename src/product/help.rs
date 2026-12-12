@@ -92,13 +92,13 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["update"],
         usage: "Usage: gossil vcs update [VERSION] [--repository REPO] [--checkout ID] [-n|--dry-run] [-v|--verbose] [--latest] [--nosync] [--compartment NAME]",
-        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files; with no version, also take each private compartment to the newest check-in of its branch; --compartment main moves the code only, and --compartment NAME moves that compartment only, to the tip of its branch or to its check-in VERSION",
+        summary: "Move a clean working copy to a version, the leaf of its branch by default, and write its files; with no version, also take each private compartment to the newest check-in of its branch; --compartment main moves the code only, and --compartment NAME moves that compartment only, to the tip of its branch or to its check-in VERSION; VERSION point:PREFIX moves the compartment of the point to its check-in",
         own_help: false,
     },
     VcsCommand {
         names: &["checkout", "co"],
         usage: "Usage: gossil vcs checkout|co VERSION|--latest [--repository REPO] [--checkout ID] [--compartment NAME]",
-        summary: "Move a clean working copy to a version and write its files, listing each one; --compartment NAME moves that compartment only, to its check-in VERSION, or to the tip of its branch with --latest",
+        summary: "Move a clean working copy to a version and write its files, listing each one; --compartment NAME moves that compartment only, to its check-in VERSION, or to the tip of its branch with --latest; VERSION point:PREFIX moves the compartment of the point to its check-in",
         own_help: false,
     },
     VcsCommand {
@@ -122,13 +122,13 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["cat"],
         usage: "Usage: gossil vcs cat [--repository REPO] [--checkout ID] --path PATH [--path PATH ...] [-r|--revision VERSION] [--compartment NAME]",
-        summary: "Print recorded files of a version, the version of the checkout by default, as fossil cat does; a path of a compartment comes from its check-in at that version",
+        summary: "Print recorded files of a version, the version of the checkout by default, as fossil cat does; a path of a compartment comes from its check-in at that version, and with point:PREFIX from the check-in of the point",
         own_help: false,
     },
     VcsCommand {
         names: &["diff"],
         usage: "Usage: gossil vcs diff [--repository REPO] [--checkout ID] [--path PATH ...] [-r|--from VERSION [--to VERSION]] [-c|--context N] [--brief] [-v|--verbose] [--compartment NAME]",
-        summary: "Show the changes of the working files, or between two versions, as fossil diff does: the code first, then each compartment under a line that names its check-ins",
+        summary: "Show the changes of the working files, or between two versions, as fossil diff does: the code first, then each compartment under a line that names its check-ins; a version point:PREFIX covers the compartments of the point",
         own_help: false,
     },
     VcsCommand {
@@ -188,7 +188,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["change"],
         usage: crate::vcs_change::USAGE,
-        summary: "Start the private change of a task for the source of a path and make it the current change, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, show a change with its versions and points, or print or install the post-commit hook",
+        summary: "Start the private change of a task for the source of a path and make it the current change, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, show a change with its versions and points, show each point that names a Git commit, a check-in or a task with show --at, or print or install the post-commit hook",
         own_help: false,
     },
     VcsCommand {
