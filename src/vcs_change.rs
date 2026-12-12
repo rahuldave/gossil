@@ -1,5 +1,6 @@
-//! Start the change of a task, bind a Git commit to it, show it, and print or install the
-//! post-commit hook, with `gos v change`.
+//! Start the change of a task, make a change with no task, describe a change, mark it done,
+//! bind a Git commit to it, show it, and print or install the post-commit hook, with
+//! `gos v change`.
 //!
 //! `change start task:ID [--path PATH]` names the forward change of a task (decisions 1
 //! and 2 of the compartment addressing amendment, section "The issue as the forward
@@ -10,6 +11,15 @@
 //! makes the implicit private change of the task for that source, or takes its one live
 //! change, and makes it the current change of the location. With two or more live
 //! changes it writes nothing and lists their keys.
+//!
+//! `change new [--title TEXT] [-m TEXT|-M FILE]` makes a change with no task for the source of
+//! PATH, and makes it the current change (step 9, slice 1). `change describe CHANGE` sets the
+//! title, the body or both of a change, as one private ticket change. `change done CHANGE`
+//! writes the final done mark of a change, with an `implements` link to each of its tasks when
+//! it has a version, and clears each current change that names it. It closes no task. The
+//! three commands call [`crate::storage::LocalOwnerRepository::new_change`],
+//! [`crate::storage::LocalOwnerRepository::describe_change`] and
+//! [`crate::storage::LocalOwnerRepository::done_change`].
 //!
 //! `change bind --commit OID [--path PATH] [CHANGE]` binds one Git commit of the registered
 //! Git worktree of PATH to a change, the current change by default (step 8, slice 2). It reads
@@ -27,14 +37,14 @@
 //! `change hooks install --hook post-commit` writes the hook into the common Git directory.
 //! Both go through the private module `hooks`.
 //!
-//! `change show CHANGE` prints the key, the task and the source of one change, then its
-//! versions and points, or the line `points: none yet`. CHANGE is a change key or a unique
-//! prefix of one, or `task:ID`, which names the one live change of the task for the source of
-//! PATH. The text output is provisional.
+//! `change show CHANGE` prints the key, the title, the task and the source of one change, its
+//! done mark and its description, then its versions and points, or the line `points: none yet`.
+//! CHANGE is a change key or a unique prefix of one, or `task:ID`, which names the one live
+//! change of the task for the source of PATH. The text output is provisional.
 //!
 //! The exit statuses are these:
 //! - 64 for a usage error;
-//! - 69 for a planned subcommand or option that this build does not have;
+//! - 69 for a planned subcommand or option that this build does not have, such as `link`;
 //! - 74 for an I/O or storage failure;
 //! - 78 for an unknown task or change, a task or a prefix with two or more matches, a PATH
 //!   that no source holds, a Git worktree that no longer matches its registration, and a
@@ -46,15 +56,15 @@
 use crate::change_record::CommitAlgorithm;
 use crate::product::issue::IssueFailure;
 use crate::storage::{
-    AtRef, BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeQuery, ChangeSource,
-    ChangeStarted, PointEntry, PointMember, PointsAt, SourceEntry,
+    AtRef, BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeFinished, ChangeQuery,
+    ChangeSource, ChangeStarted, PointEntry, PointMember, PointsAt, SourceEntry,
 };
 use std::{ffi::OsString, io::Write, path::Path, path::PathBuf};
 
 mod hooks;
 
 /// The usage of `change`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change new [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change describe CHANGE|task:ID [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change done CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
 
 /// The prefix of an argument that names a task.
 const TASK: &str = "task:";
@@ -100,6 +110,35 @@ enum Request {
         repository: Option<PathBuf>,
         /// REF.
         at: At,
+    },
+    /// Make a change with no task.
+    New {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// The path of the source, or `None` for the current folder.
+        path: Option<PathBuf>,
+        /// The description, which may be empty.
+        text: Description,
+    },
+    /// Set the description of a change.
+    Describe {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// A change key or a prefix of one, or `task:` and a task.
+        change: String,
+        /// The path of the source, for `task:ID`, or `None` for the current folder.
+        path: Option<PathBuf>,
+        /// The new title and body; at least one is given.
+        text: Description,
+    },
+    /// Mark a change done.
+    Done {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// A change key or a prefix of one, or `task:` and a task.
+        change: String,
+        /// The path of the source, for `task:ID`, or `None` for the current folder.
+        path: Option<PathBuf>,
     },
     /// Show one change.
     Show {
@@ -149,6 +188,24 @@ fn at_ref(text: &str) -> Result<At, IssueFailure> {
             "change show --at takes git:OID, checkin:HASH, task:ID or a prefix of 4 to 64 hex digits, not {text}"
         ))
     })
+}
+
+/// The title and the body that `new` and `describe` give.
+#[derive(Debug, Default, PartialEq)]
+struct Description {
+    /// The title of `--title`.
+    title: Option<String>,
+    /// The body of `-m`, or of `-M FILE`, `-` for the standard input.
+    body: Option<Body>,
+}
+
+/// Where the body of a description comes from.
+#[derive(Debug, PartialEq)]
+enum Body {
+    /// The text of `-m`.
+    Text(String),
+    /// The file of `-M`, or `-` for the standard input.
+    File(PathBuf),
 }
 
 /// The commit that `bind` binds.
@@ -226,10 +283,10 @@ fn option_value(
 fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
     let mut args = args.iter();
     let verb = match args.next().and_then(|arg| arg.to_str()) {
-        Some(verb @ ("start" | "show" | "bind")) => verb,
+        Some(verb @ ("start" | "show" | "bind" | "new" | "describe" | "done")) => verb,
         Some("hooks") => return hooks_request(args.as_slice()),
         Some("--help" | "-h") => return Ok(Request::Help),
-        Some(other @ ("new" | "describe" | "done" | "link")) => {
+        Some(other @ "link") => {
             return Err(IssueFailure::new(
                 69,
                 format!("gossil: change {other} is not available in this build"),
@@ -237,21 +294,76 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         }
         _ => {
             return Err(usage(
-                "change needs the subcommand start, bind, show or hooks",
+                "change needs the subcommand start, new, describe, done, bind, show or hooks",
             ));
         }
     };
     let (mut repository, mut path, mut name, mut commit) = (None, None, None, None);
     let mut at = None;
     let mut head = false;
+    let mut text = Description::default();
+    let describes = matches!(verb, "new" | "describe");
     while let Some(arg) = args.next() {
-        let text = arg
+        let given = arg
             .to_str()
             .ok_or_else(|| usage("change arguments must be UTF-8"))?;
-        if matches!(text, "--help" | "-h") {
+        if matches!(given, "--help" | "-h") {
             return Ok(Request::Help);
         }
-        let (flag, inline) = split_flag(text);
+        let (flag, inline) = split_flag(given);
+        // The options of a later slice (COMP-13).
+        let later = match verb {
+            "new" => ["--issue", "--source-repository", "--base", "--parent"].contains(&flag),
+            "done" => flag == "--version",
+            _ => false,
+        };
+        if later {
+            return Err(IssueFailure::new(
+                69,
+                format!("gossil: change {verb} {flag} is not available in this build"),
+            ));
+        }
+        if describes
+            && matches!(
+                flag,
+                "--title" | "-m" | "--message" | "-M" | "--message-file"
+            )
+        {
+            // A title or a body may be empty, so these values may be empty too.
+            let value = match inline {
+                Some(value) => value.to_owned(),
+                None => args
+                    .next()
+                    .ok_or_else(|| usage(&format!("{flag} needs a value")))?
+                    .to_str()
+                    .ok_or_else(|| usage("change arguments must be UTF-8"))?
+                    .to_owned(),
+            };
+            let twice = if flag == "--title" {
+                text.title.replace(value).is_some()
+            } else {
+                let body = if matches!(flag, "-m" | "--message") {
+                    Body::Text(value)
+                } else if value.is_empty() {
+                    return Err(usage(&format!("{flag} needs a value")));
+                } else {
+                    Body::File(PathBuf::from(value))
+                };
+                text.body.replace(body).is_some()
+            };
+            if twice {
+                return Err(usage(&format!(
+                    "{} is given twice",
+                    if flag == "--title" {
+                        "--title"
+                    } else {
+                        "the body (-m or -M)"
+                    }
+                )));
+            }
+            continue;
+        }
+        let text = given;
         let slot = match flag {
             "--repository" => &mut repository,
             "--path" => &mut path,
@@ -264,7 +376,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
                 head = true;
                 continue;
             }
-            _ if !text.starts_with('-') && name.is_none() => {
+            _ if !text.starts_with('-') && name.is_none() && verb != "new" => {
                 name = Some(text.to_owned());
                 continue;
             }
@@ -277,6 +389,13 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
     }
     if verb == "bind" {
         return bind_request(repository, (commit, head), name, path);
+    }
+    if verb == "new" {
+        return Ok(Request::New {
+            repository,
+            path,
+            text,
+        });
     }
     if let Some(at) = at {
         if name.is_some() || path.is_some() {
@@ -294,7 +413,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         ))
     })?;
     match (verb, name.strip_prefix(TASK)) {
-        ("start", Some(task)) | ("show", Some(task)) if is_id(task) => {}
+        ("start" | "show" | "describe" | "done", Some(task)) if is_id(task) => {}
         ("start", _) => {
             return Err(usage(&format!(
                 "change start takes task:ID, where ID is a task ID or a prefix of one, not {name}"
@@ -303,7 +422,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         (_, None) if is_id(&name) => {}
         _ => {
             return Err(usage(&format!(
-                "change show takes a change key, a prefix of one, or task:ID, not {name}"
+                "change {verb} takes a change key, a prefix of one, or task:ID, not {name}"
             )));
         }
     }
@@ -311,6 +430,24 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         "start" => Request::Start {
             repository,
             task: name[TASK.len()..].to_owned(),
+            path,
+        },
+        "describe" => {
+            if text.title.is_none() && text.body.is_none() {
+                return Err(usage(
+                    "change describe needs --title TEXT, -m TEXT or -M FILE",
+                ));
+            }
+            Request::Describe {
+                repository,
+                change: name,
+                path,
+                text,
+            }
+        }
+        "done" => Request::Done {
+            repository,
+            change: name,
             path,
         },
         _ => Request::Show {
@@ -699,6 +836,315 @@ async fn start(
         task,
         source: found.words,
     })
+}
+
+/// Read the body of a description.
+/// # Arguments
+/// * `body` - The text of `-m`, or the file of `-M`, `-` for the standard input.
+/// * `limit` - The most bytes that the body may have.
+/// # Returns
+/// The body.
+/// # Errors
+/// Refuses a file that cannot be read with status 74, and a body over the limit or not
+/// UTF-8 with status 64.
+fn read_body(body: &Body, limit: usize) -> Result<String, IssueFailure> {
+    use std::io::Read;
+    let bytes = match body {
+        Body::Text(text) => text.clone().into_bytes(),
+        Body::File(file) => {
+            let reader: Box<dyn Read> = if file.as_os_str() == "-" {
+                Box::new(std::io::stdin().lock())
+            } else {
+                Box::new(std::fs::File::open(file).map_err(|error| {
+                    IssueFailure::new(
+                        74,
+                        format!("gossil: -M {} cannot be read: {error}", file.display()),
+                    )
+                })?)
+            };
+            let mut bytes = Vec::new();
+            reader
+                .take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|error| {
+                    IssueFailure::new(
+                        74,
+                        format!("gossil: -M {} cannot be read: {error}", file.display()),
+                    )
+                })?;
+            bytes
+        }
+    };
+    if bytes.len() > limit {
+        return Err(usage(&format!(
+            "the description is over {limit} bytes, the most that one ticket change holds"
+        )));
+    }
+    String::from_utf8(bytes).map_err(|_| usage("the description is not UTF-8"))
+}
+
+/// The title and the body of a description, after the body is read.
+struct Text {
+    /// The title, or `None` to keep it.
+    title: Option<String>,
+    /// The body, or `None` to keep it.
+    body: Option<String>,
+}
+
+/// Read the body of a description, once, before the first attempt of the command.
+/// # Arguments
+/// * `text` - The description as given.
+/// # Returns
+/// The title and the body.
+/// # Errors
+/// Gives the refusals of [`read_body`].
+fn read_text(text: Description) -> Result<Text, IssueFailure> {
+    let limit = crate::product::issue::limits().admission.parser.input_bytes;
+    let body = text
+        .body
+        .as_ref()
+        .map(|body| read_body(body, limit))
+        .transpose()?;
+    Ok(Text {
+        title: text.title,
+        body,
+    })
+}
+
+/// Find the one change that CHANGE names.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The working copy of the current folder.
+/// * `change` - A change key or a prefix of one, or `task:ID`.
+/// * `path` - The path of the source, for `task:ID`.
+/// # Returns
+/// The change.
+/// # Errors
+/// Gives the refusals of [`full_task`], [`find_source`], the read and [`one_change`].
+async fn resolve_change(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    change: &str,
+    path: Option<&Path>,
+) -> Result<ChangeEntry, IssueFailure> {
+    let (found, task) = find_named(owner, view, change, path).await?;
+    one_change(&found, task, change)
+}
+
+/// Read the changes that CHANGE names.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The working copy of the current folder.
+/// * `change` - A change key or a prefix of one, or `task:ID`.
+/// * `path` - The path of the source, for `task:ID`.
+/// # Returns
+/// The changes, and the full Gest ID of the task for `task:ID`.
+/// # Errors
+/// Gives the refusals of [`full_task`], [`find_source`] and the read.
+async fn find_named(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    change: &str,
+    path: Option<&Path>,
+) -> Result<(Vec<ChangeEntry>, Option<String>), IssueFailure> {
+    let limits = crate::vcs_open::limits();
+    match change.strip_prefix(TASK) {
+        None => Ok((
+            owner
+                .find_changes(ChangeQuery::Key(change), limits)
+                .await
+                .map_err(failure_of)?,
+            None,
+        )),
+        Some(task) => {
+            let task = full_task(owner, task).await?;
+            let entries = owner.source_entries(limits).await.map_err(failure_of)?;
+            let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
+            let changes = owner
+                .find_changes(
+                    ChangeQuery::Task {
+                        task: &task,
+                        source: &found.source,
+                    },
+                    limits,
+                )
+                .await
+                .map_err(failure_of)?;
+            Ok((changes, Some(task)))
+        }
+    }
+}
+
+/// Make a change with no task in one transaction, and make it the current change.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `path` - The path of the source.
+/// * `text` - The title and the body.
+/// # Returns
+/// The key of the change and the words of its source.
+/// # Errors
+/// Gives the refusals of [`find_source`] and the write.
+async fn new_change(
+    repository: PathBuf,
+    checkout: String,
+    path: Option<&Path>,
+    text: &Text,
+) -> Result<(String, String), IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let limits = crate::product::issue::limits();
+    let entries = owner
+        .source_entries(limits.admission)
+        .await
+        .map_err(failure_of)?;
+    let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
+    // A change belongs to the project of the repository, as a task does.
+    if owner
+        .bound_project(&view.checkout_id, limits)
+        .await
+        .map_err(failure_of)?
+        .is_none()
+    {
+        return Err(refused(
+            "this working copy has no project, so a change has none to belong to; gos i init makes one",
+        ));
+    }
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("change new")?;
+    let key = crate::gest_model::primitives::Id::new().to_string();
+    owner
+        .new_change(
+            crate::storage::ChangeNew {
+                source: &found.source,
+                key: &key,
+                ticket: &now.ticket_id,
+                title: text.title.as_deref().unwrap_or_default(),
+                body: text.body.as_deref().unwrap_or_default(),
+                date: now.date,
+                stamp: &now.stamp,
+                user: &login,
+            },
+            limits,
+        )
+        .await
+        .map_err(failure_of)?;
+    Ok((key, found.words))
+}
+
+/// Set the description of a change in one transaction.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `change` - A change key or a prefix of one, or `task:ID`.
+/// * `path` - The path of the source, for `task:ID`.
+/// * `text` - The new title and body.
+/// # Returns
+/// The key of the change, and whether the command wrote.
+/// # Errors
+/// Gives the refusals of [`resolve_change`] and the write.
+async fn describe(
+    repository: PathBuf,
+    checkout: String,
+    change: &str,
+    path: Option<&Path>,
+    text: &Text,
+) -> Result<(String, bool), IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let entry = resolve_change(&mut owner, &view, change, path).await?;
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("change describe")?;
+    let written = owner
+        .describe_change(
+            crate::storage::ChangeDescribe {
+                change: &entry.key,
+                title: text.title.as_deref(),
+                body: text.body.as_deref(),
+                date: now.date,
+                user: &login,
+            },
+            crate::product::issue::limits(),
+        )
+        .await
+        .map_err(failure_of)?;
+    Ok((entry.key, written))
+}
+
+/// Mark a change done in one transaction.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `change` - A change key or a prefix of one, or `task:ID`.
+/// * `path` - The path of the source, for `task:ID`.
+/// # Returns
+/// The key of the change and what the write did.
+/// # Errors
+/// Gives the refusals of [`resolve_change`] and the write.
+async fn done(
+    repository: PathBuf,
+    checkout: String,
+    change: &str,
+    path: Option<&Path>,
+) -> Result<(String, ChangeFinished), IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let entry = resolve_change(&mut owner, &view, change, path).await?;
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("change done")?;
+    let finished = owner
+        .done_change(
+            crate::storage::ChangeFinish {
+                change: &entry.key,
+                date: now.date,
+                user: &login,
+            },
+            crate::product::issue::limits(),
+        )
+        .await
+        .map_err(failure_of)?;
+    Ok((entry.key, finished))
+}
+
+/// Give the text of `change done`.
+/// # Arguments
+/// * `key` - The key of the change.
+/// * `finished` - What the write did.
+/// # Returns
+/// The text to print.
+fn done_text(key: &str, finished: &ChangeFinished) -> String {
+    let ChangeFinished::Written {
+        versions,
+        tasks,
+        cleared,
+    } = finished
+    else {
+        return format!(
+            "the change {key} is done already, and a done mark is final; nothing to write\n"
+        );
+    };
+    let count = match versions {
+        0 => "no version".to_owned(),
+        1 => "1 version".to_owned(),
+        many => format!("{many} versions"),
+    };
+    let mut text = format!("marked the change {key} done, with {count}, private\n");
+    for task in tasks {
+        text.push_str(&format!("implements: task {task}\n"));
+    }
+    if *versions == 0 {
+        text.push_str("no implements link, because the change has no version\n");
+    }
+    if *cleared > 0 {
+        text.push_str(&format!(
+            "current change: none where it was the change {key}, so gos v change start or new names the next one\n"
+        ));
+    }
+    text.push_str("a done mark closes no task\n");
+    text
 }
 
 /// What `change bind` did, with the words of its output.
@@ -1106,7 +1552,14 @@ async fn bind(
         .await
         .map_err(failure_of)?;
     let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
-    let (ChangeSource::Git { registry_id, .. }, Some(root)) = (&found.source, &found.root) else {
+    let (
+        ChangeSource::Git {
+            registry_id,
+            location_id,
+        },
+        Some(root),
+    ) = (&found.source, &found.root)
+    else {
         return Err(refused(format!(
             "{} is in the working copy, not in a registered Git worktree; change bind binds a Git commit, and a version of the native history comes with commit --change, which this build does not have",
             found.path.display()
@@ -1162,6 +1615,8 @@ async fn bind(
                 oid: commit,
                 parents: &parents,
                 working_copy: working.as_ref(),
+                current: change.is_none().then_some(location_id.as_str()),
+                live: change.is_some_and(|name| name.starts_with(TASK)),
                 relation: &relation,
                 date: now.date,
                 user: &login,
@@ -1269,32 +1724,7 @@ async fn show(
     let (mut owner, view) = crate::vcs_open::admit_existing_read(repository, checkout)
         .await
         .map_err(boxed_failure)?;
-    let limits = crate::vcs_open::limits();
-    match change.strip_prefix(TASK) {
-        None => Ok((
-            owner
-                .find_changes(ChangeQuery::Key(change), limits)
-                .await
-                .map_err(failure_of)?,
-            None,
-        )),
-        Some(task) => {
-            let task = full_task(&mut owner, task).await?;
-            let entries = owner.source_entries(limits).await.map_err(failure_of)?;
-            let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
-            let changes = owner
-                .find_changes(
-                    ChangeQuery::Task {
-                        task: &task,
-                        source: &found.source,
-                    },
-                    limits,
-                )
-                .await
-                .map_err(failure_of)?;
-            Ok((changes, Some(task)))
-        }
-    }
+    find_named(&mut owner, &view, change, path).await
 }
 
 /// Read the points that REF of `change show --at` names.
@@ -1433,6 +1863,9 @@ fn source_words(entry: &ChangeEntry) -> String {
 /// One field on each line.
 fn shown(entry: &ChangeEntry) -> String {
     let mut text = format!("change: {}\n", entry.key);
+    if !entry.title.is_empty() {
+        text.push_str(&format!("title: {}\n", entry.title));
+    }
     for task in &entry.tasks {
         text.push_str(&format!("task: {task}\n"));
     }
@@ -1440,6 +1873,22 @@ fn shown(entry: &ChangeEntry) -> String {
         "source: {}\nprivacy: private\n",
         source_words(entry)
     ));
+    match &entry.done {
+        None => text.push_str("done: no\n"),
+        Some(finished) if finished.is_empty() => text.push_str("done: yes, with no version\n"),
+        Some(finished) => {
+            text.push_str("done: yes, with the versions\n");
+            for oid in finished {
+                text.push_str(&format!("  git {oid}\n"));
+            }
+        }
+    }
+    if !entry.body.is_empty() {
+        text.push_str("description:\n");
+        for line in entry.body.lines() {
+            text.push_str(&format!("  {line}\n"));
+        }
+    }
     if entry.points.is_empty() {
         text.push_str("points: none yet\n");
         return text;
@@ -1619,6 +2068,69 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
             ))?;
             started_text(done)
         }
+        Request::New {
+            repository,
+            path,
+            text,
+        } => {
+            let text = read_text(text)?;
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let (key, words) = runtime.block_on(crate::vcs_open::retry_locked(
+                || new_change(repository.clone(), checkout.clone(), path.as_deref(), &text),
+                locked,
+            ))?;
+            Ok(format!(
+                "made the change {key}, with no task, source {words}, private\ncurrent change: {key}\n"
+            ))
+        }
+        Request::Describe {
+            repository,
+            change,
+            path,
+            text,
+        } => {
+            let text = read_text(text)?;
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let (key, written) = runtime.block_on(crate::vcs_open::retry_locked(
+                || {
+                    describe(
+                        repository.clone(),
+                        checkout.clone(),
+                        &change,
+                        path.as_deref(),
+                        &text,
+                    )
+                },
+                locked,
+            ))?;
+            Ok(if written {
+                format!("described the change {key}\n")
+            } else {
+                format!("the change {key} already has that description; nothing to write\n")
+            })
+        }
+        Request::Done {
+            repository,
+            change,
+            path,
+        } => {
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let (key, finished) = runtime.block_on(crate::vcs_open::retry_locked(
+                || {
+                    done(
+                        repository.clone(),
+                        checkout.clone(),
+                        &change,
+                        path.as_deref(),
+                    )
+                },
+                locked,
+            ))?;
+            Ok(done_text(&key, &finished))
+        }
         Request::Bind {
             repository,
             commit,
@@ -1762,6 +2274,24 @@ mod tests {
         assert_eq!(request(&args(&["start", "--help"])).unwrap(), Request::Help);
     }
 
+    /// A body over the limit, a body that is not UTF-8, a FILE that cannot be read and a
+    /// value that is not UTF-8 are refused with their statuses.
+    #[test]
+    fn a_bad_description_is_refused() {
+        use std::os::unix::ffi::OsStringExt;
+        assert_eq!(read_body(&Body::Text("abc".into()), 3).unwrap(), "abc");
+        assert_eq!(
+            read_body(&Body::Text("abcd".into()), 3).unwrap_err().status,
+            64
+        );
+        let folder = std::env::temp_dir();
+        let failure = read_body(&Body::File(folder), 100).unwrap_err();
+        assert_eq!(failure.status, 74, "{}", failure.message);
+        let mut bad = args(&["new", "--title"]);
+        bad.push(OsString::from_vec(vec![0xff]));
+        assert_eq!(request(&bad).unwrap_err().status, 64);
+    }
+
     #[test]
     fn change_refuses_bad_arguments() {
         for (bad, status) in [
@@ -1785,7 +2315,21 @@ mod tests {
             (vec!["hooks", "install", "--hook", "pre-commit"], 64),
             (vec!["hooks", "install", "--hook", "post-rewrite"], 69),
             (vec!["bind", "--commit", &"a".repeat(40), "--at", "x"], 64),
-            (vec!["done"], 69),
+            (vec!["done"], 64),
+            (vec!["link"], 69),
+            (vec!["done", "kkk", "--version", "x"], 69),
+            (vec!["new", "--issue", "x"], 69),
+            (vec!["new", "--parent=x"], 69),
+            (vec!["new", "kkk"], 64),
+            (vec!["new", "--title"], 64),
+            (vec!["new", "-M", ""], 64),
+            (vec!["new", "-m", "a", "-M", "f"], 64),
+            (vec!["new", "--title", "a", "--title=b"], 64),
+            (vec!["describe", "kkk"], 64),
+            (vec!["describe", "ABC", "-m", "x"], 64),
+            (vec!["describe", "-m", "x"], 64),
+            (vec!["done", "kkk", "-m", "x"], 64),
+            (vec!["show", "kkk", "--title", "x"], 64),
             (vec!["start"], 64),
             (vec!["start", "kkk"], 64),
             (vec!["start", "task:"], 64),
@@ -2049,14 +2593,17 @@ mod tests {
             backend: "git".into(),
             repository_id: "llll".into(),
             label: Some("web".into()),
+            title: String::new(),
+            body: String::new(),
             tasks: vec!["mmmm".into()],
+            done: None,
             versions: vec!["ab".into()],
             points: vec![point],
         };
         assert_eq!(
             shown(&entry),
             format!(
-                "change: kkkq\ntask: mmmm\nsource: git web (llll)\nprivacy: private\nversions:\n  git ab\npoints:\n  {}",
+                "change: kkkq\ntask: mmmm\nsource: git web (llll)\nprivacy: private\ndone: no\nversions:\n  git ab\npoints:\n  {}",
                 members.replace("\n  ", "\n    ")
             )
         );
@@ -2070,13 +2617,16 @@ mod tests {
             backend: "git".into(),
             repository_id: "llll".into(),
             label: Some("web".into()),
+            title: String::new(),
+            body: String::new(),
             tasks: vec!["mmmm".into()],
+            done: None,
             versions: Vec::new(),
             points: Vec::new(),
         };
         assert_eq!(
             shown(&entry),
-            "change: kkkk\ntask: mmmm\nsource: git web (llll)\nprivacy: private\npoints: none yet\n"
+            "change: kkkk\ntask: mmmm\nsource: git web (llll)\nprivacy: private\ndone: no\npoints: none yet\n"
         );
         let native = ChangeEntry {
             backend: "native".into(),
@@ -2107,7 +2657,10 @@ mod tests {
             backend: "native".into(),
             repository_id: "llll".into(),
             label: None,
+            title: String::new(),
+            body: String::new(),
             tasks: vec!["mmmm".into()],
+            done: None,
             versions: Vec::new(),
             points: Vec::new(),
         };

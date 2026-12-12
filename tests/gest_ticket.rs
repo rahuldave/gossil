@@ -7,7 +7,9 @@ use gossil::gest_artifact_values::{
 use gossil::gest_project_values::{
     ProjectValueInputs, ProjectValues, project_from_values, project_to_values,
 };
-use gossil::gest_ticket::{artifact_creation_bytes, project_creation_bytes};
+use gossil::gest_ticket::{
+    DescriptionFields, artifact_creation_bytes, change_description_bytes, project_creation_bytes,
+};
 use gossil::native_date::NativeDate;
 use gossil::task_ticket::TicketError;
 use serde_json::{Value, json};
@@ -541,4 +543,37 @@ fn stock_fossil_reads_emitted_gest_tickets() {
         assert_eq!(&stored, bytes);
     }
     assert!(FIXED.iter().all(|f| columns.iter().any(|c| c == f)));
+}
+
+/// A description change holds only the fields that it sets and `updated_at`, and one that
+/// sets no field is refused.
+#[test]
+fn a_description_change_holds_the_fields_that_it_sets() {
+    let record = artifact_from_values(artifact_inputs()).unwrap();
+    let k = b"0123456789abcdef0123456789abcdef01234567";
+    let emit = |title, body| {
+        change_description_bytes(
+            &record,
+            DescriptionFields { title, body },
+            k,
+            b"actor",
+            fixture_date(),
+            65_536,
+        )
+    };
+    let both = String::from_utf8(emit(true, true).unwrap()).unwrap();
+    assert!(
+        both.contains("\nJ body ") && both.contains("\nJ title "),
+        "{both}"
+    );
+    assert!(
+        !both.contains("J created_at") && !both.contains("J metadata"),
+        "{both}"
+    );
+    let title = String::from_utf8(emit(true, false).unwrap()).unwrap();
+    assert!(
+        !title.contains("J body") && title.contains("J updated_at"),
+        "{title}"
+    );
+    assert!(matches!(emit(false, false), Err(TicketError::Size)));
 }

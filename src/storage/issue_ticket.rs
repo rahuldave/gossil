@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 19 repository.
+//! Store and replay private Gest task and project tickets in a catalog 20 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -607,6 +607,33 @@ fn fits_rows(creation: &Creation, ceiling: usize) -> Result<(), StorageError> {
     Ok(())
 }
 
+/// Refuse a ticket change whose `ticket`, `ticketchng` or `event` row is too large for one
+/// SQLite row.
+///
+/// A longer value would be stored as NULL with no error, as
+/// [`crate::storage::EVENT_ROW_BYTES`] explains, so [`WriteTransaction::store_change`]
+/// runs this check before it writes a row.
+/// # Arguments
+/// * `rows` - Each table with the values of its new row.
+/// * `ceiling` - The most bytes of one row.
+/// # Returns
+/// Success when each row fits.
+/// # Errors
+/// Refuses the first row that is larger, with [`crate::storage::RowTooLarge`].
+fn fits_change(rows: &[(&'static str, &[Value])], ceiling: usize) -> Result<(), StorageError> {
+    for (table, values) in rows {
+        let bytes: usize = values.iter().map(value_bytes).sum();
+        if bytes > ceiling {
+            return Err(StorageError::row_too_large(crate::storage::RowTooLarge {
+                table,
+                bytes,
+                ceiling,
+            }));
+        }
+    }
+    Ok(())
+}
+
 /// Escape text as Fossil `htmlize` does for the `%h` conversion.
 /// # Arguments
 /// * `text` - Text without NUL.
@@ -802,11 +829,13 @@ pub(super) struct Stored {
 /// Parse one ticket change and accept it only when its emitter writes the same bytes
 /// again, then apply it to the ticket.
 ///
-/// The only change that this build reads is the J patch that `gos v compartment edit`
-/// writes on the registry ticket of a native compartment (D4 of the compartment addressing
-/// amendment). It sets `gossil_paths` and `updated_at`, and repeats the discriminators
-/// `gossil_kind` and `gossil_schema`. Its D card and its native date must come after those
-/// of the newest artifact of the ticket.
+/// This build reads two changes. One is the J patch that `gos v compartment edit` writes on
+/// the registry ticket of a native compartment (D4 of the compartment addressing
+/// amendment). It sets `gossil_paths` and `updated_at`. The other is the J patch that `gos
+/// v change describe` writes on an artifact entity that is no registry entry, the entity of
+/// a change (COMP-11). It sets `title`, `body` or both, and `updated_at`. Each repeats the
+/// discriminators `gossil_kind` and `gossil_schema`. Its D card and its native date must
+/// come after those of the newest artifact of the ticket.
 /// # Arguments
 /// * `tx` - The reserved transaction, which also supplies the native date of the D card.
 /// * `bytes` - The complete artifact.
@@ -817,9 +846,9 @@ pub(super) struct Stored {
 /// # Returns
 /// Success when the change applies.
 /// # Errors
-/// Refuses every other artifact, and a change of another ticket or of a ticket that is
-/// not a native compartment, with [`UNSUPPORTED`], and a change out of order with
-/// [`DIFFERS`].
+/// Refuses every other artifact, and a change of another ticket, of a ticket that is not an
+/// artifact entity, or of a registry entry that is not a native compartment, with
+/// [`UNSUPPORTED`], and a change out of order with [`DIFFERS`].
 pub(super) async fn derive_change(
     tx: &mut WriteTransaction<'_>,
     bytes: &[u8],
@@ -831,9 +860,13 @@ pub(super) async fn derive_change(
     let unsupported = || StorageError::state(UNSUPPORTED);
     let parsed = parse_recording_budgeted(tx, bytes, parse, budget).await?;
     let artifact = creation.artifact().ok_or_else(unsupported)?;
+    // A registry entry of a Git repository holds a declaration and no paths, and takes no
+    // change.
+    let compartment = creation.paths().is_some();
+    let change = creation.paths().is_none() && creation.declaration().is_none();
     if parsed.artifact_type() != ArtifactType::Ticket
         || parsed.ticket_id() != Some(creation.ticket_id.as_bytes())
-        || creation.paths().is_none()
+        || !(compartment || change)
     {
         return Err(unsupported());
     }
@@ -843,24 +876,52 @@ pub(super) async fn derive_change(
         .unwrap_or_default();
     let date =
         NativeDate::parse(parsed.date_token().unwrap_or_default()).map_err(|_| unsupported())?;
-    let paths = raw_field(&parsed, "gossil_paths")
-        .and_then(|raw| std::str::from_utf8(raw).ok())
-        .and_then(crate::compartment_paths::from_json)
-        .ok_or_else(unsupported)?;
-    let updated = raw_field(&parsed, "updated_at")
-        .and_then(|raw| serde_json::from_slice(raw).ok())
-        .ok_or_else(unsupported)?;
+    let json = |name: &str| {
+        raw_field(&parsed, name)
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(raw).ok())
+    };
+    let updated = json("updated_at").ok_or_else(unsupported)?;
     let mut inputs = crate::gest_artifact_values::artifact_to_values(artifact);
     inputs.updated_at = updated;
-    let next = artifact_from_values(inputs).map_err(|_| unsupported())?;
-    let emitted = crate::gest_ticket::compartment_paths_change_bytes(
-        &next,
-        &paths,
-        creation.ticket_id.as_bytes(),
-        &actor,
-        date,
-        bytes.len(),
-    );
+    let emitted = if compartment {
+        let paths = raw_field(&parsed, "gossil_paths")
+            .and_then(|raw| std::str::from_utf8(raw).ok())
+            .and_then(crate::compartment_paths::from_json)
+            .ok_or_else(unsupported)?;
+        let next = artifact_from_values(inputs).map_err(|_| unsupported())?;
+        let emitted = crate::gest_ticket::compartment_paths_change_bytes(
+            &next,
+            &paths,
+            creation.ticket_id.as_bytes(),
+            &actor,
+            date,
+            bytes.len(),
+        );
+        (next, emitted)
+    } else {
+        let (title, body) = (json("title"), json("body"));
+        let fields = crate::gest_ticket::DescriptionFields {
+            title: title.is_some(),
+            body: body.is_some(),
+        };
+        if let Some(title) = title {
+            inputs.title = title;
+        }
+        if let Some(body) = body {
+            inputs.body = body;
+        }
+        let next = artifact_from_values(inputs).map_err(|_| unsupported())?;
+        let emitted = crate::gest_ticket::change_description_bytes(
+            &next,
+            fields,
+            creation.ticket_id.as_bytes(),
+            &actor,
+            date,
+            bytes.len(),
+        );
+        (next, emitted)
+    };
+    let (next, emitted) = emitted;
     let user = String::from_utf8(actor).map_err(|_| unsupported())?;
     if emitted.ok().as_deref() != Some(bytes) || user.contains('\0') {
         return Err(unsupported());
@@ -1183,9 +1244,9 @@ pub(super) fn assign_tags(
 }
 
 impl WriteTransaction<'_> {
-    /// Check that a new creation may be stored. No row may hold its ticket ID, tag,
-    /// artifact or Gest ID, and the project of a task or an artifact must be held and not
-    /// archived.
+    /// Check that a new creation may be stored. Each of its rows must fit one SQLite row,
+    /// through `fits_rows`. No row may hold its ticket ID, tag, artifact or Gest ID, and
+    /// the project of a task or an artifact must be held and not archived.
     ///
     /// Each lookup uses an index or a primary key.
     /// # Arguments
@@ -1196,8 +1257,9 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Success when the creation is new and its project is open.
     /// # Errors
-    /// Refuses a held identity with [`UNSUPPORTED`], a missing or archived project
-    /// with [`TASK_PROJECT`], exhausted ceilings and SQL failures.
+    /// Refuses a row over the row ceiling with [`crate::storage::RowTooLarge`], a held
+    /// identity with [`UNSUPPORTED`], a missing or archived project with
+    /// [`TASK_PROJECT`], exhausted ceilings and SQL failures.
     pub(super) async fn preflight_creation(
         &mut self,
         creation: &Creation,
@@ -1205,6 +1267,7 @@ impl WriteTransaction<'_> {
         budget: &mut Budget,
         sql: &mut SqlWork,
     ) -> Result<(), StorageError> {
+        fits_rows(creation, row_ceiling())?;
         let tag = format!("tkt-{}", creation.ticket_id);
         let gest_id = creation.typed_values().remove(0);
         let held = self
@@ -1383,8 +1446,6 @@ impl WriteTransaction<'_> {
         };
         derive_change(self, bytes, stored, creation, parse, budget).await?;
         let (event, tagxref) = creation.change_rows(creation.changes.len() - 1, tagid);
-        self.execute_bound("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,?2,?3,?4,?5,?6,?7)", tagxref).await?;
-        self.execute_bound("INSERT INTO event(type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)", event).await?;
         let ticket_columns = column_names(self, "ticket", budget).await?;
         let change_columns = column_names(self, "ticketchng", budget).await?;
         let tkt_id = Value::Integer(
@@ -1403,6 +1464,18 @@ impl WriteTransaction<'_> {
             creation_rid,
             &tkt_id,
         );
+        // The new `ticketchng` row is the last one, as below.
+        let change_row = changes.last().map_or(&[][..], Vec::as_slice);
+        fits_change(
+            &[
+                ("ticket", &ticket),
+                ("ticketchng", change_row),
+                ("event", &event),
+            ],
+            row_ceiling(),
+        )?;
+        self.execute_bound("INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) VALUES(?1,?2,?3,?4,?5,?6,?7)", tagxref).await?;
+        self.execute_bound("INSERT INTO event(type,mtime,objid,tagid,uid,bgcolor,euser,user,ecomment,comment,brief,omtime) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)", event).await?;
         let quoted = |name: &String| format!("\"{}\"", name.replace('"', "\"\""));
         // The column names come from the schema that admission checked, so the SQL holds
         // no caller text.
@@ -2427,7 +2500,6 @@ impl LocalOwnerRepository {
             // `g_change` and `g_purged`, as each write of the VCS does.
             tx.require_recording_empty_tables().await?;
             let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
-            fits_rows(&creation, row_ceiling())?;
             // A registry entity is stored with its declaration, through the record store.
             if creation.declaration().is_some() {
                 return Err(StorageError::state("a registry entity is stored with its declaration by write_private_records"));

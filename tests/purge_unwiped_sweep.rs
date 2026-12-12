@@ -307,6 +307,11 @@ const CASES: &[Case] = &[
         ],
         Kind::Read,
     ),
+    case(&["v", "change", "new", "--title", "sweep"], Kind::Write),
+    case(
+        &["v", "change", "describe", "task:{task}", "-m", "sweep"],
+        Kind::Write,
+    ),
     // No working copy holds the root of `source`, so both hooks commands refuse with 78
     // after they print the note.
     Case {
@@ -332,6 +337,8 @@ const CASES: &[Case] = &[
         status: 78,
         edit: false,
     },
+    // Done comes after each other case that names the change of the task.
+    case(&["v", "change", "done", "task:{task}"], Kind::Write),
     Case {
         args: &["v", "close"],
         dir: "other",

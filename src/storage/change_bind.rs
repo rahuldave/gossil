@@ -87,6 +87,15 @@ pub struct ChangeBind<'a> {
     pub parents: &'a [String],
     /// The working copy whose root holds the bound path, or `None` when none does.
     pub working_copy: Option<&'a BoundWorkingCopy>,
+    /// The location ID of `g_current_change` when the command took the current change of
+    /// that location, or `None` when it named the change. The write then refuses when the
+    /// row no longer names the change, as after a `done` that ran between the read and the
+    /// write.
+    pub current: Option<&'a str>,
+    /// True when the command took the live change of a task, through `task:ID`. The write
+    /// then refuses a change with a done mark, as after a `done` that ran between the read
+    /// and the write.
+    pub live: bool,
     /// The relation ID of a new point, 32 letters from `[k-z]`.
     pub relation: &'a str,
     /// The instant of the clock, for the D cards of the carriers.
@@ -526,6 +535,42 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits.admission, &mut budget)
                 .await?;
             tx.require_recording_empty_tables().await?;
+            if let Some(location) = request.current {
+                let held = bounded_rows(
+                    &mut tx,
+                    super::change_start::CURRENT_CHANGE,
+                    vec![
+                        Value::Text(self.principal.owner.clone()),
+                        Value::Text(location.into()),
+                    ],
+                    1,
+                    256,
+                    &mut budget,
+                )
+                .await?;
+                let named = held.first().and_then(|row| row.first()).and_then(Value::as_text);
+                if named.map(String::as_str) != Some(request.change) {
+                    return Err(StorageError::state(format!(
+                        "the change {} is no longer the current change of its location, as after a done that ran beside this bind; nothing was bound",
+                        request.change
+                    )));
+                }
+            }
+            if request.live {
+                let done = bounded_scalar(
+                    &mut tx,
+                    "SELECT count(*) FROM g_change_done WHERE scope_key='combined' AND change_key=?1",
+                    vec![Value::Text(request.change.into())],
+                    &mut budget,
+                )
+                .await?;
+                if done != 0 {
+                    return Err(StorageError::state(format!(
+                        "the change {} is done, so its task no longer names it, as after a done that ran beside this bind; nothing was bound",
+                        request.change
+                    )));
+                }
+            }
             let bound = tx
                 .write_bind(
                     &self.principal,

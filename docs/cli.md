@@ -3940,7 +3940,7 @@ gos v change show CHANGE|task:ID [--path PATH] [--repository REPO]
 A change is the work that closes a task. Its key is a Gest ID, 32 letters from `k` to `z`. Each change
 has one source, the history that holds its code. The source is a Git repository of the source registry,
 or the native history of the repository. A change is live for a task while it has an active
-`planned_for` link to the task.
+`planned_for` link to the task and no done mark.
 
 `change start task:ID` names the change of a task for the source of PATH. `ID` is the ID of the task, or
 a prefix of it that names one task, as in `gos i task show`. PATH is the current folder by default. The
@@ -3974,16 +3974,21 @@ source SOURCE`.
 - a prefix of a change key that names one change;
 - `task:ID`, which names the one live change of the task for the source of PATH.
 
-The output names the change, each task of an active link and the source. Then it lists the versions
-and the points that [`change bind`](#bind-a-git-commit-to-a-change) wrote, or ends with the line
-`points: none yet` when there are none. The form of the output is provisional:
+The output names the change, its title when it has one, each task of an active `planned_for` link and
+the source. The line `done:` says whether the change has a [done mark](#mark-a-change-done), and lists
+the versions that the mark names. The description follows, each line indented by two spaces, when it
+is not empty. Then the output lists the versions and the points that
+[`change bind`](#bind-a-git-commit-to-a-change) wrote, or ends with the line `points: none yet` when
+there are none. The form of the output is provisional:
 
 ```text
 $ gos v change show task:nsuztslk
 change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+title: Greet a list of names
 task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 source: native
 privacy: private
+done: no
 points: none yet
 ```
 
@@ -4001,9 +4006,100 @@ replay. `just tutorial-fossil` checks a change with the pinned Fossil.
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
-| 69 | A planned subcommand of `change`, such as `done`, which this build does not have. The message names it. |
+| 69 | The planned subcommand `link` of `change`, which this build does not have. The message names it. |
 | 74 | A PATH that does not exist, or another failure to read or write. |
 | 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
+
+## Describe a change
+
+```sh
+gos v change new [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]
+gos v change describe CHANGE|task:ID [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]
+```
+
+`change new` makes a change with no task, for the source of PATH, as `start` finds it. It
+writes a private Gest artifact of the project of the repository, with its `logical_change`
+declaration and no link to a task, in one transaction. Then it makes the change the current change of
+the location, as `start` does:
+
+```text
+$ gos v change new --title 'Tidy the README'
+made the change ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk, with no task, source native, private
+current change: ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk
+```
+
+`change new` refuses a working copy with no project with status 78. `gos i init` makes the project.
+
+The title and the description of a change are the title and the body of its Gest artifact. `--title TEXT` gives the
+title, and `-m TEXT` gives the body. `-M FILE`, or `--message-file FILE`, reads the body from FILE, or
+from the standard input when FILE is `-`. Both may be empty. A body must be UTF-8, and may hold at most
+as many bytes as one artifact may hold. A change of `start` takes the title of its task and an empty
+body.
+
+`change describe CHANGE` sets the title, the body or both, and needs at least one of them. CHANGE is a
+change key, a prefix that names one change, or `task:ID`, as for `show`. The command writes one
+private ticket change on the artifact of the change. The ticket change holds one J card for each
+field whose value changes, and one for `updated_at`. It also repeats the J cards `gossil_kind` and
+`gossil_schema` of the creation. Its D card follows the newest artifact of the ticket.
+
+The key, the versions, the points and a done mark of the change stay as they are. When the title and the body
+already hold the given values, the command writes nothing, prints `the change KEY already has that description;
+nothing to write` and exits 0. A change with a done mark still takes a description.
+
+`gos v verify` replays the ticket change, as it replays an edit of a compartment, and refuses one that
+Gossil does not write.
+
+`new` and `describe` refuse with the statuses of `start`, and with these:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | `describe` with no `--title`, `-m` or `-M`, an option given twice, `-m` with `-M`, a positional argument of `new`, or a body that is not UTF-8 or is too long. A body is too long when, with JSON escapes, a row of `ticket`, `ticketchng` or `event` would pass 999,998,976 bytes. |
+| 69 | An option of `new` that this build does not have: `--issue`, `--source-repository`, `--base` or `--parent`. |
+| 74 | A FILE of `-M` that cannot be read. |
+| 78 | A working copy with no project, for `new`. |
+
+## Mark a change done
+
+```sh
+gos v change done CHANGE|task:ID [--path PATH] [--repository REPO]
+```
+
+`change done` marks a change done. CHANGE names the change as for `describe`. In one transaction the command
+writes a private `change_done` record that names each version of the change. When the change has a
+version, it also writes an `implements` link to each task of an active `planned_for` link of the
+change. Each link names those versions and the state of the task at the time of the mark. A change
+with no version gets a done mark with no link.
+
+Then the command clears the current change of each location whose current change was this one:
+
+```text
+$ gos v change done task:nsuztslk
+marked the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx done, with 2 versions, private
+implements: task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+current change: none where it was the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, so gos v change start or new names the next one
+a done mark closes no task
+```
+
+A done mark is final. A second `done` of the change writes nothing, prints `the change KEY is done
+already, and a done mark is final; nothing to write` and exits 0. A done mark changes no task, and
+closes none.
+
+After the mark the change is no longer live, so `task:ID` no longer names it. A later
+`start task:ID` makes a new change. A key or a prefix still names the done change. `bind` and
+`describe` still accept the done change. A later version is not one of the versions of the mark.
+
+A `bind` with no CHANGE takes the current change of its location, and a `bind task:ID` takes the
+live change of the task. When a `done` of that change ends between the read and the write of the
+bind, the bind refuses with status 74 and binds nothing. Each
+write and `gos v verify` refuse a current change that names a done change.
+
+`gos v verify` replays the done mark and its links, and compares the table `g_change_done` and the
+`implements` rows of `g_change_issue` with the replay. It refuses a second done mark of a change, and
+a done mark that does not name exactly the versions stored before it. It also refuses a done mark with
+a version whose `implements` links do not name exactly the tasks of the change. Each write runs the
+same rules on what it writes.
+
+`done` refuses with the statuses of `start`, and refuses `--version` with status 69.
 
 ## Bind a Git commit to a change
 
@@ -4016,10 +4112,10 @@ SHA-1 repository or 64 for a SHA-256 one, in either letter case. `git rev-parse 
 the current folder by default, and it must be in a registered Git worktree, as `change start` finds the
 source. The command reads the commit through the Git reader of Gossil, and writes nothing into Git.
 
-With no CHANGE, the command binds the current change of the worktree, which `change start` set. CHANGE
-names a change as in `change show`, and its source must be the Git repository of PATH. A change of the
-native history gets its versions from `commit --change`, which this build does not have. So `bind`
-refuses a PATH of a working copy.
+With no CHANGE, the command binds the current change of the worktree. `change start` or `change new`
+sets the current change, and `change done` clears it. CHANGE names a change as in `change show`, and its
+source must be the Git repository of PATH. A change of the native history gets its versions from
+`commit --change`, which this build does not have. So `bind` refuses a PATH of a working copy.
 
 In one transaction the command writes two private records on the change:
 
@@ -4056,7 +4152,8 @@ digits when 10 digits name two points. `change show` lists the versions and the 
 A second bind of a commit to the same change writes nothing. It prints `the change KEY already has the
 Git commit OID; nothing to write`, then the point that names it, and exits 0. One commit may be bound
 to several changes. A change with a done mark still takes a version, because the done mark does not
-close the change. This build writes no done mark.
+close the change. The done mark keeps the versions that it names, and a later version is not one of
+them.
 
 `gos v verify` replays the version and the point. Each write checks only that each row of
 `g_change_commit` and `g_change_point` names a change and a stored record. The proof refuses a version whose

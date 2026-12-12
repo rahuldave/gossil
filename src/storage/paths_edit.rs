@@ -93,7 +93,7 @@ fn text_pair(rows: &[Vec<Value>]) -> Option<(String, String)> {
 /// * `rows` - The rows.
 /// # Returns
 /// The two integers, or `None` for no row or a row of another shape.
-fn integer_pair(rows: &[Vec<Value>]) -> Option<(i64, i64)> {
+pub(super) fn integer_pair(rows: &[Vec<Value>]) -> Option<(i64, i64)> {
     match rows.first().map(Vec::as_slice) {
         Some([Value::Integer(one), Value::Integer(two)]) => Some((*one, *two)),
         _ => None,
