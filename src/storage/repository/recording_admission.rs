@@ -959,8 +959,14 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 17 that this build does not write yet.
-            ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
+            // The tables of catalog 18 that this build does not write yet, and the rules of
+            // the three that `gos v change start` writes: a change, its planned_for link
+            // and the current change. The full proof replays each row; these rules see a
+            // row that names nothing.
+            (
+                "g_change",
+                "SELECT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=c.ticket_uuid AND k.gossil_kind='artifact'))",
+            ),
             (
                 "g_change_commit",
                 "SELECT EXISTS(SELECT 1 FROM g_change_commit)",
@@ -975,7 +981,7 @@ impl WriteTransaction<'_> {
             ),
             (
                 "g_change_issue",
-                "SELECT EXISTS(SELECT 1 FROM g_change_issue)",
+                "SELECT EXISTS(SELECT 1 FROM g_change_issue i WHERE i.scope_key<>'combined' OR i.role<>'planned_for' OR i.active IS NOT 1 OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=i.change_key) OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=i.issue_ticket AND k.gossil_kind='task'))",
             ),
             (
                 "g_change_landing",
@@ -1004,9 +1010,11 @@ impl WriteTransaction<'_> {
                 "g_checkout_compartment",
                 "SELECT EXISTS(SELECT 1 FROM g_checkout_compartment x WHERE x.line_id IS NOT NULL OR x.agentic IS NOT 0 OR typeof(x.head)<>'text' OR typeof(x.compartment_id)<>'text' OR NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id) OR NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=x.compartment_id AND g.backend='native' AND g.declaration_payload IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=x.head)) OR EXISTS(SELECT 1 FROM g_vfile v WHERE v.compartment IS NOT NULL AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=v.compartment AND g.backend='native' AND g.declaration_payload IS NOT NULL)) OR EXISTS(SELECT 1 FROM g_undo_vfile v WHERE v.compartment IS NOT NULL AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=v.compartment AND g.backend='native' AND g.declaration_payload IS NOT NULL))",
             ),
+            // The current change of a Git location or of a working copy, whose location
+            // is `checkout:` and the checkout ID.
             (
                 "g_current_change",
-                "SELECT EXISTS(SELECT 1 FROM g_current_change)",
+                "SELECT EXISTS(SELECT 1 FROM g_current_change x WHERE NOT EXISTS(SELECT 1 FROM g_local_owner o WHERE o.owner_id=x.owner_id) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=x.change_key AND c.ticket_uuid=x.change_ticket) OR NOT (EXISTS(SELECT 1 FROM g_source_location l WHERE l.owner_id=x.owner_id AND l.location_id=x.location_id) OR EXISTS(SELECT 1 FROM g_checkout k WHERE 'checkout:'||k.checkout_id=x.location_id)))",
             ),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (

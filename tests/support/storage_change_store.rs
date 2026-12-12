@@ -241,7 +241,7 @@ fn location(letter: &str, root: &str) -> SourceLocation {
     }
 }
 
-/// Give a logical change on the fixture entity, a kind that this build does not store.
+/// Give a logical change on the ticket of the fixture entity, which names another entity.
 fn logical_change() -> Record {
     let name = "c".repeat(64);
     Record::LogicalChange(LogicalChange {
@@ -365,9 +365,28 @@ async fn tamper(owner: &mut LocalOwnerRepository, sql: &str) {
 /// * `record` - The record.
 /// * `k` - The K that the carrier targets.
 async fn forge(owner: &mut LocalOwnerRepository, record: &Record, k: &str) {
+    forge_at(owner, record, k, &"m".repeat(32), 1).await;
+}
+
+/// Store a carrier of a record on a K with the rows that the writer stores, as a forged
+/// write would.
+/// # Arguments
+/// * `owner` - The owner.
+/// * `record` - The record.
+/// * `k` - The K that the carrier targets.
+/// * `key` - The Gest ID of the entity of K.
+/// * `seconds` - The D card of the carrier, in seconds after the fixture date.
+async fn forge_at(
+    owner: &mut LocalOwnerRepository,
+    record: &Record,
+    k: &str,
+    key: &str,
+    seconds: i128,
+) {
     let payload = crate::change_record::encode(record);
     let hash = payload_hash(&payload);
-    let next = NativeDate::from_epoch_nanos(date().epoch_nanos() + 1_000_000_000).unwrap();
+    let next =
+        NativeDate::from_epoch_nanos(date().epoch_nanos() + seconds * 1_000_000_000).unwrap();
     let carrier = carrier_bytes(record.kind(), &hash, k, next, "agent").unwrap();
     let mut budget = Budget::new(limits().admission.content).unwrap();
     let mut sql = SqlWork {
@@ -437,7 +456,7 @@ async fn forge(owner: &mut LocalOwnerRepository, record: &Record, k: &str) {
                 Value::Text(kind.into()),
                 Value::Text(k.into()),
                 Value::Text(carrier_name),
-                Value::Text("m".repeat(32)),
+                Value::Text(key.into()),
             ],
         ),
     ];
@@ -789,10 +808,9 @@ async fn the_write_refuses_each_broken_rule() {
         issue.to_string().contains("by write_private_records"),
         "{issue}"
     );
-    let kind = write(&mut owner, &[], &[logical_change()], &[], &[])
-        .await
-        .unwrap_err();
-    assert!(crate::storage::unsupported(&kind), "{kind}");
+    // A change is stored only with its new entity.
+    let kind = message(write(&mut owner, &[], &[logical_change()], &[], &[]).await);
+    assert!(kind.contains("stored with its new entity"), "{kind}");
     let stray = location("o", "/src/o");
     let located = message(write(&mut owner, &[], &[], &[stray], &[]).await);
     assert!(located.contains("g_source_location"), "{located}");
@@ -869,9 +887,9 @@ async fn verify_refuses_a_forged_carrier() {
             "is not the declaration that the entity",
         ),
         (
-            "a logical change",
+            "a logical change of another entity",
             logical_change(),
-            "admits no stored record of the kind logical_change",
+            "the logical change on the ticket",
         ),
         ("another host", host, "names another entity or repository"),
     ];
@@ -1662,4 +1680,390 @@ async fn an_edit_has_its_own_receive_record() {
     )
     .await;
     assert!(owner.compartments(limits().admission).await.is_err());
+}
+
+/// Give a source of a logical change.
+fn source(backend: Backend, repository_id: &str) -> Source {
+    Source {
+        backend,
+        repository_id: repository_id.into(),
+    }
+}
+
+/// Give the entity ID of the plain fixture entity `q` on `OTHER_K`.
+fn q_id() -> EntityId {
+    EntityId {
+        key: "q".repeat(32),
+        repository_id: HOST.into(),
+        ticket_uuid: OTHER_K.into(),
+    }
+}
+
+/// Give a state of one ticket that names one artifact.
+fn state_of(id: &EntityId, name: &str) -> EntityState {
+    EntityState {
+        repository_id: id.repository_id.clone(),
+        key: id.key.clone(),
+        ticket_uuid: id.ticket_uuid.clone(),
+        contributor_ids: vec![name.into()],
+        alias_groups: vec![vec![name.into()]],
+        scope: Scope::Combined,
+    }
+}
+
+/// Give a logical change of the plain entity `q`, whose creation has the native name
+/// `creation`.
+fn change_of(creation: &str, source: Source) -> LogicalChange {
+    LogicalChange {
+        change_id: q_id(),
+        entity_state: state_of(&q_id(), creation),
+        source_repository: Some(source),
+        planned_base: None,
+        supersedes: vec![],
+    }
+}
+
+/// Give a planned_for link of the change `q` to the task `t`, which no ticket holds.
+fn link_of(declaration: RecordRef) -> PlannedForLink {
+    let task = EntityId {
+        key: "t".repeat(32),
+        repository_id: HOST.into(),
+        ticket_uuid: "00000000000000000000000000000000000000c5".into(),
+    };
+    PlannedForLink {
+        change_id: q_id(),
+        relation_id: "r".repeat(32),
+        issue_state: state_of(&task, &"a".repeat(64)),
+        issue: task,
+        declaration,
+        active: true,
+        supersedes: vec![],
+    }
+}
+
+/// Give a point of the change `q`, a kind that this build does not write.
+fn point_of(id: EntityId) -> Record {
+    Record::ChangePoint(crate::change_record::ChangePoint {
+        change_id: id,
+        relation_id: "s".repeat(32),
+        members: vec![crate::change_record::Member::Version(RecordRef {
+            carrier: "a".repeat(64),
+            payload: "b".repeat(64),
+        })],
+        active: true,
+        supersedes: vec![],
+    })
+}
+
+/// Give the native name of the creation of the plain entity `q`.
+fn q_creation() -> (Vec<u8>, String) {
+    let bytes = entity(OTHER_K, "q", None);
+    let mut budget = Budget::new(limits().admission.content).unwrap();
+    let name = native_name(&bytes, &mut budget).unwrap();
+    (bytes, name)
+}
+
+/// The full proof refuses a second declaration of one change, a change whose Git source
+/// no entry declares, and a record of a kind that this build does not read.
+#[tokio::test]
+async fn the_proof_refuses_a_second_declaration_an_undeclared_source_and_a_point() {
+    let (bytes, name) = q_creation();
+    let q = "q".repeat(32);
+    let m = "m".repeat(32);
+    type Forged<'a> = Vec<(Record, &'a str, &'a str)>;
+    let cases: [(&str, Forged<'_>, &str); 3] = [
+        (
+            "a second declaration",
+            vec![
+                (
+                    Record::LogicalChange(change_of(&name, source(Backend::Native, HOST))),
+                    OTHER_K,
+                    &q,
+                ),
+                (
+                    Record::LogicalChange(change_of(&name, source(Backend::Git, &m))),
+                    OTHER_K,
+                    &q,
+                ),
+            ],
+            "has two declarations",
+        ),
+        (
+            "an undeclared Git source",
+            vec![(
+                Record::LogicalChange(change_of(&name, source(Backend::Git, &"z".repeat(32)))),
+                OTHER_K,
+                &q,
+            )],
+            "which no registry entry declares",
+        ),
+        (
+            "a point",
+            vec![(
+                point_of(EntityId {
+                    key: m.clone(),
+                    repository_id: HOST.into(),
+                    ticket_uuid: K.into(),
+                }),
+                K,
+                &m,
+            )],
+            "admits no stored record of the kind change_point",
+        ),
+    ];
+    for (case, records, expected) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner = repository(&temp.path().join("repo")).await;
+        add(&mut owner, K, "m", ANCHOR).await.unwrap();
+        write(&mut owner, std::slice::from_ref(&bytes), &[], &[], &[])
+            .await
+            .unwrap();
+        for (seconds, (record, k, key)) in (1..).zip(&records) {
+            forge_at(&mut owner, record, k, key, seconds).await;
+        }
+        let refused = owner.verify(limits().admission).await.unwrap_err();
+        assert!(refused.to_string().contains(expected), "{case}: {refused}");
+    }
+}
+
+/// The write refuses a record that is not valid, two declarations of one change, a link to
+/// a task that the repository lacks, a kind that this build does not write and an empty
+/// user, and writes nothing.
+#[tokio::test]
+async fn the_write_refuses_each_bad_change_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    add(&mut owner, K, "m", ANCHOR).await.unwrap();
+    let before = snapshot(&mut owner).await;
+    let (bytes, name) = q_creation();
+    let native = Record::LogicalChange(change_of(&name, source(Backend::Native, HOST)));
+    let git = Record::LogicalChange(change_of(&name, source(Backend::Git, &"m".repeat(32))));
+    let mut bad = change_of(&name, source(Backend::Native, HOST));
+    bad.change_id.key = "BAD".into();
+    let hash = hash_of(&native);
+    let carrier = carrier_bytes(
+        RecordKind::LogicalChange,
+        &hash,
+        OTHER_K,
+        next_carrier_date(date(), date()).unwrap(),
+        "agent",
+    )
+    .unwrap();
+    let link = Record::PlannedFor(link_of(RecordRef {
+        carrier: carrier_hash(&carrier),
+        payload: hash,
+    }));
+    let point = point_of(q_id());
+    for (records, user, expected) in [
+        (
+            vec![Record::LogicalChange(bad)],
+            "agent",
+            "the record is not valid",
+        ),
+        (vec![native.clone(), git], "agent", "gets two declarations"),
+        (
+            vec![native.clone(), link],
+            "agent",
+            "which this repository does not hold",
+        ),
+        (
+            vec![point],
+            "agent",
+            "writes no record of the kind change_point",
+        ),
+        (vec![native], "", "user is empty"),
+    ] {
+        let refused = owner
+            .write_private_records(
+                PrivateRecordWrite {
+                    entities: std::slice::from_ref(&bytes),
+                    records: &records,
+                    date: date(),
+                    user,
+                    locations: &[],
+                    defaults: &[],
+                },
+                limits(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+        assert_eq!(snapshot(&mut owner).await, before, "{expected}");
+    }
+}
+
+/// The D card of a carrier follows the newest artifact of its K, and none follows the
+/// last date.
+#[test]
+fn the_date_of_a_carrier_follows_the_newest_artifact() {
+    let next = next_carrier_date(date(), date()).unwrap();
+    assert_eq!(next.epoch_nanos(), date().epoch_nanos() + 1);
+    let later = NativeDate::from_epoch_nanos(date().epoch_nanos() + 5).unwrap();
+    assert_eq!(next_carrier_date(later, date()).unwrap(), later);
+    let last = NativeDate::from_epoch_nanos(253_402_300_800_000_000_000 - 1).unwrap();
+    assert!(next_carrier_date(date(), last).is_err());
+}
+
+/// Each rule of a state, a declaration and a link refuses what it names.
+#[test]
+fn the_rules_of_a_change_refuse_each_broken_fact() {
+    let creation = "c".repeat(64);
+    let artifacts = vec![(5, creation.clone())];
+    let q = "q".repeat(32);
+    let ticket = TicketFacts {
+        key: &q,
+        ticket: OTHER_K,
+        host: HOST,
+        artifacts: &artifacts,
+        before: Some(9),
+    };
+    let message = |result: Result<(), StorageError>| result.unwrap_err().to_string();
+    let good = state_of(&q_id(), &creation);
+    check_state(&good, &artifacts, Some(9), "entity_state").unwrap();
+    let shared = EntityState {
+        scope: Scope::Shared,
+        ..good.clone()
+    };
+    let other = "d".repeat(64);
+    let foreign = EntityState {
+        contributor_ids: vec![creation.clone(), other.clone()],
+        alias_groups: vec![vec![creation.clone()], vec![other.clone()]],
+        ..good.clone()
+    };
+    let grouped = EntityState {
+        contributor_ids: vec![creation.clone(), other.clone()],
+        alias_groups: vec![vec![creation.clone(), other.clone()]],
+        ..good.clone()
+    };
+    let held = [(5, creation.clone()), (6, other.clone())];
+    for (state, artifacts, before, expected) in [
+        (&shared, &artifacts[..], Some(9), "has the scope shared"),
+        (&good, &[][..], Some(9), "does not hold"),
+        (
+            &state_of(&q_id(), &other),
+            &held[..],
+            Some(9),
+            "leaves out the creation",
+        ),
+        (
+            &foreign,
+            &artifacts[..],
+            Some(9),
+            "which is no artifact of its ticket",
+        ),
+        (
+            &foreign,
+            &held[..],
+            Some(6),
+            "which is no artifact of its ticket",
+        ),
+        (
+            &grouped,
+            &held[..],
+            Some(9),
+            "alias group of more than one name",
+        ),
+    ] {
+        let refused = message(check_state(state, artifacts, before, "entity_state"));
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
+    let git = BTreeSet::from(["m".repeat(32)]);
+    let change = change_of(&creation, source(Backend::Native, HOST));
+    assert_eq!(
+        check_change(&change, &ticket, false, &git).unwrap(),
+        source(Backend::Native, HOST)
+    );
+    let mut moved = change.clone();
+    moved.change_id.key = "p".repeat(32);
+    let based = LogicalChange {
+        supersedes: vec![RecordRef {
+            carrier: "a".repeat(64),
+            payload: "b".repeat(64),
+        }],
+        ..change.clone()
+    };
+    for (change, registry, expected) in [
+        (&moved, false, "names another entity or repository"),
+        (&change, true, "cannot also be a logical change"),
+        (
+            &change_of(&creation, source(Backend::Git, &"z".repeat(32))),
+            false,
+            "names no source of this repository",
+        ),
+        (
+            &change_of(&creation, source(Backend::Native, &"f".repeat(40))),
+            false,
+            "names no source of this repository",
+        ),
+        (
+            &LogicalChange {
+                source_repository: None,
+                ..change.clone()
+            },
+            false,
+            "names no source of this repository",
+        ),
+        (&based, false, "or replaces a declaration"),
+    ] {
+        let refused = check_change(change, &ticket, registry, &git)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
+    let declaration = RecordRef {
+        carrier: "a".repeat(64),
+        payload: "b".repeat(64),
+    };
+    let task_name = "e".repeat(64);
+    let task_artifacts = vec![(4, task_name.clone())];
+    let mut link = link_of(declaration.clone());
+    link.issue_state = state_of(&link.issue, &task_name);
+    let task = Some(("t".repeat(32), task_artifacts));
+    let task = task
+        .as_ref()
+        .map(|(key, artifacts)| (key.as_str(), &artifacts[..]));
+    check_link(&link, &ticket, Some(&declaration), task).unwrap();
+    let mut moved = link.clone();
+    moved.change_id.key = "p".repeat(32);
+    let other_declaration = RecordRef {
+        carrier: "c".repeat(64),
+        payload: "b".repeat(64),
+    };
+    let inactive = PlannedForLink {
+        active: false,
+        ..link.clone()
+    };
+    for (link, declaration, task, expected) in [
+        (
+            &moved,
+            Some(&declaration),
+            task,
+            "names another entity or repository",
+        ),
+        (
+            &link,
+            Some(&other_declaration),
+            task,
+            "names no declaration",
+        ),
+        (&link, None, task, "names no declaration"),
+        (
+            &link,
+            Some(&declaration),
+            None,
+            "which this repository does not hold",
+        ),
+        (
+            &inactive,
+            Some(&declaration),
+            task,
+            "is withdrawn or replaces a link",
+        ),
+    ] {
+        let refused = message(check_link(link, &ticket, declaration, task));
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
 }

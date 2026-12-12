@@ -396,7 +396,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for the exact newest catalog, catalog 17.
+    /// Success only for the exact newest catalog, catalog 18.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {

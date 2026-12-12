@@ -277,6 +277,12 @@ const CASES: &[Case] = &[
     case(&["i", "task", "create", "-d", "d", "second"], Kind::Write),
     case(&["i", "task", "list"], Kind::Read),
     case(&["i", "task", "show", "{task}"], Kind::Read),
+    case(&["v", "change", "start", "task:{task}"], Kind::Write),
+    case(
+        &["v", "change", "start", "task:{task}", "--path", "{source}"],
+        Kind::Write,
+    ),
+    case(&["v", "change", "show", "task:{task}"], Kind::Read),
     Case {
         args: &["v", "close"],
         dir: "other",

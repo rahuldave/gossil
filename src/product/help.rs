@@ -186,6 +186,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["change"],
+        usage: crate::vcs_change::USAGE,
+        summary: "Start the private change of a task for the source of a path and make it the current change, or show a change",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["lock"],
         usage: "Usage: gossil vcs lock [--status] --repository REPO",
         summary: "Make stock Fossil refuse the repository file, for a server or an agent host",

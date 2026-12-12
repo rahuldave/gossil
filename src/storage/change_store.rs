@@ -19,9 +19,17 @@
 //! native and derived row. `WriteTransaction::admit_locations` checks the local rows
 //! `g_source_location` and `g_git_checkout` against the declared entries.
 //!
-//! This build writes and admits the record kind `compartment` only. Each later kind
-//! adds its arm to `derived_rows` and to the check of `WriteTransaction::admit_records`,
-//! and takes its table out of the guards of the tables that stay empty.
+//! This build writes and admits three record kinds. A `compartment` declaration gives a
+//! row of `g_compartment`. A `logical_change` declaration gives a row of `g_change`, and an
+//! `issue_change_link` of the role `planned_for` a row of `g_change_issue`. `gos v change
+//! start` writes the last two, through `src/storage/change_start.rs`. Each later kind adds
+//! its arm to `derived_rows`, to the plan of the writer and to the check of
+//! `WriteTransaction::admit_records`, and takes its table out of the guards of the tables
+//! that stay empty.
+//!
+//! A change of this build has one declaration, with a source and no planned base, and each
+//! link is active and replaces nothing. The writer and the proof hold these rules in
+//! `check_change` and `check_link`, so the two cannot drift apart.
 //!
 //! ## Recommendations
 //! Keep the rows that the writer stores and the rows that admission expects in this one
@@ -36,8 +44,9 @@ use super::recorded_history::{
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, Principal, StorageError};
 use crate::artifact::ArtifactType;
 use crate::change_record::{
-    Allowance, Backend, CompartmentDeclaration, ObjectFormat, ReadOutcome, Record, RecordKind,
-    Role, carrier_bytes, check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
+    Allowance, Backend, CompartmentDeclaration, EntityState, LogicalChange, ObjectFormat,
+    PlannedForLink, ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes,
+    carrier_hash, check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
 };
 use crate::native_date::NativeDate;
 use crate::storage::{WriteTransaction, content::Budget, metered_query::SqlWork};
@@ -250,6 +259,234 @@ pub(super) fn check_labels<'a>(
     Ok(())
 }
 
+/// Insert the `g_change` row of a `logical_change` declaration.
+const CHANGE: &str = "INSERT INTO g_change(scope_key,change_key,ticket_uuid,declaration_heads) VALUES('combined',?1,?2,?3)";
+
+/// Insert the `g_change_issue` row of a `planned_for` link.
+const CHANGE_ISSUE: &str = "INSERT INTO g_change_issue(scope_key,payload_hash,change_key,relation_id,role,issue_key,issue_ticket,active) VALUES('combined',?1,?2,?3,'planned_for',?4,?5,1)";
+
+/// Read every row of `g_change`, in column order and key order.
+const ALL_CHANGES: &str = "SELECT scope_key,change_key,ticket_uuid,declaration_heads FROM g_change ORDER BY scope_key,change_key";
+
+/// Read every row of `g_change_issue`, in column order and key order.
+const ALL_CHANGE_ISSUES: &str = "SELECT scope_key,payload_hash,change_key,relation_id,role,issue_key,issue_ticket,active FROM g_change_issue ORDER BY scope_key,payload_hash";
+
+/// Read the K of a task by its Gest ID, which the column `gest_id` holds as a JSON string.
+const TASK_TICKET: &str =
+    "SELECT tkt_uuid FROM ticket WHERE gest_id=?1 AND gossil_kind='task' ORDER BY tkt_uuid";
+
+/// Read the RID and the native name of each artifact of one ticket, the creation first.
+const TICKET_ARTIFACTS: &str = "SELECT b.rid,b.uuid FROM tag t JOIN tagxref x ON x.tagid=t.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname=?1 ORDER BY b.rid";
+
+/// The refusal of a stored `g_change` or `g_change_issue` row that differs from the replay
+/// of the records.
+const CHANGES_DIFFER: &str = "stored change rows differ from the record carriers";
+
+/// Give the value of the column `declaration_heads` of `g_change` for a change of one
+/// declaration, which is the JSON array of its payload hash.
+/// # Arguments
+/// * `payload` - The payload hash of the declaration.
+/// # Returns
+/// The JSON text, such as `["ab…"]`.
+pub(super) fn declaration_heads(payload: &str) -> String {
+    serde_json::Value::Array(vec![serde_json::Value::String(payload.to_owned())]).to_string()
+}
+
+/// Refuse an exact state reference that does not name a state of its ticket (ENC-05).
+///
+/// The state of a private record has the scope `combined`. Each contributor is an artifact
+/// of the ticket, written before the record when `before` gives its RID, and the creation
+/// is one of them. Each alias group holds one name, because each artifact has one name.
+/// # Arguments
+/// * `state` - The state.
+/// * `artifacts` - The RID and the native name of each artifact of the ticket, the
+///   creation first.
+/// * `before` - The RID of the carrier of the record, or `None` for a record not yet
+///   stored, whose ticket holds only stored artifacts.
+/// * `what` - The field, for the refusal.
+/// # Returns
+/// Success when the state names a state of the ticket.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_state(
+    state: &EntityState,
+    artifacts: &[(i64, String)],
+    before: Option<i64>,
+    what: &str,
+) -> Result<(), StorageError> {
+    let refuse = |why: String| {
+        Err(StorageError::state(format!(
+            "the {what} of the ticket {} {why}",
+            state.ticket_uuid
+        )))
+    };
+    if state.scope != Scope::Combined {
+        return refuse(
+            "has the scope shared, but a private record names the combined state".into(),
+        );
+    }
+    let Some((_, creation)) = artifacts.first() else {
+        return refuse("names a ticket that the repository does not hold".into());
+    };
+    if !state.contributor_ids.contains(creation) {
+        return refuse(format!("leaves out the creation {creation} of its ticket"));
+    }
+    for name in &state.contributor_ids {
+        let held = artifacts
+            .iter()
+            .any(|(rid, hash)| hash == name && before.is_none_or(|before| *rid < before));
+        if !held {
+            return refuse(format!(
+                "names {name}, which is no artifact of its ticket stored before the record"
+            ));
+        }
+    }
+    let mut groups = state.alias_groups.clone();
+    groups.sort();
+    let mut single: Vec<Vec<String>> = state
+        .contributor_ids
+        .iter()
+        .map(|name| vec![name.clone()])
+        .collect();
+    single.sort();
+    if groups != single {
+        return refuse(
+            "has an alias group of more than one name, which no artifact of Gossil has".into(),
+        );
+    }
+    Ok(())
+}
+
+/// The facts of the ticket of a record that the rules of a change need.
+pub(super) struct TicketFacts<'a> {
+    /// The Gest ID of the entity of the ticket.
+    pub(super) key: &'a str,
+    /// The K of the ticket.
+    pub(super) ticket: &'a str,
+    /// The repository ID of the host.
+    pub(super) host: &'a str,
+    /// The RID and the native name of each artifact of the ticket, the creation first.
+    pub(super) artifacts: &'a [(i64, String)],
+    /// The RID of the carrier of the record, or `None` for a record not yet stored.
+    pub(super) before: Option<i64>,
+}
+
+/// Refuse a `logical_change` declaration that this build does not write (CHANGE-01,
+/// CHANGE-06, SRC-06).
+///
+/// The declaration names its own entity and the host, which is no registry entry. Its
+/// state names a state of its ticket. Its source is the native history of the host or a
+/// declared Git entry, it has no planned base, and it replaces nothing.
+/// # Arguments
+/// * `change` - The declaration.
+/// * `ticket` - The facts of its ticket.
+/// * `registry` - Whether the entity is a registry entry, which holds `gossil_declaration`
+///   or `gossil_paths`.
+/// * `git` - The registry ID of each declared Git entry.
+/// # Returns
+/// The source of the declaration.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_change(
+    change: &LogicalChange,
+    ticket: &TicketFacts<'_>,
+    registry: bool,
+    git: &BTreeSet<String>,
+) -> Result<Source, StorageError> {
+    let id = &change.change_id;
+    if id.key != ticket.key || id.repository_id != ticket.host || id.ticket_uuid != ticket.ticket {
+        return Err(StorageError::state(format!(
+            "the logical change on the ticket {} names another entity or repository",
+            ticket.ticket
+        )));
+    }
+    if registry {
+        return Err(StorageError::state(format!(
+            "the registry entry {} cannot also be a logical change (SRC-02)",
+            ticket.key
+        )));
+    }
+    check_state(
+        &change.entity_state,
+        ticket.artifacts,
+        ticket.before,
+        "entity_state",
+    )?;
+    let known = change
+        .source_repository
+        .as_ref()
+        .filter(|source| match source.backend {
+            Backend::Native => source.repository_id == ticket.host,
+            Backend::Git => git.contains(&source.repository_id),
+        });
+    let Some(source) = known else {
+        return Err(StorageError::state(format!(
+            "the logical change {} names no source of this repository: this build writes a change with the native history of the host or a registered Git repository as its source",
+            ticket.key
+        )));
+    };
+    if change.planned_base.is_some() || !change.supersedes.is_empty() {
+        return Err(StorageError::state(format!(
+            "the logical change {} has a planned base or replaces a declaration, which this build does not write",
+            ticket.key
+        )));
+    }
+    Ok(source.clone())
+}
+
+/// Refuse a `planned_for` link that this build does not write (CHANGE-02, CHANGE-06).
+///
+/// The link names its own change and the declaration of that change. Its issue is a task
+/// of the host, and its state names a state of that task. It is active and replaces
+/// nothing.
+/// # Arguments
+/// * `link` - The link.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `declaration` - The declaration of the change, or `None` when it has none.
+/// * `task` - The Gest ID and the artifacts of the task that the link names, or `None`
+///   when no task has its K.
+/// # Returns
+/// Success when the link follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_link(
+    link: &PlannedForLink,
+    ticket: &TicketFacts<'_>,
+    declaration: Option<&RecordRef>,
+    task: Option<(&str, &[(i64, String)])>,
+) -> Result<(), StorageError> {
+    let id = &link.change_id;
+    if id.key != ticket.key || id.repository_id != ticket.host || id.ticket_uuid != ticket.ticket {
+        return Err(StorageError::state(format!(
+            "the planned_for link on the ticket {} names another entity or repository",
+            ticket.ticket
+        )));
+    }
+    if declaration != Some(&link.declaration) {
+        return Err(StorageError::state(format!(
+            "the planned_for link of the change {} names no declaration of that change",
+            ticket.key
+        )));
+    }
+    let issue = &link.issue;
+    let Some((_, artifacts)) =
+        task.filter(|(key, _)| *key == issue.key && issue.repository_id == ticket.host)
+    else {
+        return Err(StorageError::state(format!(
+            "the planned_for link of the change {} names the task {}, which this repository does not hold",
+            ticket.key, issue.key
+        )));
+    };
+    check_state(&link.issue_state, artifacts, ticket.before, "issue_state")?;
+    if !link.active || !link.supersedes.is_empty() {
+        return Err(StorageError::state(format!(
+            "the planned_for link of the change {} is withdrawn or replaces a link, which this build does not write",
+            ticket.key
+        )));
+    }
+    Ok(())
+}
+
 /// One record reference: the carrier and the payload, both SHA3-256 names (ENC-04).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordReference {
@@ -388,6 +625,8 @@ pub(super) struct AdmittedRecords {
     pub(super) facts: Vec<RecordFact>,
     /// The expected `g_compartment` row of each declared registry entry.
     pub(super) compartments: Vec<Vec<Value>>,
+    /// The K and the source of each change, by its key.
+    pub(super) changes: BTreeMap<String, (String, Source)>,
 }
 
 /// Write bytes as lowercase hex.
@@ -528,11 +767,22 @@ fn valid_record(bytes: &[u8], hash: &str) -> Result<Record, StorageError> {
 /// The text.
 /// # Errors
 /// Refuses another type with [`DIFFERS`].
-fn text(value: Option<&Value>) -> Result<String, StorageError> {
+pub(super) fn text(value: Option<&Value>) -> Result<String, StorageError> {
     match value {
         Some(Value::Text(text)) => Ok(text.clone()),
         _ => Err(StorageError::state(DIFFERS)),
     }
+}
+
+/// Read the text value of the first column of each row.
+/// # Arguments
+/// * `rows` - The rows.
+/// # Returns
+/// The texts, in row order.
+/// # Errors
+/// Refuses another type with [`DIFFERS`].
+pub(super) fn texts(rows: &[Vec<Value>]) -> Result<Vec<String>, StorageError> {
+    rows.iter().map(|row| text(row.first())).collect()
 }
 
 /// Read one integer value.
@@ -806,28 +1056,35 @@ impl WriteTransaction<'_> {
     /// must pass [`check_carrier_for`]. The target K must be an admitted artifact entity
     /// whose creation comes before the carrier in RID order. A `compartment` record must
     /// name the entity and the host, and its payload must be the one that the entity's
-    /// `gossil_declaration` names. Two entries may not share an anchor commit.
+    /// `gossil_declaration` names. Two entries may not share an anchor commit. A
+    /// `logical_change` record follows [`check_change`], once on each K, and a
+    /// `planned_for` link follows [`check_link`] and names the declaration of its K, which
+    /// comes before it. No two links share a relation ID.
     ///
     /// The `attachment`, `event` and `g_change_record` rows of each carrier must equal
     /// what its replay gives, and the counts of `attachment` and `g_change_record` must be
-    /// the count of the carriers. Each declared entry must have a declaration carrier.
+    /// the count of the carriers. Each declared entry must have a declaration carrier. The
+    /// tables `g_change` and `g_change_issue` must hold exactly the rows of the replay.
     /// # Arguments
     /// * `principal` - The authenticated owner, who may read private content.
     /// * `limits` - The admission ceilings. The parser input ceiling bounds each row.
     /// * `entities` - The admitted artifact entities, by their K.
+    /// * `tasks` - The Gest ID and the artifacts of each admitted task, by its K.
     /// * `work` - The operation's content ledger.
     /// * `parse` - The operation's parser ledger.
     /// # Returns
-    /// The facts of each carrier, and the expected `g_compartment` row of each entry.
+    /// The facts of each carrier, the expected `g_compartment` row of each entry, and the
+    /// key, K and source of each change.
     /// # Errors
     /// Refuses a public attachment through [`super::stock_artifacts::attachment_refusal`],
-    /// each broken rule above by name, a row that differs from replay with [`DIFFERS`],
-    /// exhausted ceilings and SQL failures.
+    /// each broken rule above by name, a row that differs from replay with [`DIFFERS`] or
+    /// [`CHANGES_DIFFER`], exhausted ceilings and SQL failures.
     pub(super) async fn admit_records(
         &mut self,
         principal: &Principal,
         limits: AdmissionLimits,
         entities: &BTreeMap<String, ArtifactEntity>,
+        tasks: &BTreeMap<String, TaskFacts>,
         work: &mut Budget,
         parse: &mut ParseWork,
     ) -> Result<AdmittedRecords, StorageError> {
@@ -842,6 +1099,11 @@ impl WriteTransaction<'_> {
         let mut facts = Vec::new();
         let mut compartments: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut anchors: BTreeMap<String, String> = BTreeMap::new();
+        // The declaration of each change by K, with its key and source, and the rows of
+        // `g_change_issue` by payload hash.
+        let mut changes: BTreeMap<String, (String, RecordRef, Source)> = BTreeMap::new();
+        let mut links: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut relations = BTreeSet::new();
         let mut after = i64::MIN;
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -858,8 +1120,8 @@ impl WriteTransaction<'_> {
                 let fact = self
                     .admit_carrier(principal, &hash, &host, entities, work, parse)
                     .await?;
-                let (declaration, carrier, julian) = fact.replay;
-                let kind = RecordKind::Compartment.as_str();
+                let (record, carrier, julian) = fact.replay;
+                let kind = record.kind().as_str();
                 let name = filename(kind, &carrier.payload_hash);
                 let entity = &entities[&carrier.target];
                 // `isLatest` is 1 for the carrier whose date is the latest of its target
@@ -937,24 +1199,90 @@ impl WriteTransaction<'_> {
                 if stored != [expected_record] {
                     return Err(StorageError::state(DIFFERS));
                 }
-                for anchor in &declaration.anchor_commits {
-                    let owner = anchors
-                        .entry(anchor.clone())
-                        .or_insert_with(|| entity.gest_id.clone());
-                    if *owner != entity.gest_id {
+                let ticket = TicketFacts {
+                    key: &entity.gest_id,
+                    ticket: &carrier.target,
+                    host: &host,
+                    artifacts: &entity.artifacts,
+                    before: Some(rid),
+                };
+                // `admit_carrier` refuses every other kind.
+                if let Record::Compartment(declaration) = record {
+                    for anchor in &declaration.anchor_commits {
+                        let owner = anchors
+                            .entry(anchor.clone())
+                            .or_insert_with(|| entity.gest_id.clone());
+                        if *owner != entity.gest_id {
+                            return Err(StorageError::state(format!(
+                                "the registry entries {owner} and {} share the anchor commit {anchor}",
+                                entity.gest_id
+                            )));
+                        }
+                    }
+                    // A declaration always gives its row.
+                    let derived = derived_rows(
+                        &Record::Compartment(declaration),
+                        &entity.title,
+                        &carrier.payload_hash,
+                    );
+                    compartments.insert(carrier.target.clone(), derived.unwrap_or_default());
+                } else if let Record::LogicalChange(change) = record {
+                    // The source of a change is checked below, once every entry is
+                    // admitted, so no registered entry counts yet.
+                    let registry = entity.declaration.is_some() || entity.paths.is_some();
+                    let pending = BTreeSet::new();
+                    let any = match &change.source_repository {
+                        Some(Source {
+                            backend: Backend::Git,
+                            repository_id,
+                        }) => BTreeSet::from([repository_id.clone()]),
+                        _ => pending,
+                    };
+                    let source = check_change(&change, &ticket, registry, &any)?;
+                    let declaration = RecordRef {
+                        carrier: hash.clone(),
+                        payload: carrier.payload_hash.clone(),
+                    };
+                    if changes
+                        .insert(
+                            carrier.target.clone(),
+                            (entity.gest_id.clone(), declaration, source),
+                        )
+                        .is_some()
+                    {
                         return Err(StorageError::state(format!(
-                            "the registry entries {owner} and {} share the anchor commit {anchor}",
+                            "the change {} has two declarations, and this build admits one",
                             entity.gest_id
                         )));
                     }
+                } else if let Record::PlannedFor(link) = record {
+                    let task = tasks
+                        .get(&link.issue.ticket_uuid)
+                        .map(|(key, artifacts)| (key.as_str(), artifacts.as_slice()));
+                    let declaration = changes
+                        .get(&carrier.target)
+                        .map(|(_, declaration, _)| declaration);
+                    check_link(&link, &ticket, declaration, task)?;
+                    if !relations.insert(link.relation_id.clone()) {
+                        return Err(StorageError::state(format!(
+                            "two planned_for links share the relation ID {}",
+                            link.relation_id
+                        )));
+                    }
+                    links.insert(
+                        carrier.payload_hash.clone(),
+                        vec![
+                            Value::Text("combined".into()),
+                            Value::Text(carrier.payload_hash.clone()),
+                            Value::Text(entity.gest_id.clone()),
+                            Value::Text(link.relation_id.clone()),
+                            Value::Text("planned_for".into()),
+                            Value::Text(link.issue.key.clone()),
+                            Value::Text(link.issue.ticket_uuid.clone()),
+                            Value::Integer(1),
+                        ],
+                    );
                 }
-                // A declaration always gives its row.
-                let derived = derived_rows(
-                    &Record::Compartment(declaration),
-                    &entity.title,
-                    &carrier.payload_hash,
-                );
-                compartments.insert(carrier.target.clone(), derived.unwrap_or_default());
                 facts.push(RecordFact {
                     carrier_rid: rid,
                     carrier_hash: hash,
@@ -986,11 +1314,65 @@ impl WriteTransaction<'_> {
                 )));
             }
         }
+        // The Git source of each change is a declared Git entry.
+        for (key, _, source) in changes.values() {
+            let declared = compartments.values().any(|row| {
+                row.get(1).and_then(Value::as_text) == Some(&source.repository_id)
+                    && row.get(5) == Some(&Value::Text("git".into()))
+            });
+            if source.backend == Backend::Git && !declared {
+                return Err(StorageError::state(format!(
+                    "the logical change {key} names the Git source {}, which no registry entry declares",
+                    source.repository_id
+                )));
+            }
+        }
+        let mut expected: Vec<Vec<Value>> = changes
+            .iter()
+            .map(|(k, (key, declaration, _))| {
+                vec![
+                    Value::Text("combined".into()),
+                    Value::Text(key.clone()),
+                    Value::Text(k.clone()),
+                    Value::Text(declaration_heads(&declaration.payload)),
+                ]
+            })
+            .collect();
+        expected.sort_by(|a, b| a[1].as_text().cmp(&b[1].as_text()));
+        let held = bounded_rows(
+            self,
+            ALL_CHANGES,
+            vec![],
+            expected.len().saturating_add(1),
+            row_bytes,
+            work,
+        )
+        .await?;
+        if held != expected {
+            return Err(StorageError::state(CHANGES_DIFFER));
+        }
+        let expected: Vec<Vec<Value>> = links.into_values().collect();
+        let held = bounded_rows(
+            self,
+            ALL_CHANGE_ISSUES,
+            vec![],
+            expected.len().saturating_add(1),
+            row_bytes,
+            work,
+        )
+        .await?;
+        if held != expected {
+            return Err(StorageError::state(CHANGES_DIFFER));
+        }
         let mut compartments: Vec<Vec<Value>> = compartments.into_values().collect();
         compartments.sort_by(|a, b| a[1].as_text().cmp(&b[1].as_text()));
         Ok(AdmittedRecords {
             facts,
             compartments,
+            changes: changes
+                .into_iter()
+                .map(|(k, (key, _, source))| (key, (k, source)))
+                .collect(),
         })
     }
 
@@ -1073,34 +1455,38 @@ impl WriteTransaction<'_> {
                 not.0
             ))
         })?;
-        let kind = record.kind();
-        // The later kinds of slice 1 slot in here, each with its own rule.
-        let Record::Compartment(declaration) = record else {
-            return Err(StorageError::state(format!(
-                "this build admits no stored record of the kind {}",
-                kind.as_str()
-            )));
-        };
-        if declaration.registry.key != entity.gest_id || declaration.registry.repository_id != host
-        {
-            return Err(StorageError::state(format!(
-                "the declaration {} names another entity or repository than its ticket {}",
-                carrier.payload_hash, carrier.target
-            )));
+        match &record {
+            Record::Compartment(declaration) => {
+                if declaration.registry.key != entity.gest_id
+                    || declaration.registry.repository_id != host
+                {
+                    return Err(StorageError::state(format!(
+                        "the declaration {} names another entity or repository than its ticket {}",
+                        carrier.payload_hash, carrier.target
+                    )));
+                }
+                if entity.declaration.as_deref() != Some(carrier.payload_hash.as_str()) {
+                    return Err(StorageError::state(format!(
+                        "the compartment record {} on the ticket {} is not the declaration that the entity {} names",
+                        carrier.payload_hash, carrier.target, entity.gest_id
+                    )));
+                }
+                check_paths_for(declaration, entity.paths.as_deref(), &entity.gest_id)?;
+            }
+            Record::LogicalChange(_) | Record::PlannedFor(_) => {}
+            Record::ChangeVersion(_) | Record::ChangePoint(_) => {
+                return Err(StorageError::state(format!(
+                    "this build admits no stored record of the kind {}",
+                    record.kind().as_str()
+                )));
+            }
         }
-        if entity.declaration.as_deref() != Some(carrier.payload_hash.as_str()) {
-            return Err(StorageError::state(format!(
-                "the compartment record {} on the ticket {} is not the declaration that the entity {} names",
-                carrier.payload_hash, carrier.target, entity.gest_id
-            )));
-        }
-        check_paths_for(&declaration, entity.paths.as_deref(), &entity.gest_id)?;
         Ok(CarrierReplay {
             rid,
             receipt,
             payload_rid,
             payload_receipt,
-            replay: (declaration, carrier, julian),
+            replay: (record, carrier, julian),
         })
     }
 
@@ -1235,6 +1621,9 @@ impl WriteTransaction<'_> {
     }
 }
 
+/// The Gest ID and the artifacts, by RID and native name, of one task.
+pub(super) type TaskFacts = (String, Vec<(i64, String)>);
+
 /// The replay of one carrier, which holds its facts, and the record, carrier and Julian date.
 struct CarrierReplay {
     /// The RID of the carrier.
@@ -1245,8 +1634,8 @@ struct CarrierReplay {
     payload_rid: i64,
     /// The receipt of the payload.
     payload_receipt: i64,
-    /// The declaration, the carrier facts and the Julian day of its D card.
-    replay: (CompartmentDeclaration, crate::change_record::Carrier, f64),
+    /// The record, the carrier facts and the Julian day of its D card.
+    replay: (Record, crate::change_record::Carrier, f64),
 }
 
 /// One new artifact entity of a write, after its checks.
@@ -1275,17 +1664,552 @@ struct Planned {
     key: String,
     /// The title of the target entity.
     title: String,
+    /// The carrier bytes, with the D card that ENC-07 gives.
+    carrier: Vec<u8>,
+    /// The native name of the carrier.
+    carrier_name: String,
+    /// The statement and the values of the derived row of a change or a link, or `None`
+    /// for a declaration of a compartment.
+    row: Option<(&'static str, Vec<Value>)>,
+}
+
+/// Give the D card of the next carrier on a K.
+/// # Arguments
+/// * `asked` - The earliest D card that the write asks for.
+/// * `latest` - The D card of the newest artifact of the K.
+/// # Returns
+/// `asked`, or one nanosecond after `latest` when `asked` does not pass it (ENC-07).
+/// # Errors
+/// Refuses a date out of range.
+pub(super) fn next_carrier_date(
+    asked: NativeDate,
+    latest: NativeDate,
+) -> Result<NativeDate, StorageError> {
+    let next = NativeDate::from_epoch_nanos(latest.epoch_nanos() + 1)
+        .map_err(|_| StorageError::state("the date of the carrier is out of range"))?;
+    Ok(asked.max(next))
+}
+
+/// Give the refusal of a carrier that cannot be built.
+/// # Arguments
+/// * `error` - Why the carrier cannot be built.
+/// # Returns
+/// The refusal.
+pub(super) fn carrier_refusal(error: crate::change_record::CarrierError) -> StorageError {
+    StorageError::state(error.0)
+}
+
+/// Read the RID and the native name of each artifact of one ticket, the creation first.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `ticket` - The K of the ticket.
+/// * `work` - The operation's content ledger.
+/// # Returns
+/// The artifacts, in RID order.
+/// # Errors
+/// Refuses exhausted ceilings and SQL failures.
+pub(super) async fn ticket_artifacts(
+    tx: &mut WriteTransaction<'_>,
+    ticket: &str,
+    work: &mut Budget,
+) -> Result<Vec<(i64, String)>, StorageError> {
+    let rows = bounded_rows(
+        tx,
+        TICKET_ARTIFACTS,
+        vec![Value::Text(format!("tkt-{ticket}"))],
+        usize::MAX,
+        256,
+        work,
+    )
+    .await?;
+    rows.iter()
+        .map(|row| Ok((integer(row.first())?, text(row.get(1))?)))
+        .collect()
+}
+
+/// Read the K of the task of one Gest ID.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `key` - The Gest ID of the task.
+/// * `work` - The operation's content ledger.
+/// # Returns
+/// The K, or `None` when no task has the ID.
+/// # Errors
+/// Refuses two tickets of one ID, exhausted ceilings and SQL failures.
+pub(super) async fn task_ticket(
+    tx: &mut WriteTransaction<'_>,
+    key: &str,
+    work: &mut Budget,
+) -> Result<Option<String>, StorageError> {
+    let json = serde_json::Value::String(key.to_owned()).to_string();
+    let rows = bounded_rows(tx, TASK_TICKET, vec![Value::Text(json)], 2, 256, work).await?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => text(row.first()).map(Some),
+        _ => Err(StorageError::state(format!(
+            "two tickets hold the task {key}"
+        ))),
+    }
+}
+
+impl WriteTransaction<'_> {
+    /// Store new artifact entities, records and local registry rows in the open write
+    /// transaction, with the checks of [`LocalOwnerRepository::write_private_records`].
+    ///
+    /// The caller ran the checks of each command first, and runs them again after.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `request` - The entities, records, date, user and local rows.
+    /// * `admission` - The admission ceilings, for the bytes of one row.
+    /// * `budget` - The call's content ledger.
+    /// * `parse` - The call's parser ledger.
+    /// * `sql` - The call's SQL ledger.
+    /// # Returns
+    /// The reference of each record, in the order of the request.
+    /// # Errors
+    /// Gives the refusals of [`LocalOwnerRepository::write_private_records`].
+    pub(super) async fn store_private_records(
+        &mut self,
+        principal: &Principal,
+        request: &PrivateRecordWrite<'_>,
+        admission: AdmissionLimits,
+        budget: &mut Budget,
+        parse: &mut ParseWork,
+        sql: &mut SqlWork,
+    ) -> Result<Vec<RecordReference>, StorageError> {
+        let tx = self;
+        let host = principal.repository.clone();
+        // The new entities, by K.
+        let mut fresh: BTreeMap<String, Fresh<'_>> = BTreeMap::new();
+        for bytes in request.entities {
+            let creation = derive_creation(tx, bytes, parse, budget).await?;
+            let IssueRecord::Artifact(artifact) = &creation.record else {
+                return Err(StorageError::state(
+                    "the private record store stores artifact entities only",
+                ));
+            };
+            let (key, title) = (artifact.gest_id.to_string(), artifact.title.clone());
+            let name = native_name(bytes, budget)?;
+            tx.preflight_creation(&creation, &name, budget, sql).await?;
+            let k = creation.ticket_id.clone();
+            if fresh
+                .insert(
+                    k,
+                    Fresh {
+                        creation,
+                        name,
+                        bytes,
+                        key,
+                        title,
+                    },
+                )
+                .is_some()
+            {
+                return Err(StorageError::state("two new entities share one ticket"));
+            }
+        }
+        let mut anchors: BTreeMap<String, String> = BTreeMap::new();
+        let mut git = BTreeSet::new();
+        for (row, declaration) in tx.declared_entries(principal, budget).await? {
+            if declaration.backend == Backend::Git {
+                git.insert(text(row.first())?);
+            }
+            for anchor in declaration.anchor_commits {
+                anchors.insert(anchor, text(row.first())?);
+            }
+        }
+        // The D card of the newest artifact of each K that a record of this write targets.
+        let mut latest: BTreeMap<String, NativeDate> = fresh
+            .iter()
+            .map(|(k, entity)| (k.clone(), entity.creation.date))
+            .collect();
+        // Each reference is known, or waits for the carrier of a planned record.
+        let mut slots: Vec<Result<RecordReference, usize>> = Vec::new();
+        let mut planned: Vec<Planned> = Vec::new();
+        let mut declared = BTreeSet::new();
+        // The declaration of each new change, by K, and the relation ID of each new link.
+        let mut changes: BTreeMap<String, RecordRef> = BTreeMap::new();
+        let mut relations = BTreeSet::new();
+        for record in request.records {
+            let payload = encode_checked(record)
+                .map_err(|why| StorageError::state(format!("the record is not valid: {why}")))?;
+            let hash = payload_hash(&payload);
+            let k = record.target_k().to_owned();
+            let kind = record.kind();
+            let existing = bounded_rows(
+                tx,
+                VALID_RECORD,
+                vec![
+                    Value::Text(hash.clone()),
+                    Value::Text(kind.as_str().into()),
+                    Value::Text(k.clone()),
+                ],
+                1,
+                256,
+                budget,
+            )
+            .await?;
+            if let Some(carrier) = existing.first().and_then(|row| row.first()) {
+                slots.push(Ok(RecordReference {
+                    carrier: text(Some(carrier))?,
+                    payload: hash,
+                }));
+                continue;
+            }
+            if let Some(index) = planned.iter().position(|plan| plan.hash == hash) {
+                slots.push(Err(index));
+                continue;
+            }
+            let Some(Fresh {
+                creation,
+                key,
+                title,
+                name,
+                ..
+            }) = fresh.get(&k)
+            else {
+                return Err(StorageError::state(format!(
+                    "a record of this build is stored with its new entity, and the ticket {k} is not one"
+                )));
+            };
+            let key = key.clone();
+            let registry = creation.declaration().is_some() || creation.paths().is_some();
+            let own = [(0, name.clone())];
+            let ticket = TicketFacts {
+                key: &key,
+                ticket: &k,
+                host: &host,
+                artifacts: &own,
+                before: None,
+            };
+            let row = match record {
+                Record::Compartment(declaration) => {
+                    if declaration.registry.key != key
+                        || declaration.registry.repository_id != host
+                        || creation.declaration().as_deref() != Some(hash.as_str())
+                    {
+                        return Err(StorageError::state(format!(
+                            "the declaration {hash} is not the one that the entity {key} names"
+                        )));
+                    }
+                    check_paths_for(declaration, creation.paths().as_deref(), &key)?;
+                    for anchor in &declaration.anchor_commits {
+                        if let Some(owner) = anchors.insert(anchor.clone(), key.clone()) {
+                            return Err(StorageError::state(format!(
+                                "the registry entry {owner} already holds the anchor commit {anchor}"
+                            )));
+                        }
+                    }
+                    declared.insert(k.clone());
+                    None
+                }
+                Record::LogicalChange(change) => {
+                    check_change(change, &ticket, registry, &git)?;
+                    if changes.contains_key(&k) {
+                        return Err(StorageError::state(format!(
+                            "the change {key} gets two declarations, and this build writes one"
+                        )));
+                    }
+                    Some((
+                        CHANGE,
+                        vec![
+                            Value::Text(key.clone()),
+                            Value::Text(k.clone()),
+                            Value::Text(declaration_heads(&hash)),
+                        ],
+                    ))
+                }
+                Record::PlannedFor(link) => {
+                    let task = match task_ticket(tx, &link.issue.key, budget).await? {
+                        Some(ticket) if ticket == link.issue.ticket_uuid => {
+                            Some(ticket_artifacts(tx, &ticket, budget).await?)
+                        }
+                        _ => None,
+                    };
+                    check_link(
+                        link,
+                        &ticket,
+                        changes.get(&k),
+                        task.as_deref()
+                            .map(|artifacts| (link.issue.key.as_str(), artifacts)),
+                    )?;
+                    let held = bounded_scalar(
+                        tx,
+                        "SELECT count(*) FROM g_change_issue WHERE relation_id=?1",
+                        vec![Value::Text(link.relation_id.clone())],
+                        budget,
+                    )
+                    .await?;
+                    if held != 0 || !relations.insert(link.relation_id.clone()) {
+                        return Err(StorageError::state(format!(
+                            "the relation ID {} names another link",
+                            link.relation_id
+                        )));
+                    }
+                    Some((
+                        CHANGE_ISSUE,
+                        vec![
+                            Value::Text(hash.clone()),
+                            Value::Text(key.clone()),
+                            Value::Text(link.relation_id.clone()),
+                            Value::Text(link.issue.key.clone()),
+                            Value::Text(link.issue.ticket_uuid.clone()),
+                        ],
+                    ))
+                }
+                Record::ChangeVersion(_) | Record::ChangePoint(_) => {
+                    return Err(StorageError::unsupported(format!(
+                        "this build writes no record of the kind {}",
+                        kind.as_str()
+                    )));
+                }
+            };
+            let held = bounded_rows(
+                tx,
+                BLOB_ROW,
+                vec![Value::Text(hash.clone())],
+                1,
+                256,
+                budget,
+            )
+            .await?;
+            if !held.is_empty() {
+                return Err(StorageError::state(format!(
+                    "the payload {hash} is already stored, but not as a record on the ticket {k}"
+                )));
+            }
+            // The D card of the carrier follows the newest artifact of its K (ENC-07).
+            let date = next_carrier_date(request.date, latest[&k])?;
+            latest.insert(k.clone(), date);
+            let carrier =
+                carrier_bytes(kind, &hash, &k, date, request.user).map_err(carrier_refusal)?;
+            let carrier_name = native_name(&carrier, budget)?;
+            if kind == RecordKind::LogicalChange {
+                changes.insert(
+                    k.clone(),
+                    RecordRef {
+                        carrier: carrier_hash(&carrier),
+                        payload: hash.clone(),
+                    },
+                );
+            }
+            slots.push(Err(planned.len()));
+            planned.push(Planned {
+                record: record.clone(),
+                payload,
+                hash,
+                key,
+                title: title.clone(),
+                carrier,
+                carrier_name,
+                row,
+            });
+        }
+        for (k, Fresh { creation, .. }) in &fresh {
+            if creation.declaration().is_some() && !declared.contains(k) {
+                return Err(StorageError::state(format!(
+                    "the new registry entity on the ticket {k} needs its declaration in the same write"
+                )));
+            }
+        }
+        if planned
+            .iter()
+            .any(|plan| plan.record.kind() == RecordKind::Compartment)
+        {
+            let stored = bounded_scalar(
+                tx,
+                "SELECT count(*) FROM g_compartment WHERE declaration_payload IS NOT NULL",
+                vec![],
+                budget,
+            )
+            .await?;
+            let stored = bounded_rows(
+                tx,
+                LABELS,
+                vec![],
+                usize::try_from(stored).unwrap_or(0).saturating_add(1),
+                proof_row_bytes(admission),
+                budget,
+            )
+            .await?;
+            let mut labels = texts(&stored)?;
+            labels.extend(
+                planned
+                    .iter()
+                    .filter(|plan| plan.record.kind() == RecordKind::Compartment)
+                    .map(|plan| plan.title.clone()),
+            );
+            check_labels(labels.iter().map(String::as_str))?;
+        }
+        if fresh.is_empty()
+            && planned.is_empty()
+            && request.locations.is_empty()
+            && request.defaults.is_empty()
+        {
+            return Ok(slots.into_iter().flatten().collect());
+        }
+        // A receive record holds the artifacts of the write. A write of local rows alone
+        // stores no artifact, so it writes none, and the proof finds no empty receipt.
+        if !fresh.is_empty() || !planned.is_empty() {
+            tx.execute_bound(
+                "INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)",
+                vec![],
+            )
+            .await?;
+            tx.execute_bound(super::GOSSIL_RECEIVE, vec![]).await?;
+        }
+        for Fresh {
+            creation,
+            name,
+            bytes,
+            ..
+        } in fresh.values()
+        {
+            tx.store_creation(principal, bytes, creation, name, budget, sql)
+                .await?;
+        }
+        let mut native = Vec::new();
+        for plan in &planned {
+            let k = plan.record.target_k().to_owned();
+            let kind = plan.record.kind();
+            let payload_rid = tx
+                .put_private_file_content_budget_with_sql(
+                    principal,
+                    &plan.hash,
+                    &plan.payload,
+                    budget,
+                    sql,
+                )
+                .await?;
+            let rid = tx
+                .put_private_file_content_budget_with_sql(
+                    principal,
+                    &plan.carrier_name,
+                    &plan.carrier,
+                    budget,
+                    sql,
+                )
+                .await?;
+            for stored in [payload_rid, rid] {
+                tx.execute_bound(
+                    "UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1",
+                    vec![Value::Integer(stored)],
+                )
+                .await?;
+            }
+            let parsed = parse_recording_budgeted(tx, &plan.carrier, parse, budget).await?;
+            let mtime = super::native_stored_date(parsed.date().unwrap_or_default());
+            let name = filename(kind.as_str(), &plan.hash);
+            tx.execute_bound(
+                ATTACHMENT,
+                vec![
+                    Value::Integer(rid),
+                    mtime.clone(),
+                    Value::Text(plan.hash.clone()),
+                    Value::Text(k.clone()),
+                    Value::Text(name.clone()),
+                    Value::Text(request.user.into()),
+                ],
+            )
+            .await?;
+            tx.execute_bound(
+                LATEST,
+                vec![Value::Text(k.clone()), Value::Text(name.clone())],
+            )
+            .await?;
+            tx.execute_bound(
+                EVENT,
+                vec![
+                    mtime,
+                    Value::Integer(rid),
+                    Value::Text(request.user.into()),
+                    Value::Text(attachment_comment(&plan.hash, &name, &k)),
+                ],
+            )
+            .await?;
+            tx.execute_bound(
+                CHANGE_RECORD,
+                vec![
+                    Value::Text(plan.hash.clone()),
+                    Value::Text(kind.as_str().into()),
+                    Value::Text(k.clone()),
+                    Value::Text(plan.carrier_name.clone()),
+                    Value::Text(plan.key.clone()),
+                ],
+            )
+            .await?;
+            // The plan refused every other kind.
+            if let Record::Compartment(_) = &plan.record {
+                // A declaration always gives its row.
+                let row = derived_rows(&plan.record, &plan.title, &plan.hash).unwrap_or_default();
+                // D3: a registry entry is private, so it gets no config row. A stale row of
+                // its name makes the check below refuse the write.
+                if row.get(5) == Some(&Value::Text("native".into())) {
+                    native.extend(row.get(2).and_then(Value::as_text).cloned());
+                }
+                tx.execute_bound(COMPARTMENT, row.into_iter().skip(1).collect())
+                    .await?;
+            }
+            if let Some((statement, values)) = &plan.row {
+                tx.execute_bound(statement, values.clone()).await?;
+            }
+        }
+        for location in request.locations {
+            tx.execute_bound("INSERT INTO g_source_location(owner_id,location_id,registry_id,root_path_hex,common_dir_hex,device,inode) VALUES(?1,?2,?3,?4,?5,?6,?7)", vec![Value::Text(principal.owner.clone()), Value::Text(location.location_id.clone()), Value::Text(location.registry_id.clone()), Value::Text(location.root_path_hex.clone()), Value::Text(location.common_dir_hex.clone()), Value::Text(location.device.clone()), Value::Text(location.inode.clone())]).await?;
+        }
+        for default in request.defaults {
+            tx.execute_bound(
+                "INSERT INTO g_git_checkout(owner_id,git_registry_id,path) VALUES(?1,?2,?3)",
+                vec![
+                    Value::Text(principal.owner.clone()),
+                    Value::Text(default.registry_id.clone()),
+                    Value::Text(default.path.clone()),
+                ],
+            )
+            .await?;
+        }
+        let mut git = BTreeSet::new();
+        for (row, _) in tx.declared_entries(principal, budget).await? {
+            if row.get(2) == Some(&Value::Text("git".into())) {
+                git.insert(text(row.first())?);
+            }
+        }
+        tx.admit_locations(principal, &git, proof_row_bytes(admission), budget)
+            .await?;
+        let rows = bounded_rows(
+            tx,
+            ALL_COMPARTMENTS,
+            vec![],
+            usize::MAX,
+            proof_row_bytes(admission),
+            budget,
+        )
+        .await?;
+        tx.check_compartment_config(&rows, budget).await?;
+        tx.refuse_overlaps(&native, budget).await?;
+        Ok(slots
+            .into_iter()
+            .map(|slot| {
+                slot.unwrap_or_else(|index| RecordReference {
+                    carrier: planned[index].carrier_name.clone(),
+                    payload: planned[index].hash.clone(),
+                })
+            })
+            .collect())
+    }
 }
 
 impl LocalOwnerRepository {
     /// Store new artifact entities, records and local registry rows in one transaction.
     ///
     /// The call runs the checks of each command. It admits each creation, which must be
-    /// an artifact entity, and each record, which must be a `compartment` declaration in
-    /// this build. A declaration is stored with its new entity, whose
-    /// `gossil_declaration` names its payload, and no two entries may share an anchor
-    /// commit. A record that already has a valid carrier on its K writes nothing and
-    /// gives the reference of that carrier (ENC-04).
+    /// an artifact entity, and each record, which must be of a kind of this build that
+    /// targets a new entity of the write. A `compartment` declaration is stored with its
+    /// new entity, whose `gossil_declaration` names its payload, and no two entries may
+    /// share an anchor commit. A `logical_change` declaration follows the rules of a change,
+    /// and a `planned_for` link follows the rules of a link and names a declaration of the same
+    /// write. A record that already has a valid carrier on its K writes nothing and gives
+    /// the reference of that carrier (ENC-04).
     ///
     /// It then writes one receive record, each entity in the order of its K, and for
     /// each new record its private payload, its private carrier with the native rows of
@@ -1299,11 +2223,11 @@ impl LocalOwnerRepository {
     /// The reference of each record, in the order of the request.
     /// # Errors
     /// Refuses a creation that is not an artifact entity, and a record of another kind with
-    /// an `crate::storage::Unsupported` source. It refuses a record that targets no artifact
-    /// entity, a declaration that its entity does not name, and an anchor or a label that an
-    /// entry holds. It refuses a stored payload that is not a record of its K, and gives the
-    /// refusals of the checks of each command and of the local rows, exhausted ceilings
-    /// and SQL failures.
+    /// an `crate::storage::Unsupported` source. It refuses a record that targets no new
+    /// artifact entity, a declaration that its entity does not name, a change or a link
+    /// that breaks a rule, and an anchor or a label that an entry holds. It refuses a
+    /// stored payload that is not a record of its K, and gives the refusals of the checks
+    /// of each command and of the local rows, exhausted ceilings and SQL failures.
     /// # Examples
     /// ```no_run
     /// use gossil::storage::{IssueLimits, LocalOwnerRepository, PrivateRecordWrite,
@@ -1326,152 +2250,24 @@ impl LocalOwnerRepository {
         };
         let mut tx = self.store.begin_write().await?;
         let result = async {
-            tx.check_admission_budgeted(&self.principal, &mut budget).await?;
-            tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
+            tx.check_admission_budgeted(&self.principal, &mut budget)
+                .await?;
+            tx.check_recording_state(&self.principal, limits.admission, &mut budget)
+                .await?;
             tx.require_recording_empty_tables().await?;
-            let host = text(bounded_rows(&mut tx, "SELECT repository_id FROM g_storage", vec![], 1, 256, &mut budget).await?.first().and_then(|row| row.first()))?;
-            // The new entities, by K.
-            let mut fresh: BTreeMap<String, Fresh<'_>> = BTreeMap::new();
-            for bytes in request.entities {
-                let creation = derive_creation(&mut tx, bytes, &mut parse, &mut budget).await?;
-                let IssueRecord::Artifact(artifact) = &creation.record else {
-                    return Err(StorageError::state("the private record store stores artifact entities only"));
-                };
-                let (key, title) = (artifact.gest_id.to_string(), artifact.title.clone());
-                let name = native_name(bytes, &mut budget)?;
-                tx.preflight_creation(&creation, &name, &mut budget, &mut sql).await?;
-                let k = creation.ticket_id.clone();
-                if fresh.insert(k, Fresh { creation, name, bytes, key, title }).is_some() {
-                    return Err(StorageError::state("two new entities share one ticket"));
-                }
-            }
-            let mut anchors: BTreeMap<String, String> = BTreeMap::new();
-            for (row, declaration) in tx.declared_entries(&self.principal, &mut budget).await? {
-                for anchor in declaration.anchor_commits {
-                    anchors.insert(anchor, text(row.first())?);
-                }
-            }
-            // Each reference is known, or waits for the carrier of a planned record.
-            let mut slots: Vec<Result<RecordReference, usize>> = Vec::new();
-            let mut planned: Vec<Planned> = Vec::new();
-            let mut declared = BTreeSet::new();
-            for record in request.records {
-                let Record::Compartment(declaration) = record else {
-                    return Err(StorageError::unsupported(format!("this build writes no record of the kind {}", record.kind().as_str())));
-                };
-                let payload = encode_checked(record).map_err(|why| StorageError::state(format!("the record is not valid: {why}")))?;
-                let hash = payload_hash(&payload);
-                let k = record.target_k().to_owned();
-                let kind = record.kind().as_str();
-                let existing = bounded_rows(&mut tx, VALID_RECORD, vec![Value::Text(hash.clone()), Value::Text(kind.into()), Value::Text(k.clone())], 1, 256, &mut budget).await?;
-                if let Some(carrier) = existing.first().and_then(|row| row.first()) {
-                    slots.push(Ok(RecordReference { carrier: text(Some(carrier))?, payload: hash }));
-                    continue;
-                }
-                if let Some(index) = planned.iter().position(|plan| plan.hash == hash) {
-                    slots.push(Err(index));
-                    continue;
-                }
-                let Some(Fresh { creation, key, title, .. }) = fresh.get(&k) else {
-                    return Err(StorageError::state(format!("a registry declaration is stored with its new entity, and the ticket {k} is not one")));
-                };
-                let key = key.clone();
-                if declaration.registry.key != key || declaration.registry.repository_id != host || creation.declaration().as_deref() != Some(hash.as_str()) {
-                    return Err(StorageError::state(format!("the declaration {hash} is not the one that the entity {key} names")));
-                }
-                check_paths_for(declaration, creation.paths().as_deref(), &key)?;
-                for anchor in &declaration.anchor_commits {
-                    if let Some(owner) = anchors.insert(anchor.clone(), key.clone()) {
-                        return Err(StorageError::state(format!("the registry entry {owner} already holds the anchor commit {anchor}")));
-                    }
-                }
-                declared.insert(k.clone());
-                let held = bounded_rows(&mut tx, BLOB_ROW, vec![Value::Text(hash.clone())], 1, 256, &mut budget).await?;
-                if !held.is_empty() {
-                    return Err(StorageError::state(format!("the payload {hash} is already stored, but not as a record on the ticket {k}")));
-                }
-                slots.push(Err(planned.len()));
-                planned.push(Planned { record: record.clone(), payload, hash, key, title: title.clone() });
-            }
-            for (k, Fresh { creation, .. }) in &fresh {
-                if creation.declaration().is_some() && !declared.contains(k) {
-                    return Err(StorageError::state(format!("the new registry entity on the ticket {k} needs its declaration in the same write")));
-                }
-            }
-            if !planned.is_empty() {
-                let stored = bounded_scalar(&mut tx, "SELECT count(*) FROM g_compartment WHERE declaration_payload IS NOT NULL", vec![], &mut budget).await?;
-                let stored = bounded_rows(&mut tx, LABELS, vec![], usize::try_from(stored).unwrap_or(0).saturating_add(1), proof_row_bytes(limits.admission), &mut budget).await?;
-                let mut labels: Vec<String> = stored.iter().map(|row| text(row.first())).collect::<Result<_, _>>()?;
-                labels.extend(planned.iter().map(|plan| plan.title.clone()));
-                check_labels(labels.iter().map(String::as_str))?;
-            }
-            if fresh.is_empty() && planned.is_empty() && request.locations.is_empty() && request.defaults.is_empty() {
-                return Ok(slots.into_iter().flatten().collect());
-            }
-            // A receive record holds the artifacts of the write. A write of local rows alone
-            // stores no artifact, so it writes none, and the proof finds no empty receipt.
-            if !fresh.is_empty() || !planned.is_empty() {
-                tx.execute_bound("INSERT INTO rcvfrom(uid,mtime,nonce,ipaddr) VALUES(0,julianday('now'),NULL,NULL)", vec![]).await?;
-                tx.execute_bound(super::GOSSIL_RECEIVE, vec![]).await?;
-            }
-            let mut latest: BTreeMap<String, NativeDate> = BTreeMap::new();
-            for (k, Fresh { creation, name, bytes, .. }) in &fresh {
-                tx.store_creation(&self.principal, bytes, creation, name, &mut budget, &mut sql).await?;
-                latest.insert(k.clone(), creation.date);
-            }
-            let mut carriers = Vec::new();
-            let mut fresh = Vec::new();
-            for plan in &planned {
-                let k = plan.record.target_k().to_owned();
-                // Each planned record targets a new entity of this write, whose date
-                // `latest` holds.
-                let before = latest[&k];
-                let next = NativeDate::from_epoch_nanos(before.epoch_nanos() + 1).map_err(|_| StorageError::state("the date of the carrier is out of range"))?;
-                let date = request.date.max(next);
-                latest.insert(k.clone(), date);
-                let kind = plan.record.kind();
-                let carrier = carrier_bytes(kind, &plan.hash, &k, date, request.user).map_err(|error| StorageError::state(error.0))?;
-                let carrier_name = native_name(&carrier, &mut budget)?;
-                let payload_rid = tx.put_private_file_content_budget_with_sql(&self.principal, &plan.hash, &plan.payload, &mut budget, &mut sql).await?;
-                let rid = tx.put_private_file_content_budget_with_sql(&self.principal, &carrier_name, &carrier, &mut budget, &mut sql).await?;
-                for stored in [payload_rid, rid] {
-                    tx.execute_bound("UPDATE blob SET rcvid=(SELECT max(rcvid) FROM rcvfrom) WHERE rid=?1", vec![Value::Integer(stored)]).await?;
-                }
-                let parsed = parse_recording_budgeted(&mut tx, &carrier, &mut parse, &mut budget).await?;
-                let mtime = super::native_stored_date(parsed.date().unwrap_or_default());
-                let name = filename(kind.as_str(), &plan.hash);
-                tx.execute_bound(ATTACHMENT, vec![Value::Integer(rid), mtime.clone(), Value::Text(plan.hash.clone()), Value::Text(k.clone()), Value::Text(name.clone()), Value::Text(request.user.into())]).await?;
-                tx.execute_bound(LATEST, vec![Value::Text(k.clone()), Value::Text(name.clone())]).await?;
-                tx.execute_bound(EVENT, vec![mtime, Value::Integer(rid), Value::Text(request.user.into()), Value::Text(attachment_comment(&plan.hash, &name, &k))]).await?;
-                tx.execute_bound(CHANGE_RECORD, vec![Value::Text(plan.hash.clone()), Value::Text(kind.as_str().into()), Value::Text(k.clone()), Value::Text(carrier_name.clone()), Value::Text(plan.key.clone())]).await?;
-                // Each planned record is a declaration, which always gives its row.
-                let row = derived_rows(&plan.record, &plan.title, &plan.hash).unwrap_or_default();
-                // D3: a registry entry is private, so it gets no config row. A stale row of
-                // its name makes the check below refuse the write.
-                if row.get(5) == Some(&Value::Text("native".into())) {
-                    fresh.extend(row.get(2).and_then(Value::as_text).cloned());
-                }
-                tx.execute_bound(COMPARTMENT, row.into_iter().skip(1).collect()).await?;
-                carriers.push(carrier_name);
-            }
-            for location in request.locations {
-                tx.execute_bound("INSERT INTO g_source_location(owner_id,location_id,registry_id,root_path_hex,common_dir_hex,device,inode) VALUES(?1,?2,?3,?4,?5,?6,?7)", vec![Value::Text(self.principal.owner.clone()), Value::Text(location.location_id.clone()), Value::Text(location.registry_id.clone()), Value::Text(location.root_path_hex.clone()), Value::Text(location.common_dir_hex.clone()), Value::Text(location.device.clone()), Value::Text(location.inode.clone())]).await?;
-            }
-            for default in request.defaults {
-                tx.execute_bound("INSERT INTO g_git_checkout(owner_id,git_registry_id,path) VALUES(?1,?2,?3)", vec![Value::Text(self.principal.owner.clone()), Value::Text(default.registry_id.clone()), Value::Text(default.path.clone())]).await?;
-            }
-            let mut git = BTreeSet::new();
-            for (row, _) in tx.declared_entries(&self.principal, &mut budget).await? {
-                if row.get(2) == Some(&Value::Text("git".into())) {
-                    git.insert(text(row.first())?);
-                }
-            }
-            tx.admit_locations(&self.principal, &git, super::issue_ticket::proof_row_bytes(limits.admission), &mut budget).await?;
-            let rows = bounded_rows(&mut tx, ALL_COMPARTMENTS, vec![], usize::MAX, proof_row_bytes(limits.admission), &mut budget).await?;
-            tx.check_compartment_config(&rows, &mut budget).await?;
-            tx.refuse_overlaps(&fresh, &mut budget).await?;
-            tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;
-            Ok(slots.into_iter().map(|slot| slot.unwrap_or_else(|index| RecordReference { carrier: carriers[index].clone(), payload: planned[index].hash.clone() })).collect())
+            let refs = tx
+                .store_private_records(
+                    &self.principal,
+                    &request,
+                    limits.admission,
+                    &mut budget,
+                    &mut parse,
+                    &mut sql,
+                )
+                .await?;
+            tx.check_recording_state(&self.principal, limits.admission, &mut budget)
+                .await?;
+            Ok(refs)
         }
         .await;
         let result = tx.record(result);

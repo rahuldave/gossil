@@ -3712,9 +3712,10 @@ prints a `NOTE:` line and the list, and exits 0.
 
 ### Older SQLite files and the config rows
 
-Each command refuses a SQLite file of Gossil 0.67.0 or older, which is at catalog 16 or older,
-with status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment. So
-0.67.0 and each older build refuse a SQLite file of this build by its marker. Each command also refuses the config row
+Each command refuses a SQLite file of Gossil 0.71.0 or older, which is at catalog 17 or older,
+with status 78. Gossil 0.67.0 does not read a change of the path patterns of a compartment, and
+0.71.0 does not read a change of a task. So 0.71.0 and each older build refuse a SQLite file of this
+build by its marker. Each command also refuses the config row
 `gossil-agentic-glob`, where 0.62.0 kept the agentic paths. The message names the row and the
 way to remove it.
 
@@ -3919,16 +3920,91 @@ Capture refuses each of these with exit 1, and records nothing:
   `.gossil/capture/x/f` beside `.gossil/capture/x/f/g`.
 - The bytes of a version that `gos v purge` removed, at a path whose captured version is not that one.
 
+## Start the change of a task
+
+```sh
+gos v change start task:ID [--path PATH] [--repository REPO]
+gos v change show CHANGE|task:ID [--path PATH] [--repository REPO]
+```
+
+A change is the work that closes a task. Its key is a Gest ID, 32 letters from `k` to `z`. Each change
+has one source, the history that holds its code. The source is a Git repository of the source registry,
+or the native history of the repository. A change is live for a task while it has an active
+`planned_for` link to the task.
+
+`change start task:ID` names the change of a task for the source of PATH. `ID` is the ID of the task, or
+a prefix of it that names one task, as in `gos i task show`. PATH is the current folder by default. The
+source of PATH is the registered Git worktree whose root holds PATH, the deepest one when several do.
+Otherwise it is the working copy of the current folder, when its root holds PATH and no `.git`.
+
+The location of a Git source is the registered worktree, and the location of the native history is the
+working copy. In one transaction, the command then does one of these:
+
+- With no live change of the task for that source, the command makes one. It writes a private Gest
+  artifact of the project of the task, with the title of the task, its `logical_change` declaration and
+  its `planned_for` link to the task. Then it makes the change the current change of the location.
+- With one live change, it makes that change the current change of the location, and writes no record.
+- With two or more, it writes nothing, and lists their keys with status 78.
+
+When `gos v close` removes a working copy, it also removes the current change of that working copy.
+The output of `start` names the change and its source:
+
+```text
+$ gos v change start task:nsuztslk
+made the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source native, private
+current change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+```
+
+When the task already has its one live change, the first line is `the task TASK has the change KEY,
+source SOURCE`.
+
+`change show CHANGE` prints one change. CHANGE is one of these:
+
+- a change key;
+- a prefix of a change key that names one change;
+- `task:ID`, which names the one live change of the task for the source of PATH.
+
+The output names the change, each task of an active link and the source. The last line, `points: none yet`, keeps a place
+for work that [Not yet in Gossil](tutorial.md#not-yet-in-gossil) lists. The form of the output is
+provisional:
+
+```text
+$ gos v change show task:nsuztslk
+change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+source: native
+privacy: private
+points: none yet
+```
+
+`start` and `show task:ID` check the worktree of a Git source before they use it. Its root must
+keep the device and inode that `source add` read. It must open as a Git worktree, and keep its common Git directory and the object format
+of the entry. It must also hold one anchor commit of the entry.
+
+Stock Fossil sees a change as private artifacts. They are a ticket and two attachments with their
+payloads, so a clone and a push carry none of them. `gos v verify` replays
+each record and compares the tables `g_change`, `g_change_issue` and `g_current_change` with the
+replay. `just tutorial-fossil` checks a change with the pinned Fossil.
+
+`change` refuses these, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
+| 69 | A planned subcommand of `change`, or a planned option of `show`, which this build does not have. The message names it. |
+| 74 | A PATH that does not exist, or another failure to read or write. |
+| 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
 accepts them, and each fails with status 2, as the [help section](#get-help)
 says. This build recognises the Gest commands other than `init`, `task create`, `task list` and
 `task show`, and refuses them with status 69, as the
-[issue section](#issue-commands) says. The short names above apply to initialization and the
-three delta diagnostics, the glob diagnostic, native open and close, add/rm/forget/status,
-commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info, timeline/log,
-verify, backup, lock, unlock, source, compartment, purge and capture. Rename, sync, the binding of a Git commit to a task
+[issue section](#issue-commands) says. The short names above apply to each command of
+this build. They are initialization, the three delta diagnostics, the glob diagnostic, native open and
+close, add/rm/forget/status, commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info,
+timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, the binding of a Git commit to a task
 and Gest record associations remain unsupported.
 
 ## Read recorded ancestry

@@ -121,6 +121,14 @@ pub use change_store::{
     SourceLocation,
 };
 pub(crate) use change_store::{FIXED_COMPARTMENT_NAMES, to_hex};
+/// Start the implicit change of a task, and read the changes of a repository.
+///
+/// The module is a child of this one so that it shares the owner's admission.
+#[path = "change_start.rs"]
+mod change_start;
+pub use change_start::{
+    CHECKOUT_LOCATION, ChangeEntry, ChangeQuery, ChangeSource, ChangeStart, ChangeStarted,
+};
 /// Change the path patterns of a native compartment with a ticket change.
 ///
 /// The module is a child of this one so that it shares the owner's admission.
@@ -170,14 +178,14 @@ const ROOT_PROJECTION_FLAGS: usize = 21;
 /// Finite content and parser bounds for complete supported repository admission.
 #[derive(Clone, Copy)]
 pub struct AdmissionLimits {
-    /// Envelope, reconstruction and cumulative work bounds, including catalog 17 metadata and history.
+    /// Envelope, reconstruction and cumulative work bounds, including catalog 18 metadata and history.
     pub content: Limits,
-    /// Structural parser bounds, shared across root and private manifest validation in catalog 17.
+    /// Structural parser bounds, shared across root and private manifest validation in catalog 18.
     pub parser: crate::artifact::ParseLimits,
 }
 /// What a later command checks against the admission of the open.
 ///
-/// For catalog 17, only `content_limits` is set. Each catalog 17 command checks the facts
+/// For catalog 18, only `content_limits` is set. Each catalog 18 command checks the facts
 /// that it reads in its own transaction, so it needs no snapshot. Catalog1 keeps the
 /// snapshot and the counters. Its private content operations check only the
 /// principal, so the snapshot refuses a repository that changed after the open.
@@ -188,12 +196,12 @@ struct AdmissionProof {
     total_changes: u64,
     /// Exact durable policy, checkout and supported root authority rows, for catalog1.
     authority: Vec<Vec<Vec<Value>>>,
-    /// The caller's content limits, set only for catalog 17.
+    /// The caller's content limits, set only for catalog 18.
     content_limits: Option<Limits>,
 }
 
 impl AdmissionProof {
-    /// Give the admission of a catalog 17 repository.
+    /// Give the admission of a catalog 18 repository.
     /// # Arguments
     /// * `limits` - The caller's content limits.
     /// # Returns
@@ -445,7 +453,7 @@ impl LocalOwnerRepository {
     /// * `path` - New literal native filename; keep its namespace stable through engine cleanup.
     /// * `options` - Explicit administrator, password, date, hash policy and finite limits.
     /// # Returns
-    /// An admitted owner of the canonical empty catalog 17 repository.
+    /// An admitted owner of the canonical empty catalog 18 repository.
     /// Initialization stores no file tree. [`Self::register_checkout`] can register one
     /// existing directory. Then track paths explicitly before
     /// [`Self::commit_private_tracked_files`].
@@ -514,11 +522,11 @@ impl LocalOwnerRepository {
         )
         .await
     }
-    /// Construct either the existing bound catalog1 or the unbound native catalog 17.
+    /// Construct either the existing bound catalog1 or the unbound native catalog 18.
     /// # Arguments
     /// * `path` - Exclusively created literal destination.
     /// * `options` - Canonical root fields and optional bound checkout fields.
-    /// * `native` - Implemented native settings, selecting unbound catalog 17 when present.
+    /// * `native` - Implemented native settings, selecting unbound catalog 18 when present.
     /// # Returns
     /// A complete admitted owner.
     /// # Errors
@@ -683,7 +691,7 @@ impl LocalOwnerRepository {
     ///
     /// The durable repository and owner identities are read from this file rather
     /// than accepted as caller-selected capability strings.
-    /// Supports bound catalog1 and the exact catalog 17 initialized, tracked and private recorded-history family with any number of checkout registrations, without migration.
+    /// Supports bound catalog1 and the exact catalog 18 initialized, tracked and private recorded-history family with any number of checkout registrations, without migration.
     /// A marker of an older Gossil catalog (2, or 4 to 14) is refused before any effect, with the three-line message of CAT-07 that names `path`.
     /// Catalog 15 requires the immutable shared root and exact supported registration, tracking and native history projections; unrelated local tables remain empty.
     /// # Arguments
@@ -883,7 +891,7 @@ impl LocalOwnerRepository {
     /// ```
     /// # Errors
     /// Rejects policy, hash, size, codec and limit errors, or required unresolved crosslinks.
-    /// Private writes are unsupported for the empty-root catalog 17 scope.
+    /// Private writes are unsupported for the empty-root catalog 18 scope.
     pub async fn put_private_file_content(
         &mut self,
         native_name: &str,
@@ -1021,7 +1029,7 @@ const GOSSIL_RECEIVE: &str = "INSERT INTO g_receive(rcvid,mtime) SELECT rcvid,mt
 ///
 /// Each is refused before any effect (CAT-07). Catalog 3 was never defined, so its
 /// marker is unknown, as is every marker above [`NEWEST_CATALOG`].
-const OLDER_CATALOGS: [i64; 14] = [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+const OLDER_CATALOGS: [i64; 15] = [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 /// Decode the fixed-size supported-catalog aggregate without owning raw markers.
 /// # Arguments
@@ -1068,7 +1076,7 @@ impl super::WriteTransaction<'_> {
 
     /// Capture durable authority metadata without reading any content envelope.
     /// # Returns
-    /// Owned exact durable authority rows, including catalog 17 checkout keys and native receive records.
+    /// Owned exact durable authority rows, including catalog 18 checkout keys and native receive records.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors.
     async fn authority_snapshot(&mut self) -> Result<Vec<Vec<Vec<Value>>>, StorageError> {
@@ -1115,12 +1123,12 @@ impl super::WriteTransaction<'_> {
     }
     /// Capture authority and connection counters after successful validation.
     /// # Arguments
-    /// * `limits` - Finite admission ceilings for the bounded catalog 17 authority snapshot.
+    /// * `limits` - Finite admission ceilings for the bounded catalog 18 authority snapshot.
     /// # Returns
     /// The sealed authority snapshot and current connection counters.
     /// # Errors
     /// Returns SQL execution or owned value-decoding errors while capturing authority.
-    /// For catalog 17, also rejects invalid limits, exhausted work, invalid authority
+    /// For catalog 18, also rejects invalid limits, exhausted work, invalid authority
     /// metadata, allocation failures and failed provider observations.
     async fn capture_admission(
         &mut self,
@@ -1213,7 +1221,7 @@ impl super::WriteTransaction<'_> {
         }.await;
         self.record(result)
     }
-    /// Refuse every unimplemented local/native state in the unregistered catalog 17 scope.
+    /// Refuse every unimplemented local/native state in the unregistered catalog 18 scope.
     ///
     /// The repository holds the native empty root at RID 1 and receipt 1, and any
     /// number of private issue creations. Every other row is refused.
@@ -1254,8 +1262,14 @@ impl super::WriteTransaction<'_> {
         /// Complete local and native table inventory that must be empty for catalog7 admission.
         const EMPTY_TABLES: &[(&str, &str)] = &[
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 17 that this build does not write yet.
-            ("g_change", "SELECT EXISTS(SELECT 1 FROM g_change)"),
+            // The tables of catalog 18 that this build does not write yet, and the rules of
+            // the three that `gos v change start` writes: a change, its planned_for link
+            // and the current change. The full proof replays each row; these rules see a
+            // row that names nothing.
+            (
+                "g_change",
+                "SELECT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=c.ticket_uuid AND k.gossil_kind='artifact'))",
+            ),
             (
                 "g_change_commit",
                 "SELECT EXISTS(SELECT 1 FROM g_change_commit)",
@@ -1270,7 +1284,7 @@ impl super::WriteTransaction<'_> {
             ),
             (
                 "g_change_issue",
-                "SELECT EXISTS(SELECT 1 FROM g_change_issue)",
+                "SELECT EXISTS(SELECT 1 FROM g_change_issue i WHERE i.scope_key<>'combined' OR i.role<>'planned_for' OR i.active IS NOT 1 OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=i.change_key) OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=i.issue_ticket AND k.gossil_kind='task'))",
             ),
             (
                 "g_change_landing",
@@ -1299,9 +1313,11 @@ impl super::WriteTransaction<'_> {
                 "g_checkout_compartment",
                 "SELECT EXISTS(SELECT 1 FROM g_checkout_compartment x WHERE x.line_id IS NOT NULL OR x.agentic IS NOT 0 OR typeof(x.head)<>'text' OR typeof(x.compartment_id)<>'text' OR NOT EXISTS(SELECT 1 FROM g_checkout c WHERE c.checkout_id=x.checkout_id) OR NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=x.compartment_id AND g.backend='native' AND g.declaration_payload IS NOT NULL) OR NOT EXISTS(SELECT 1 FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=x.head)) OR EXISTS(SELECT 1 FROM g_vfile v WHERE v.compartment IS NOT NULL AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=v.compartment AND g.backend='native' AND g.declaration_payload IS NOT NULL)) OR EXISTS(SELECT 1 FROM g_undo_vfile v WHERE v.compartment IS NOT NULL AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=v.compartment AND g.backend='native' AND g.declaration_payload IS NOT NULL))",
             ),
+            // The current change of a Git location or of a working copy, whose location
+            // is `checkout:` and the checkout ID.
             (
                 "g_current_change",
-                "SELECT EXISTS(SELECT 1 FROM g_current_change)",
+                "SELECT EXISTS(SELECT 1 FROM g_current_change x WHERE NOT EXISTS(SELECT 1 FROM g_local_owner o WHERE o.owner_id=x.owner_id) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=x.change_key AND c.ticket_uuid=x.change_ticket) OR NOT (EXISTS(SELECT 1 FROM g_source_location l WHERE l.owner_id=x.owner_id AND l.location_id=x.location_id) OR EXISTS(SELECT 1 FROM g_checkout k WHERE 'checkout:'||k.checkout_id=x.location_id)))",
             ),
             ("g_purged", "SELECT EXISTS(SELECT 1 FROM g_purged)"),
             (
@@ -2015,13 +2031,13 @@ mod tests {
         let cases = [
             (vec![], None),
             (vec![(Value::Integer(1), Value::Integer(1))], Some(1)),
-            (vec![(Value::Integer(1), Value::Integer(17))], Some(17)),
+            (vec![(Value::Integer(1), Value::Integer(18))], Some(18)),
             (vec![(Value::Integer(1), Value::Text("7".into()))], None),
             (vec![(Value::Integer(1), Value::Blob(b"7".to_vec()))], None),
             (vec![(Value::Integer(1), Value::Real(7.0))], None),
             (vec![(Value::Integer(1), Value::Null)], None),
             (vec![(Value::Integer(1), Value::Integer(3))], None),
-            (vec![(Value::Integer(1), Value::Integer(18))], None),
+            (vec![(Value::Integer(1), Value::Integer(19))], None),
             (vec![(Value::Integer(1), Value::Text("4".into()))], None),
             (vec![(Value::Integer(0), Value::Integer(7))], None),
             (vec![(Value::Integer(0), Value::Integer(4))], None),
@@ -3860,7 +3876,7 @@ mod tests {
     /// Catalog dispatch refuses malformed aggregate shapes without inspecting raw identities.
     #[test]
     fn catalog_scalar_decoder_accepts_only_one_supported_marker() {
-        for version in [1, 17] {
+        for version in [1, 18] {
             assert_eq!(
                 supported_catalog_from_rows(&[vec![
                     Value::Integer(1),
@@ -3872,7 +3888,7 @@ mod tests {
             );
         }
         // One marker of an older Gossil catalog is an older-catalog refusal (CAT-07).
-        for version in [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
+        for version in [2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
             let error = supported_catalog_from_rows(&[vec![
                 Value::Integer(1),
                 Value::Integer(1),
@@ -3885,13 +3901,13 @@ mod tests {
             );
             assert_eq!(
                 error.operation,
-                format!("repository is at catalog {version}, and this build needs catalog 17")
+                format!("repository is at catalog {version}, and this build needs catalog 18")
             );
             let named = error.naming_repository(Path::new("/r/old.gossil"));
             assert_eq!(
                 named.operation,
                 format!(
-                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 17.\n\
+                    "gossil: repository /r/old.gossil is at catalog {version}, and this build needs catalog 18.\n\
                      Gossil has no upgrade path before its first real release.\n\
                      Create a new repository with gos v init."
                 )
@@ -3914,7 +3930,7 @@ mod tests {
             vec![vec![
                 Value::Integer(1),
                 Value::Integer(1),
-                Value::Integer(18),
+                Value::Integer(19),
             ]],
             vec![vec![
                 Value::Integer(2),
@@ -3929,7 +3945,8 @@ mod tests {
         }
     }
 
-    /// The empty-root guard of catalog 7 refuses a row in each of the three audit tables, and a catalog with no owner.
+    /// The empty-root guard of catalog 7 refuses a row in each of the three audit tables and of the
+    /// three change tables. It also refuses a catalog with no owner.
     #[tokio::test]
     async fn empty_catalog7_guard_refuses_each_audit_table_row() {
         for (table, sql) in [
@@ -3944,6 +3961,20 @@ mod tests {
             (
                 "g_command_audit",
                 "INSERT INTO transactions VALUES('t','p',NULL,'c',NULL,'d');INSERT INTO g_local_command VALUES('c','owner','p',0,1,x'00',0,'gest_entity',NULL);INSERT INTO g_command_audit VALUES('c','t','owner')",
+            ),
+            // A change row of no artifact, a link of no change and a current change of no
+            // change and no location, with no checkout registered.
+            (
+                "g_change",
+                "INSERT INTO g_change VALUES('combined','kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk','0000000000000000000000000000000000000001','[]')",
+            ),
+            (
+                "g_change_issue",
+                "INSERT INTO g_change_issue VALUES('combined','p','kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk','r','planned_for','t','0000000000000000000000000000000000000002',1)",
+            ),
+            (
+                "g_current_change",
+                "INSERT INTO g_current_change VALUES('owner','checkout:gone','kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk','0000000000000000000000000000000000000001')",
             ),
         ] {
             let temp = tempfile::tempdir().unwrap();

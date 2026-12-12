@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 
 /// The tables that hold rows of one checkout, children first, so that each delete
 /// leaves no row that names a deleted checkout.
-const CHECKOUT_DELETES: [&str; 18] = [
+const CHECKOUT_DELETES: [&str; 19] = [
+    // The current change of the working copy (`gos v change start`), whose location is
+    // the checkout ID after the prefix `checkout:`.
+    "DELETE FROM g_current_change WHERE location_id='checkout:'||?1",
     "DELETE FROM g_vvar WHERE checkout_id=?1",
     "DELETE FROM g_vfile WHERE checkout_id=?1",
     "DELETE FROM g_vmerge WHERE checkout_id=?1",
