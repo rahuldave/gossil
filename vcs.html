@@ -409,8 +409,9 @@ entry. Then it prints the lines to add to <code>.git/info/exclude</code>, so tha
 Gossil and the working files that the compartments claim. Do not add them to <code>.gitignore</code>, which Git
 commits. The entry is private, so a stock clone does not get it. The
 <a href="cli.html#register-a-git-repository">command reference</a> gives the refusals.</p>
-<p>This build only registers the repository. A later release will bind a Git commit to a trace check-in and
-a task. In a working copy whose root holds <code>.git</code>, <code>gos v add</code> takes only the paths of the private
+<p>This build registers the repository. <code>gos v change start</code> then names the change of a task with the
+repository as its source, as the <a href="cli.html#start-the-change-of-a-task">command reference</a> says. A later release will bind a Git commit to a
+trace check-in and a task. In a working copy whose root holds <code>.git</code>, <code>gos v add</code> takes only the paths of the private
 compartments, because Git holds the code there.</p>
 </section>
 <section id="work-on-a-branch" class="level2">
