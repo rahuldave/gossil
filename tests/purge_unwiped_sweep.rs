@@ -443,15 +443,6 @@ impl Fixture {
                 ],
             ));
         }
-        std::fs::remove_dir_all(f.home.join("gone")).unwrap();
-        f.write("a.txt", "one\n");
-        ok(f.gos("root", &["v", "add", "--path", "a.txt"]));
-        ok(f.gos("root", &["v", "commit", "-m", "one"]));
-        f.write("a.txt", "two\n");
-        f.write("b.txt", "b\n");
-        ok(f.gos("root", &["i", "init"]));
-        let task = ok(f.gos("root", &["i", "task", "create", "-q", "-d", "d", "first"]));
-        f.task = String::from_utf8(task.stdout).unwrap().trim().to_owned();
         let source = f.home.join("source");
         for args in [
             &["init", "-q"][..],
@@ -475,6 +466,19 @@ impl Fixture {
                 .output()
                 .unwrap());
         }
+        // Delete the working copy `gone` only after Git made each folder of `source`, so
+        // that no folder of `source` can take the inode of `gone`. A folder that a later
+        // case makes may take it, and capture reads such a folder, since it holds no
+        // `.gossil`.
+        std::fs::remove_dir_all(f.home.join("gone")).unwrap();
+        f.write("a.txt", "one\n");
+        ok(f.gos("root", &["v", "add", "--path", "a.txt"]));
+        ok(f.gos("root", &["v", "commit", "-m", "one"]));
+        f.write("a.txt", "two\n");
+        f.write("b.txt", "b\n");
+        ok(f.gos("root", &["i", "init"]));
+        let task = ok(f.gos("root", &["i", "task", "create", "-q", "-d", "d", "first"]));
+        f.task = String::from_utf8(task.stdout).unwrap().trim().to_owned();
         f
     }
 
