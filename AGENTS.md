@@ -106,8 +106,26 @@ Read and follow @.agents/instructions/prose.md
   bind of the same commit to the same change writes nothing. `check_version` and `check_point` in
   `change_store.rs` hold the rules for the writer and for `admit_records`, which compares
   `g_change_commit` and `g_change_point` with the replay. `change show` lists the versions and the
-  points, each as `point:` and at least 10 hex digits. `bind --head` and `show --at` exit 69.
-  The snapshot, the hooks and `point:PREFIX` as a version name are not built.
+  points, each as `point:` and at least 10 hex digits. `show --at` exits 69, and `point:PREFIX` as
+  a version name is not built.
+- Change hooks: `gos v change bind --head`, `change hooks show` and `change hooks install
+  --hook post-commit` build slice 3 of step 8. `head_commit` in `src/vcs_change.rs` reads `HEAD`; an
+  unborn `HEAD` exits 78, and a detached one binds. `snapshot` first runs `add_paths` with
+  `AddOptions.compartments_only`, which walks only the start folders of the native patterns
+  (`snapshot_starts` in `tracking.rs`), never `.git`. Then it runs `commit_with_options` with
+  `CommitOptions.compartments_only`, which leaves the code out of the commit and turns the
+  preparation off. The add, the commit and the bind are three transactions. A commit that the
+  change already has gets no snapshot, so a second `bind --head` writes nothing and finishes a bind
+  that stopped after its commit. The working copy at PATH must be that of the current folder.
+  While `undo_saved` finds a saved state of undo, the snapshot records nothing, because a commit
+  clears that state.
+  `src/vcs_change/hooks.rs` holds the hook text and the install. The install writes only
+  `post-commit` in the hooks folder of the common Git directory, by descriptor, with `O_NOFOLLOW`,
+  mode 0755 and a `linkat` that never replaces an entry. It refuses `core.hooksPath` at any level,
+  a hooks folder that is a symbolic link and an existing hook with other bytes, and keeps a hook with
+  the same bytes. `source add` and `hooks install` print the lines of `.git/info/exclude` through
+  `exclude_lines` in `src/vcs_source.rs`, and Gossil never writes them. `tests/change_head_cli.rs`
+  holds the cases. The ignored oracle of `tests/vcs_change_cli.rs` checks a snapshot with stock Fossil.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
   and `task show` through `find_task` and `verify_issue`. The text output is
@@ -1176,7 +1194,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.73.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.74.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

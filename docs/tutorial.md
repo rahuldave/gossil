@@ -1175,6 +1175,50 @@ The point and the version are private, so no clone holds them or the hash of the
 output shows the point as `point:` and the first 10 digits of its hash. The
 [command reference](cli.md#bind-a-git-commit-to-a-change) gives the rules and the refusals.
 
+## Bind each commit with a Git hook
+
+A Git hook is a script that Git runs at a fixed point. `gos v change hooks install --hook post-commit`
+writes the post-commit hook of Gossil into the Git repository, and Git runs it after each `git commit`. It
+writes no other file into Git, and refuses a hook that you wrote. Then it prints again the lines for
+`.git/info/exclude`:
+
+```text
+$ gos v change hooks install --hook post-commit
+installed the post-commit hook at ~/demo/hello/.git/hooks/post-commit; each git commit in this repository now runs gos v change bind --head
+Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:
+.gossil/
+.agents/*
+.claude/*
+.jlog/*
+.agent/*
+drafts/*
+sketches/*
+```
+
+The hook runs `gos v change bind --head`. That command first commits the working files of the
+compartments, new ones included, with the comment `Snapshot at Git commit OID`. Then it binds the commit
+that `HEAD` names to the current change. So the point shows the traces of the agent as they were when
+Git recorded the code. The agent writes a new trace and commits a fix, and the hook prints what the bind
+did:
+
+```text
+$ printf 'Fixed the greeting\n' > .agents/fix.log
+$ printf 'print("Hello, world!")\n' > hello.py
+$ git -c user.name=me -c user.email=me@example.com commit -q -a -m "Fix the greeting"
+Recorded private check-in of the compartment agent: 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+User: me (from USER)
+bound the Git commit 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
+point:e4a7c2f9b1
+  version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+The hook never makes `git commit` fail. When bind refuses, the hook prints the refusal and the command
+that binds the commit later. `gos v change hooks show` prints the hook, and writes nothing. The
+[command reference](cli.md#install-the-post-commit-hook) gives the rules of the install and of the
+snapshot.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1183,7 +1227,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 18 check-ins, 3 issues, 15 tables compared
+verified: 19 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
@@ -1266,7 +1310,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 18 check-ins, 3 issues, 15 tables compared
+verified: 19 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1590,11 +1634,12 @@ The features below are planned, and this build does not have them. Look for them
   other computers.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
-- **More of the binding of a commit to a trace and a task.** `gos v change bind --commit` binds one
-  Git commit to a change. Gossil cannot yet bind the head of a Git worktree with `--head`, save a
-  snapshot of its working files, or bind a commit from a Git hook. It has no `change new`, `describe`,
-  `done` or `link`, no `change show --at`, and no `commit --change` for a change of the native history.
-  Gossil cannot yet take a point as the name of a version, as in `gos v cat -r point:PREFIX`.
+- **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
+  by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
+  Git, the change has the new commits, but no record links each old commit to its new one. It has no
+  `change new`, `describe`, `done` or `link`, no `change show --at`, and no `commit --change` for a
+  change of the native history. Gossil cannot yet take a point as the name of a version, as in
+  `gos v cat -r point:PREFIX`.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

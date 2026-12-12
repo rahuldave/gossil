@@ -1,4 +1,5 @@
-//! Start the change of a task, and show a change, with `gos v change`.
+//! Start the change of a task, bind a Git commit to it, show it, and print or install the
+//! post-commit hook, with `gos v change`.
 //!
 //! `change start task:ID [--path PATH]` names the forward change of a task (decisions 1
 //! and 2 of the compartment addressing amendment, section "The issue as the forward
@@ -15,6 +16,16 @@
 //! the commit through [`crate::git_reader`], and calls
 //! [`crate::storage::LocalOwnerRepository::bind_change`], which in one transaction writes the
 //! version and one private point. A second bind of the same commit writes nothing.
+//!
+//! `change bind --head` binds the commit that `HEAD` of the worktree names (step 8, slice 3).
+//! First it takes a snapshot. The snapshot adds the new working files that a native compartment
+//! claims. It then commits the working files of the compartments, but not those of the code,
+//! with the comment `Snapshot at Git commit OID`. The add, the commit and the bind are three
+//! transactions.
+//!
+//! `change hooks show` prints the post-commit hook, which runs `bind --head`.
+//! `change hooks install --hook post-commit` writes the hook into the common Git directory.
+//! Both go through the private module `hooks`.
 //!
 //! `change show CHANGE` prints the key, the task and the source of one change, then its
 //! versions and points, or the line `points: none yet`. CHANGE is a change key or a unique
@@ -40,8 +51,10 @@ use crate::storage::{
 };
 use std::{ffi::OsString, io::Write, path::Path, path::PathBuf};
 
+mod hooks;
+
 /// The usage of `change`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
 
 /// The prefix of an argument that names a task.
 const TASK: &str = "task:";
@@ -64,13 +77,22 @@ enum Request {
     Bind {
         /// The repository, or `None` for the repository of the current checkout.
         repository: Option<PathBuf>,
-        /// The full ID of the commit, in lowercase hex.
-        commit: String,
+        /// The commit of `--commit`, or `HEAD` of `--head`.
+        commit: Commit,
         /// A change key or a prefix of one, `task:` and a task, or `None` for the current
         /// change of the source.
         change: Option<String>,
         /// The path of the source, or `None` for the current folder.
         path: Option<PathBuf>,
+    },
+    /// Print or install the post-commit hook.
+    Hooks {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// The path of the Git worktree, or `None` for the current folder.
+        path: Option<PathBuf>,
+        /// Install the hook, rather than print it.
+        install: bool,
     },
     /// Show one change.
     Show {
@@ -81,6 +103,16 @@ enum Request {
         /// The path of the source, or `None` for the current folder.
         path: Option<PathBuf>,
     },
+}
+
+/// The commit that `bind` binds.
+#[derive(Debug, PartialEq)]
+enum Commit {
+    /// The commit of `--commit`: its full ID, in lowercase hex.
+    Id(String),
+    /// The commit that `HEAD` of the worktree names, for `--head`, after the snapshot of the
+    /// working files of the compartments.
+    Head,
 }
 
 /// Build a usage failure.
@@ -114,6 +146,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
     let mut args = args.iter();
     let verb = match args.next().and_then(|arg| arg.to_str()) {
         Some(verb @ ("start" | "show" | "bind")) => verb,
+        Some("hooks") => return hooks_request(args.as_slice()),
         Some("--help" | "-h") => return Ok(Request::Help),
         Some(other @ ("new" | "describe" | "done" | "link")) => {
             return Err(IssueFailure::new(
@@ -121,9 +154,14 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
                 format!("gossil: change {other} is not available in this build"),
             ));
         }
-        _ => return Err(usage("change needs the subcommand start, bind or show")),
+        _ => {
+            return Err(usage(
+                "change needs the subcommand start, bind, show or hooks",
+            ));
+        }
     };
     let (mut repository, mut path, mut name, mut commit) = (None, None, None, None);
+    let mut head = false;
     while let Some(arg) = args.next() {
         let text = arg
             .to_str()
@@ -142,10 +180,11 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
                 ));
             }
             "--head" if verb == "bind" => {
-                return Err(IssueFailure::new(
-                    69,
-                    "gossil: change bind --head is not available in this build; give --commit OID",
-                ));
+                if head {
+                    return Err(usage("--head is given twice"));
+                }
+                head = true;
+                continue;
             }
             _ if !text.starts_with('-') && name.is_none() => {
                 name = Some(text.to_owned());
@@ -163,7 +202,7 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         *slot = Some(PathBuf::from(value));
     }
     if verb == "bind" {
-        return bind_request(repository, commit, name, path);
+        return bind_request(repository, (commit, head), name, path);
     }
     let name = name.ok_or_else(|| {
         usage(&format!(
@@ -202,29 +241,36 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
 /// Check the arguments of `change bind`.
 /// # Arguments
 /// * `repository` - The value of `--repository`.
-/// * `commit` - The value of `--commit`.
+/// * `commit` - The value of `--commit`, and whether `--head` is given.
 /// * `change` - The positional CHANGE, if given.
 /// * `path` - The value of `--path`.
 /// # Returns
 /// The request, with the commit ID in lowercase.
 /// # Errors
-/// Refuses a missing `--commit`, a commit that is not a full ID in hex, and a CHANGE that
-/// is not a change key, a prefix of one or `task:ID`, with status 64.
+/// Refuses neither or both of `--commit` and `--head`, a commit that is not a full ID in
+/// hex, and a CHANGE that is not a change key, a prefix of one or `task:ID`, with status 64.
 fn bind_request(
     repository: Option<PathBuf>,
-    commit: Option<PathBuf>,
+    commit: (Option<PathBuf>, bool),
     change: Option<String>,
     path: Option<PathBuf>,
 ) -> Result<Request, IssueFailure> {
-    let commit = commit
-        .ok_or_else(|| usage("change bind needs --commit OID"))?
-        .to_string_lossy()
-        .to_ascii_lowercase();
-    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(usage(&format!(
-            "change bind --commit takes the full ID of a Git commit, 40 or 64 hex digits, not {commit}; git rev-parse REV gives it"
-        )));
-    }
+    let commit = match commit {
+        (Some(_), true) => return Err(usage("change bind takes --commit OID or --head, not both")),
+        (None, false) => return Err(usage("change bind needs --commit OID or --head")),
+        (None, true) => Commit::Head,
+        (Some(commit), false) => {
+            let commit = commit.to_string_lossy().to_ascii_lowercase();
+            if !matches!(commit.len(), 40 | 64)
+                || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Err(usage(&format!(
+                    "change bind --commit takes the full ID of a Git commit, 40 or 64 hex digits, not {commit}; git rev-parse REV gives it"
+                )));
+            }
+            Commit::Id(commit)
+        }
+    };
     if let Some(name) = &change {
         let task = name.strip_prefix(TASK);
         if !task.map_or_else(|| is_id(name), is_id) {
@@ -238,6 +284,70 @@ fn bind_request(
         commit,
         change,
         path,
+    })
+}
+
+/// Parse the arguments of `change hooks`.
+/// # Arguments
+/// * `args` - The arguments after `hooks`.
+/// # Returns
+/// The request.
+/// # Errors
+/// Refuses a missing or unknown subcommand, an unknown or repeated option, a missing value,
+/// an install without `--hook`, and a hook other than `post-commit`, with status 64. A hook
+/// of a later slice, `post-rewrite`, exits 69.
+fn hooks_request(args: &[OsString]) -> Result<Request, IssueFailure> {
+    let mut args = args.iter();
+    let install = match args.next().and_then(|arg| arg.to_str()) {
+        Some("show") => false,
+        Some("install") => true,
+        Some("--help" | "-h") => return Ok(Request::Help),
+        _ => return Err(usage("change hooks needs the subcommand show or install")),
+    };
+    let (mut repository, mut path, mut hook) = (None, None, None);
+    while let Some(arg) = args.next() {
+        let text = arg
+            .to_str()
+            .ok_or_else(|| usage("change arguments must be UTF-8"))?;
+        if matches!(text, "--help" | "-h") {
+            return Ok(Request::Help);
+        }
+        let slot = match text {
+            "--repository" => &mut repository,
+            "--path" => &mut path,
+            "--hook" if install => &mut hook,
+            _ => return Err(usage(&format!("unknown change hooks argument {text}"))),
+        };
+        if slot.is_some() {
+            return Err(usage(&format!("{text} is given twice")));
+        }
+        let value = args
+            .next()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| usage(&format!("{text} needs a value")))?;
+        *slot = Some(PathBuf::from(value));
+    }
+    if install {
+        match hook.as_deref().and_then(Path::to_str) {
+            Some(hooks::HOOK) => {}
+            Some("post-rewrite") => {
+                return Err(IssueFailure::new(
+                    69,
+                    "gossil: the post-rewrite hook is not available in this build",
+                ));
+            }
+            Some(other) => {
+                return Err(usage(&format!(
+                    "change hooks install takes --hook post-commit, not {other}"
+                )));
+            }
+            None => return Err(usage("change hooks install needs --hook post-commit")),
+        }
+    }
+    Ok(Request::Hooks {
+        repository,
+        path,
+        install,
     })
 }
 
@@ -517,8 +627,194 @@ struct Bound {
     bound: ChangeBound,
     /// The full ID of the commit.
     commit: String,
-    /// The warning to print on stderr, when no working copy of the repository holds PATH.
-    warning: Option<String>,
+    /// The warnings to print on stderr: no working copy of the repository holds PATH, or
+    /// the writes of the working files that the snapshot took in stopped.
+    warnings: Vec<String>,
+    /// The lines of the snapshot of `--head`, which come before the point.
+    snapshot: Vec<String>,
+}
+
+/// Refuse a PATH whose nearest `.git` entry is not the one of the registered worktree.
+///
+/// A linked worktree made with `git worktree add` inside the registered one has its own
+/// `HEAD`, and the hook of that commit passes its root as PATH. The deepest registered root
+/// still holds PATH, so `bind --head` would bind the `HEAD` of the wrong worktree.
+/// # Arguments
+/// * `path` - The canonical PATH.
+/// * `root` - The canonical root of the registered worktree, which holds PATH.
+/// # Returns
+/// Success when the nearest folder at or above PATH that holds an entry `.git` is the root.
+/// # Errors
+/// Refuses with status 78 another such folder, which is a Git worktree that is not
+/// registered, with a message to bind its commit with `--commit`.
+fn nearest_worktree(path: &Path, root: &Path) -> Result<(), IssueFailure> {
+    let nearest = path
+        .ancestors()
+        .take_while(|folder| folder.starts_with(root))
+        .find(|folder| folder.join(".git").symlink_metadata().is_ok());
+    match nearest {
+        Some(folder) if folder != root => Err(refused(format!(
+            "{} is the root of another Git worktree inside the registered worktree {}, and bind --head reads only the HEAD of a registered worktree; bind its commit with gos v change bind --commit OID",
+            folder.display(),
+            root.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Read the commit that `HEAD` of a Git worktree names.
+/// # Arguments
+/// * `root` - The root of the worktree.
+/// # Returns
+/// The full ID of the commit, in lowercase hex. A detached `HEAD` names its commit.
+/// # Errors
+/// Refuses with status 78 a `HEAD` that names a branch with no commit yet, and with status
+/// 74 each failure to read.
+fn head_commit(root: &Path) -> Result<String, IssueFailure> {
+    use crate::git_reader::{GitRepository, Head, Limits};
+    let git = GitRepository::open(root, Limits::STANDARD).map_err(read_failure)?;
+    match git.head().map_err(read_failure)? {
+        Head::Branch { tip: Some(id), .. } | Head::Detached(id) => Ok(id.to_hex()),
+        Head::Branch { name, tip: None } => Err(refused(format!(
+            "HEAD of the Git worktree at {} names the branch {} with no commit yet, so bind --head has no commit to bind",
+            root.display(),
+            String::from_utf8_lossy(&name)
+        ))),
+    }
+}
+
+/// Record the snapshot of `bind --head`: one commit of the working files of the
+/// compartments of the working copy, with the new working files that a pattern of a native
+/// compartment claims (open question v).
+///
+/// It adds those new working files in one transaction, then runs the commit engine on the
+/// compartments only, with the default user and the comment `Snapshot at Git commit OID`.
+/// The commit writes one check-in C for each compartment with a change, takes in what
+/// another working copy recorded first, and writes nothing when no compartment changed.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The working copy, as the admission gave it.
+/// * `commit` - The full ID of the Git commit.
+/// # Returns
+/// The lines that name each check-in C, each take-in and the user, and the warnings.
+/// # Errors
+/// Gives the refusals of the add and of the commit, such as two edits of one working file
+/// in a take-in. The add may have tracked new working files before a refusal of the commit.
+async fn snapshot(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    commit: &str,
+) -> Result<(Vec<String>, Vec<String>), IssueFailure> {
+    use crate::storage::{
+        AddOptions, CommitOptions, PrivateRecordingOutcome, PrivateRecordingRequest,
+    };
+    let (admission, tracking) = (
+        crate::vcs_open::limits(),
+        crate::vcs_open::tracking_limits(),
+    );
+    // A commit clears the saved state of undo, and the hook runs at each git commit, so
+    // the snapshot keeps that state and records nothing while it exists.
+    if owner
+        .undo_saved(&view.checkout_id, admission)
+        .await
+        .map_err(failure_of)?
+    {
+        return Ok((
+            vec![format!(
+                "Snapshot at Git commit {commit}: the working copy holds a saved state of gos v undo, which a commit would clear, so the snapshot records no check-in; the point names the check-ins that the working copy shows"
+            )],
+            Vec::new(),
+        ));
+    }
+    let options = AddOptions {
+        compartments_only: true,
+        ..AddOptions::default()
+    };
+    let view = owner
+        .add_paths(
+            &view.checkout_id,
+            &["."],
+            &options,
+            view,
+            admission,
+            tracking,
+        )
+        .await
+        .map_err(failure_of)?
+        .view;
+    let (actor, source) = crate::vcs_user::choose(owner, &view, None)
+        .await
+        .map_err(boxed_failure)?;
+    let tracked = owner
+        .tracked_paths(&view.checkout_id, admission, tracking)
+        .await
+        .map_err(failure_of)?;
+    let removed: std::collections::BTreeSet<String> = owner
+        .removed_paths(&view.checkout_id, admission, tracking)
+        .await
+        .map_err(failure_of)?
+        .into_iter()
+        .collect();
+    let paths: Vec<&str> = tracked
+        .iter()
+        .filter(|path| !removed.contains(*path))
+        .map(String::as_str)
+        .collect();
+    let mut lines = Vec::new();
+    let mut warnings = Vec::new();
+    // A working copy that tracks no working file has nothing to record.
+    let outcome = if tracked.is_empty() {
+        PrivateRecordingOutcome::NoChange { view: view.clone() }
+    } else {
+        let comment = format!("Snapshot at Git commit {commit}");
+        // The commit takes its date from the clock in its write transaction, so this date
+        // only fills the request, and the commit never records it.
+        let date = crate::date_option::resolve(None, false, crate::date_option::clock())
+            .unwrap_or_default();
+        let request = PrivateRecordingRequest {
+            clock: Some(crate::storage::ClockDate {
+                allow_future: false,
+            }),
+            hash_every_file: false,
+            expected: &view,
+            paths: &paths,
+            actor: actor.as_bytes(),
+            comment: comment.as_bytes(),
+            date: date.as_bytes(),
+        };
+        let options = CommitOptions {
+            compartments_only: true,
+            ..CommitOptions::default()
+        };
+        owner
+            .commit_with_options(&view.checkout_id, request, options, admission, tracking)
+            .await
+            .map_err(failure_of)?
+    };
+    match outcome {
+        PrivateRecordingOutcome::Compartments {
+            compartments,
+            taken,
+            stopped,
+            ..
+        }
+        | PrivateRecordingOutcome::Recorded {
+            compartments,
+            taken,
+            stopped,
+            ..
+        } => {
+            lines.extend(crate::vcs_recording::compartment_lines(&compartments, false));
+            lines.extend(crate::vcs_recording::taken_lines(&taken, false));
+            warnings.extend(stopped.as_deref().map(crate::vcs_recording::stopped_warning));
+        }
+        PrivateRecordingOutcome::NoChange { .. } => lines.push(format!(
+            "Snapshot at Git commit {commit}: no working file of a compartment changed, so it records no check-in"
+        )),
+    }
+    let note = crate::vcs_user::note(&actor, source.as_ref());
+    lines.extend(Some(note).filter(|note| !note.is_empty()));
+    Ok((lines, warnings))
 }
 
 /// Read one commit of the Git worktree of a source, with its parents.
@@ -694,22 +990,30 @@ async fn bind_target(
     Ok(entry)
 }
 
-/// Bind one Git commit to a change in one transaction.
+/// Bind one Git commit to a change in one transaction, after the snapshot of `--head`.
+///
+/// With `--head` the command first records the snapshot of the working copy at PATH, in
+/// transactions of its own, then writes the version and the point. A stop between the two
+/// leaves the check-ins C of the snapshot and no point, and the next `bind --head` of the
+/// same commit finds no change, records no check-in and writes the point. A commit that the
+/// change already has gets no snapshot, so a second bind writes nothing.
 /// # Arguments
 /// * `repository` - The repository.
 /// * `checkout` - The checkout of the current folder.
-/// * `commit` - The full ID of the commit.
+/// * `commit` - The commit of `--commit`, or `HEAD` of `--head`.
 /// * `change` - CHANGE as given, or `None` for the current change.
 /// * `path` - The path of the source.
 /// # Returns
 /// What the command did.
 /// # Errors
-/// Refuses with status 78 a PATH in the native history, and gives the refusals of
-/// [`find_source`], [`read_commit`], [`bind_target`], [`working_copy`] and the write.
+/// Refuses with status 78 a PATH in the native history, and for `--head` a working copy at
+/// PATH that is not the working copy of the current folder. Gives the refusals of
+/// [`find_source`], [`head_commit`], [`read_commit`], [`bind_target`], [`working_copy`],
+/// [`snapshot`] and the write.
 async fn bind(
     repository: PathBuf,
     checkout: String,
-    commit: &str,
+    commit: &Commit,
     change: Option<&str>,
     path: Option<&Path>,
 ) -> Result<Bound, IssueFailure> {
@@ -728,15 +1032,44 @@ async fn bind(
             found.path.display()
         )));
     };
+    let head = commit;
+    let commit = match head {
+        Commit::Id(commit) => commit.clone(),
+        Commit::Head => {
+            nearest_worktree(&found.path, root)?;
+            head_commit(root)?
+        }
+    };
+    let commit = commit.as_str();
     let (algorithm, parents) = read_commit(root, commit)?;
     let entry = bind_target(&mut owner, change, &found, registry_id).await?;
     let working = working_copy(&mut owner, &repository, &found.path).await?;
-    let warning = working.is_none().then(|| {
-        format!(
-            "gossil: warning: no working copy of this repository holds {}, so the point names no check-in of a compartment",
-            found.path.display()
-        )
-    });
+    let mut warnings: Vec<String> = working
+        .is_none()
+        .then(|| {
+            format!(
+                "gossil: warning: no working copy of this repository holds {}, so the point names no check-in of a compartment",
+                found.path.display()
+            )
+        })
+        .into_iter()
+        .collect();
+    let mut lines = Vec::new();
+    if let (Commit::Head, Some(held)) = (head, &working) {
+        // The snapshot writes through the admission of the current folder, so it must be
+        // the working copy at PATH.
+        if held.checkout_id != view.checkout_id {
+            return Err(refused(format!(
+                "bind --head records a snapshot of the working copy at {}, which is not the working copy of the current folder; run it in {}",
+                held.root, held.root
+            )));
+        }
+        if !entry.versions.iter().any(|known| known == commit) {
+            let (snap, stopped) = snapshot(&mut owner, &view, commit).await?;
+            lines = snap;
+            warnings.extend(stopped);
+        }
+    }
     let login = crate::product::issue::login()?;
     let now = crate::product::issue::creation("change bind")?;
     let relation = crate::gest_model::primitives::Id::new().to_string();
@@ -757,11 +1090,84 @@ async fn bind(
         )
         .await
         .map_err(failure_of)?;
+    // A bind that writes nothing warns of nothing; the warnings of the snapshot stand.
+    if !bound.written && working.is_none() {
+        warnings.clear();
+    }
     Ok(Bound {
-        warning: warning.filter(|_| bound.written),
+        warnings,
         bound,
         commit: commit.to_owned(),
+        snapshot: lines,
     })
+}
+
+/// Print the post-commit hook of the Git worktree of PATH, or install it.
+///
+/// `show` prints the hook and writes nothing. `install` writes the hook file of the common
+/// Git directory, then prints where it is and the lines for `.git/info/exclude` (decision
+/// 15), which the user adds.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `path` - The path of the Git worktree, or `None` for the current folder.
+/// * `install` - Install the hook, rather than print it.
+/// # Returns
+/// The text to print.
+/// # Errors
+/// Refuses with status 78 a PATH that is in no registered Git worktree, and gives the
+/// refusals of [`find_source`] and [`hooks::install`].
+async fn hooks(
+    repository: PathBuf,
+    checkout: String,
+    path: Option<&Path>,
+    install: bool,
+) -> Result<String, IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing_read(repository.clone(), checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let limits = crate::vcs_open::limits();
+    let entries = owner.source_entries(limits).await.map_err(failure_of)?;
+    let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
+    let Some(root) = &found.root else {
+        return Err(refused(format!(
+            "{} is in no registered Git worktree, so it has no Git hook; register the worktree with gos v source add --backend git --path PATH",
+            found.path.display()
+        )));
+    };
+    // Git runs the hook in the root of the worktree, and bind --head finds its working
+    // copy from that folder, so a working copy of this repository must hold the root.
+    if working_copy(&mut owner, &repository, root).await?.is_none() {
+        return Err(refused(format!(
+            "no working copy of this repository holds the root {} of the Git worktree, and Git runs the hook there, so bind --head would find no working copy; open a working copy at that root with gos v open --root",
+            root.display()
+        )));
+    }
+    let words = hooks::repository_words(&repository)?;
+    if !install {
+        return Ok(hooks::hook_text(&words));
+    }
+    let git = crate::git_reader::GitRepository::open(root, crate::git_reader::Limits::STANDARD)
+        .map_err(read_failure)?;
+    let patterns = owner.claimed_patterns(limits).await.map_err(failure_of)?;
+    let first = match hooks::install(
+        &git,
+        &words,
+        &crate::git_reader::HookConfigEnv::from_process(),
+    )? {
+        hooks::Installed::Written(path) => format!(
+            "installed the post-commit hook at {}; each git commit in this repository now runs gos v change bind --head\n",
+            path.display()
+        ),
+        hooks::Installed::Same(path) => format!(
+            "the post-commit hook at {} is the hook of Gossil already; nothing to write\n",
+            path.display()
+        ),
+    };
+    Ok(format!(
+        "{first}{}",
+        crate::vcs_source::exclude_lines(&patterns)
+    ))
 }
 
 /// Read the changes that CHANGE names.
@@ -892,7 +1298,12 @@ fn bound_text(done: &Bound) -> String {
             done.bound.change, done.commit
         )
     };
-    format!("{first}{}", point_text(&done.bound.point, ""))
+    let mut text = String::new();
+    for line in &done.snapshot {
+        text.push_str(line);
+        text.push('\n');
+    }
+    format!("{text}{first}{}", point_text(&done.bound.point, ""))
 }
 
 /// Give the refusal of two or more changes.
@@ -1032,10 +1443,29 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 },
                 locked,
             ))?;
-            if let Some(warning) = &done.warning {
+            for warning in &done.warnings {
                 eprintln!("{warning}");
             }
             Ok(bound_text(&done))
+        }
+        Request::Hooks {
+            repository,
+            path,
+            install,
+        } => {
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            runtime.block_on(crate::vcs_open::retry_locked(
+                || {
+                    hooks(
+                        repository.clone(),
+                        checkout.clone(),
+                        path.as_deref(),
+                        install,
+                    )
+                },
+                locked,
+            ))
         }
         Request::Show {
             repository,
@@ -1130,7 +1560,17 @@ mod tests {
             (vec!["bind", "--commit", &"a".repeat(41)], 64),
             (vec!["bind", "--commit", &"a".repeat(40), "ABC"], 64),
             (vec!["bind", "--commit", &"a".repeat(40), "task:"], 64),
-            (vec!["bind", "--head"], 69),
+            (vec!["bind", "--head", "--head"], 64),
+            (vec!["bind", "--head", "--commit", &"a".repeat(40)], 64),
+            (vec!["hooks"], 64),
+            (vec!["hooks", "frob"], 64),
+            (vec!["hooks", "show", "--frob"], 64),
+            (vec!["hooks", "show", "--path"], 64),
+            (vec!["hooks", "show", "--path", "a", "--path", "b"], 64),
+            (vec!["hooks", "show", "--hook", "post-commit"], 64),
+            (vec!["hooks", "install"], 64),
+            (vec!["hooks", "install", "--hook", "pre-commit"], 64),
+            (vec!["hooks", "install", "--hook", "post-rewrite"], 69),
             (vec!["bind", "--commit", &"a".repeat(40), "--at", "x"], 64),
             (vec!["done"], 69),
             (vec!["start"], 64),
@@ -1160,7 +1600,7 @@ mod tests {
             request(&args(&["bind", "--commit", &upper, "--path", "web"])).unwrap(),
             Request::Bind {
                 repository: None,
-                commit: "ab".repeat(20),
+                commit: Commit::Id("ab".repeat(20)),
                 change: None,
                 path: Some(PathBuf::from("web")),
             }
@@ -1171,12 +1611,60 @@ mod tests {
                 request(&args(&["bind", change, "--commit", &long])).unwrap(),
                 Request::Bind {
                     repository: None,
-                    commit: long.clone(),
+                    commit: Commit::Id(long.clone()),
                     change: Some(change.into()),
                     path: None,
                 }
             );
         }
+    }
+
+    /// Bind takes `--head` in place of `--commit`, and hooks take `show` and `install`.
+    #[test]
+    fn change_parses_bind_head_and_hooks() {
+        assert_eq!(
+            request(&args(&["bind", "--head", "--path", "web", "task:kkq"])).unwrap(),
+            Request::Bind {
+                repository: None,
+                commit: Commit::Head,
+                change: Some("task:kkq".into()),
+                path: Some(PathBuf::from("web")),
+            }
+        );
+        assert_eq!(
+            request(&args(&["hooks", "show", "--repository", "r"])).unwrap(),
+            Request::Hooks {
+                repository: Some(PathBuf::from("r")),
+                path: None,
+                install: false,
+            }
+        );
+        assert_eq!(
+            request(&args(&[
+                "hooks",
+                "install",
+                "--hook",
+                "post-commit",
+                "--path",
+                "w"
+            ]))
+            .unwrap(),
+            Request::Hooks {
+                repository: None,
+                path: Some(PathBuf::from("w")),
+                install: true,
+            }
+        );
+        for help in [&["hooks", "-h"][..], &["hooks", "show", "--help"][..]] {
+            assert_eq!(request(&args(help)).unwrap(), Request::Help);
+        }
+        use std::os::unix::ffi::OsStringExt;
+        let bad = vec![
+            OsString::from("hooks"),
+            OsString::from("show"),
+            OsString::from_vec(vec![0xff]),
+        ];
+        assert_eq!(request(&bad).unwrap_err().status, 64);
     }
 
     /// Bind prints the point that it wrote or found, with each member below its address.
@@ -1203,7 +1691,8 @@ mod tests {
                 point: point.clone(),
             },
             commit: "ab".into(),
-            warning: None,
+            warnings: Vec::new(),
+            snapshot: Vec::new(),
         };
         let members = "point:f4f4f4f4f4\n  version git ab\n  checkin agent cd\n  task mmmm\n";
         assert_eq!(
@@ -1215,6 +1704,8 @@ mod tests {
             bound_text(&done),
             format!("the change kkkq already has the Git commit ab; nothing to write\n{members}")
         );
+        done.snapshot = vec!["one".into(), "two".into()];
+        assert!(bound_text(&done).starts_with("one\ntwo\nthe change kkkq"));
         let entry = ChangeEntry {
             key: "kkkq".into(),
             ticket: "ab".into(),

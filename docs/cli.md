@@ -3995,7 +3995,7 @@ replay. `just tutorial-fossil` checks a change with the pinned Fossil.
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
-| 69 | A planned subcommand of `change`, such as `done`, or a planned option, such as `bind --head` or `show --at`, which this build does not have. The message names it. |
+| 69 | A planned subcommand of `change`, such as `done`, or a planned option, such as `show --at`, which this build does not have. The message names it. |
 | 74 | A PATH that does not exist, or another failure to read or write. |
 | 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
 
@@ -4068,10 +4068,146 @@ Fossil, after a rebuild, in both clone forms and after a push.
 
 | Status | Case |
 | ------ | ---- |
-| 64 | A usage error. No `--commit`, an OID that is not 40 or 64 hex digits, or a prefix of an ID. An OID whose length differs from that of the IDs of the Git repository. A CHANGE that is not letters from `k` to `z`. |
-| 69 | `--head`, which this build does not have. |
+| 64 | A usage error. Neither `--commit` nor `--head`, or both. An OID that is not 40 or 64 hex digits, or a prefix of an ID. An OID whose length differs from that of the IDs of the Git repository. A CHANGE that is not letters from `k` to `z`. |
 | 74 | A PATH that does not exist, a Git repository that cannot be read, or another failure to read or write. |
 | 78 | A PATH that no registered Git worktree holds, or that is in a working copy and no Git worktree. A Git worktree that is no longer the folder that `source add` read. An OID that names no object of the Git repository, or an object that is not a commit. No current change and no CHANGE. A CHANGE that names no change, or two or more. A change of another source. A `.gossil` folder at or above PATH that the admission of a command run there refuses. |
+
+## Bind HEAD after a snapshot of the compartments
+
+```sh
+gos v change bind --head [--path PATH] [CHANGE|task:ID] [--repository REPO]
+```
+
+`change bind --head` binds the commit that `HEAD` of the Git worktree at PATH names. The post-commit
+hook runs it after each `git commit`. A detached `HEAD` names its commit. Before the bind, the command
+records a snapshot of the working copy at PATH. The point then shows the working files of the
+compartments as they were at the commit. The snapshot has two steps:
+
+1. It adds each new working file that a pattern of a native compartment claims. It walks the top folder
+   that each pattern names, such as `.agents` for `.agents/*`, and takes the path of a pattern with no
+   `/` and no wildcard, such as `.notes.md`. For each other pattern it walks the root. The walk follows
+   the rules of `add`, such as `ignore-glob` and `dotfiles`, so the walk of the root skips each name
+   that starts with a dot, as `gos v add --path .` does. It never enters the `.git` of the root. A
+   folder `.git` below it follows `ignore-glob`, which skips it unless you change the setting. The
+   walk of a top folder skips a folder whose name differs from the pattern only in letter case. The
+   walk of the root, for another pattern, takes such a folder. Add with `gos v add` each working file
+   that the walk skips.
+2. It commits the working files of the compartments, and not those of the code. The commit has the
+   default user and the comment `Snapshot at Git commit OID`. It writes one check-in C for each
+   compartment with a change, and takes in first what another working copy recorded, as `commit`
+   does.
+
+When no working file of a compartment changed, the snapshot records no check-in. The point then names
+the C that the working copy shows of each compartment. After the snapshot, the command writes the
+version and the point, as `--commit` does:
+
+```text
+$ gos v change bind --head
+Recorded private check-in of the compartment agent: c57821d77baddb1f1d0742fdeeeb229a0d2909c0963a57da46293b0baaee7223
+User: tester (from GOSSIL_USER)
+bound the Git commit 216a019891cbcc2ea2a27f346a7a82f4db697276 to the change yuvnuuzqrwkxmmtvvsxxzmsznpussmmp, private
+point:06cbbd6dd4
+  version git 216a019891cbcc2ea2a27f346a7a82f4db697276
+  checkin agent c57821d77baddb1f1d0742fdeeeb229a0d2909c0963a57da46293b0baaee7223
+  task mmnopsuuronuktytutqttttylmspwvkp
+```
+
+The add, the commit and the bind are three transactions. A stop after the add leaves the new working
+files tracked, as `gos v add` does. A stop after the commit leaves the C and no point. Run `bind --head`
+again for the same commit. It finds no change of a compartment, records no check-in, and writes the
+point that names that C. A commit that the change already has gets no snapshot, so a second bind writes
+nothing, even after an edit.
+
+A commit clears the saved state of `gos v undo`, as `fossil commit` does. So while the working copy holds
+such a state, after `revert` or `update`, the snapshot adds nothing and records no check-in. The point
+then names the check-ins that the working copy shows, and `gos v undo` still works.
+
+The snapshot also adds again a working file of a compartment that `gos v rm` removed, while the
+working file stays in its folder. To stop tracking such a working file, delete it after `gos v rm`.
+
+The snapshot writes through the working copy of the current folder, so the working copy at PATH must be
+that one. PATH must also be in the registered Git worktree itself. A linked worktree that `git worktree
+add` made inside it has its own `HEAD`, so `bind --head` refuses its PATH, and `--commit` binds its
+commit. With no `.gossil` folder at PATH, the command records no snapshot, and the point names no
+check-in, with a warning.
+
+A take-in that finds two edits of one working file stops the snapshot with the refusal of `commit`
+and status 74, and the command writes no point. The new working files that the
+snapshot added before the refusal stay tracked. A tracked working file of a compartment that is
+missing from its folder stops each snapshot in the same way, until `gos v rm` removes it.
+
+`--head` refuses these too:
+
+| Status | Case |
+| ------ | ---- |
+| 74 | A take-in of the snapshot that finds two edits of one working file, and each other refusal of `commit`. The snapshot keeps the new working files that it added, and writes no check-in and no point. |
+| 78 | A `HEAD` that names a branch with no commit yet. A working copy at PATH that is not the working copy of the current folder. A PATH in another Git worktree inside the registered one. Each of these writes nothing. |
+
+## Install the post-commit hook
+
+```sh
+gos v change hooks show [--path PATH] [--repository REPO]
+gos v change hooks install --hook post-commit [--path PATH] [--repository REPO]
+```
+
+A Git hook is a script that Git runs at a fixed point. Git runs the post-commit hook after `git commit`,
+`git commit --amend` and each commit that `git rebase` writes. The hook of Gossil runs `gos v change
+bind --head`, so each of these commits is bound to the current change of its worktree. Git runs no
+post-commit hook for a merge commit that `git merge` itself writes, so bind such a commit with
+`--commit`. PATH must be in a registered Git worktree, and it is the current folder by default. Git runs
+the hook in the root of the worktree, so a working copy of the repository must hold that root.
+
+`hooks show` prints the hook and writes nothing:
+
+```sh
+#!/bin/sh
+# The post-commit hook of Gossil, from gos v change hooks install.
+# It binds the new commit to the current change of this worktree, after a
+# snapshot of the working files of the compartments. It never makes git commit
+# fail: it prints what Gossil says, and exits 0.
+# To record files from outside the worktree at each commit, such as the transcripts
+# of an agent, fill in PATH and NAME and remove the # at the start of the next line.
+# gos v capture --from PATH --as NAME --repository '/home/me/.local/share/gossil/proj.gossil' </dev/null
+gos v change bind --head --repository '/home/me/.local/share/gossil/proj.gossil' --path "$(git rev-parse --show-toplevel)" </dev/null \
+  || echo "gossil: change bind --head failed; bind this commit later with gos v change bind --commit $(git rev-parse HEAD)" >&2
+exit 0
+```
+
+The hook names the SQLite file by its absolute path, so print and place the hook again after the SQLite
+file moves. It runs `gos` from the `PATH` that Git has. A refusal of bind, or a missing `gos`, leaves
+the commit unbound, and the hook prints how to bind it later. The hook always exits 0, so it never makes
+`git commit` fail. When another command holds the write lock of the SQLite file, each of the three
+writes of bind waits up to 15 seconds for it, and bind then runs once more. So `git commit` can take a
+minute or more longer while another command writes.
+
+`hooks install --hook post-commit` writes the hook as `post-commit` in the hooks folder of the common
+Git directory. Each worktree of the Git repository runs that hook. The hook is the one file that
+Gossil writes below a Git directory. It writes no object, ref, index or configuration of Git. The
+install has these rules:
+
+- It makes a missing hooks folder with mode 0755 less the umask, as Git does, and refuses a hooks
+  folder that is a symbolic link.
+- It writes the hook with mode 0755 to a temporary name in the hooks folder. A link that never replaces
+  an entry then gives it the name `post-commit`, and the temporary name is removed.
+- It keeps a hook with the same bytes, and writes nothing.
+- It refuses an existing `post-commit` with other bytes, a `post-commit` with the same bytes that no one
+  may execute, which Git does not run, or a symbolic link of that name. It prints the lines to add to
+  it. Remove the entry and run the install again to get the hook of Gossil.
+- It refuses when `core.hooksPath` is set at any level of the configuration, or when a configuration
+  file has an include that may set it. Git then runs the hooks of another folder, so the install prints
+  the hook for you to place there.
+
+After the write, the install prints the lines that you add to `.git/info/exclude`, as `gos v source
+add` does. Gossil never writes them.
+
+`hooks` refuses these, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error, such as no `--hook` for `install`, or a hook other than `post-commit`. |
+| 69 | `--hook post-rewrite`, which this build does not have. |
+| 74 | A Git directory or a hooks folder that cannot be read or written. |
+| 78 | A PATH in no registered Git worktree. A root of the worktree that no working copy of the repository holds. A `core.hooksPath` that is or may be set. A hooks folder that is a symbolic link. A `post-commit` with other bytes, or with no mode to execute. |
 
 ## Planned commands
 
@@ -4082,8 +4218,8 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to each command of
 this build. They are initialization, the three delta diagnostics, the glob diagnostic, native open and
 close, add/rm/forget/status, commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info,
-timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, `change bind --head`
-and the other Gest record associations remain unsupported.
+timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync, `change show --at`,
+the post-rewrite hook and the other Gest record associations remain unsupported.
 
 ## Read recorded ancestry
 

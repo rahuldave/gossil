@@ -60,6 +60,13 @@ pub struct AddOptions {
     /// Patterns in place of the setting `clean-glob`, as `--clean` gives them.
     /// `None` uses the setting.
     pub clean: Option<String>,
+    /// Track only the new working files that a native compartment claims, for the
+    /// snapshot of `gos v change bind --head`. The add then ignores the named paths. It
+    /// walks the top folder that each pattern of a native compartment names, takes the path
+    /// of a pattern with no `/` and no wildcard, and walks the root for each other
+    /// pattern. It leaves out each other path and every path below `.git`. Over a Git
+    /// worktree it refuses no path.
+    pub compartments_only: bool,
 }
 
 /// An entry that the walk of a directory left out, with the reason to tell the user.
@@ -346,10 +353,20 @@ impl LocalOwnerRepository {
             // The paths that the compartments claim go on no code branch. A compartment
             // whose patterns cannot be read stops the add.
             let claims = tx.path_claims(&mut budget).await?;
+            // The snapshot of `bind --head` names the root, and walks the folders that the
+            // patterns of the native compartments name.
+            let starts = if options.compartments_only {
+                snapshot_starts(&claims, &pass)
+            } else {
+                Vec::new()
+            };
+            let paths: Vec<&str> = if options.compartments_only { starts.iter().map(String::as_str).collect() } else { paths.to_vec() };
+            let paths = paths.as_slice();
             // Over a Git worktree, Git holds the code, and Gossil tracks only the paths of
             // the native compartments (decision 9). So add refuses, before any write, each
-            // named path that no native compartment claims.
-            if pass.git_worktree()? {
+            // named path that no native compartment claims. The snapshot leaves each such
+            // path out instead.
+            if pass.git_worktree()? && !options.compartments_only {
                 for path in paths {
                     let folder = *path != CHECKOUT_ROOT && matches!(pass.is_directory(path), Ok(true));
                     let native = *path != CHECKOUT_ROOT && claims.named(path, folder).map_err(StorageError::state)?.is_some_and(|claim| claim.id.is_some());
@@ -374,7 +391,7 @@ impl LocalOwnerRepository {
             // the head only for a walk of `.`.
             let mut head_folders = BTreeSet::new();
             let mut first = false;
-            if *private == 0 && paths.contains(&CHECKOUT_ROOT) {
+            if *private == 0 && paths.contains(&CHECKOUT_ROOT) && !options.compartments_only {
                 let mut parse = super::ParseWork::new(limits.parser)?;
                 let (_, _, bytes) = tx.recorded_content(&self.principal, &before.head, &mut budget).await?;
                 let manifest = super::recorded_history::parse_owned_recording_budgeted(&mut tx, bytes, &mut parse, &mut budget).await?;
@@ -407,7 +424,7 @@ impl LocalOwnerRepository {
                 // A tracked path stays tracked when a later pattern claims it, and its add
                 // changes nothing (decision 4). A path that a native compartment claims is
                 // tracked for that compartment.
-                if *path != CHECKOUT_ROOT && !known.contains(path)
+                if *path != CHECKOUT_ROOT && !known.contains(path) && !options.compartments_only
                     && let Some(claim) = claims.named(path, directory).map_err(StorageError::state)?
                     && claim.id.is_none()
                 {
@@ -453,6 +470,11 @@ impl LocalOwnerRepository {
                         // A working file of a compartment goes on the branch of its
                         // compartment, so the rule of the shared branch does not hold it.
                         let owned = claims.named(&path, false).map_err(StorageError::state)?.is_some_and(|claim| claim.id.is_some());
+                        // The snapshot takes only the working files of the compartments, and
+                        // never a path below `.git`.
+                        if options.compartments_only && (!owned || below_git(&path)) {
+                            continue;
+                        }
                         if root_walk && limited && !owned {
                             match path.split_once('/') {
                                 Some((top, _)) if folders.contains(top) => {}
@@ -1307,6 +1329,54 @@ fn claimed_refusal(path: &str, claim: crate::compartment_paths::Claim<'_>) -> St
         super::path_roles::owner_words(claim),
         super::path_roles::next_words(claim)
     )
+}
+
+/// Give the folders that the snapshot of `bind --head` walks.
+///
+/// A pattern of a native compartment whose first part holds no wildcard and is followed by
+/// `/` names that top folder, such as `.agents` for `.agents/*`. A pattern with no `/` and no
+/// wildcard names its own path, such as `.notes.md`. Each other pattern needs the walk of
+/// the root, which skips names that begin with `.`, as `add .` does. A name that differs
+/// from the pattern only in letter case is not walked, and `.git` never is.
+/// # Arguments
+/// * `claims` - The claims of the compartments.
+/// * `pass` - The pass of the add, which holds the root.
+/// # Returns
+/// Each folder that exists as a folder, each path of a pattern that exists as a regular
+/// file or a folder, and `.` for the root, each once and in order.
+fn snapshot_starts(
+    claims: &crate::compartment_paths::Claims,
+    pass: &capture::Pass<'_>,
+) -> Vec<String> {
+    let mut starts = BTreeSet::new();
+    for pattern in claims.native_patterns() {
+        let wild = |part: &str| part.is_empty() || part.contains(['*', '?', '[', '\\']);
+        let (start, folder) = match pattern.split_once('/') {
+            Some((top, _)) if !wild(top) => (top, true),
+            None if !wild(pattern) => (pattern, false),
+            _ => (CHECKOUT_ROOT, true),
+        };
+        let found = if folder {
+            pass.is_directory(start)
+        } else {
+            pass.is_file_or_directory(start)
+        };
+        if start == CHECKOUT_ROOT || (!below_git(start) && matches!(found, Ok(true))) {
+            starts.insert(start.to_owned());
+        }
+    }
+    starts.into_iter().collect()
+}
+
+/// Say whether a path is `.git` or below it, in any letter case.
+/// # Arguments
+/// * `path` - A path from the root of the working copy.
+/// # Returns
+/// True for `.git` and each path below it.
+fn below_git(path: &str) -> bool {
+    path.split('/')
+        .next()
+        .is_some_and(|top| top.eq_ignore_ascii_case(".git"))
 }
 
 /// Refuse an add in a working copy whose root holds `.git`.

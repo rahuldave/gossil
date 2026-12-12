@@ -10,8 +10,11 @@ three keys of the configuration. The section
 the module from writing.
 
 `gos v source add` uses the module to find the object format and the
-[anchor commits](#anchor-commits) of a Git worktree that it registers. The bind
-command and the hooks are separate work.
+[anchor commits](#anchor-commits) of a Git worktree that it registers.
+`gos v change bind` uses it to read a commit and `HEAD`. `gos v change hooks
+install` uses it to find the common Git directory and to check `core.hooksPath`.
+The install then writes the hook file itself, outside this module, so the module
+still has no write path.
 
 ## Open a worktree
 

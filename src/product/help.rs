@@ -188,7 +188,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["change"],
         usage: crate::vcs_change::USAGE,
-        summary: "Start the private change of a task for the source of a path and make it the current change, bind a Git commit to a change with a private point, or show a change with its versions and points",
+        summary: "Start the private change of a task for the source of a path and make it the current change, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, show a change with its versions and points, or print or install the post-commit hook",
         own_help: false,
     },
     VcsCommand {

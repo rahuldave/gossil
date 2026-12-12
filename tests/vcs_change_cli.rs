@@ -487,14 +487,18 @@ fn change_refuses_each_bad_request() {
     let outside = home.join("outside");
     std::fs::create_dir(&outside).unwrap();
     for (args, status, words) in [
-        (vec!["v", "change"], 64, "start, bind or show"),
+        (vec!["v", "change"], 64, "start, bind, show or hooks"),
         (vec!["v", "change", "start", "kkk"], 64, "takes task:ID"),
         (
             vec!["v", "change", "bind", "x"],
             64,
             "change bind needs --commit OID",
         ),
-        (vec!["v", "change", "bind", "--head"], 69, "not available"),
+        (
+            vec!["v", "change", "bind", "--head", "--head"],
+            64,
+            "--head is given twice",
+        ),
         (vec!["v", "change", "done"], 69, "not available"),
         (
             vec!["v", "change", "show", "kkk", "--at", "p"],
@@ -1412,7 +1416,8 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
 /// check passes, a rebuild of a copy keeps the change private, and neither clone form,
 /// `FILE` or `file://`, nor a push holds the change key, its ticket, its declaration, its
 /// link, the title of its task, the version, the point, the Git commit or the check-in C
-/// that the point names.
+/// that the point names. The same holds for a bind of `HEAD` and the check-in C of its
+/// snapshot, with an edit and a new working file of the compartment.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
@@ -1465,6 +1470,15 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
     let oid = commit_file(&home, &web, "b.txt");
     let bound = gos_in(&home, &web, &["v", "change", "bind", "--commit", &oid]);
     assert!(bound.contains("  checkin agent "), "{bound}");
+    // A bind of HEAD, after a snapshot of an edit and of a new working file of agent.
+    std::fs::write(web.join(".agents/plan.md"), "zqsnapxv of the agent\n").unwrap();
+    std::fs::write(web.join(".agents/new.md"), "zqnewxv\n").unwrap();
+    let head_oid = commit_file(&home, &web, "c.txt");
+    let snapped = gos_in(&home, &web, &["v", "change", "bind", "--head"]);
+    assert!(
+        snapped.starts_with("Recorded private check-in of the compartment agent: "),
+        "{snapped}"
+    );
     let rows = fossil(
         &home,
         &[
@@ -1475,12 +1489,16 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 15, "{rows}");
+    assert_eq!(secrets.len(), 20, "{rows}");
     secrets.extend([
         key,
         git_key,
         task,
         oid,
+        head_oid,
+        "zqsnapxv".to_owned(),
+        "zqnewxv".to_owned(),
+        "Snapshot at Git commit".to_owned(),
         "zqtaskxv parser".to_owned(),
         "zqplanxv".to_owned(),
         "zqcommentxv".to_owned(),

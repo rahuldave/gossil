@@ -129,12 +129,14 @@ impl LocalOwnerRepository {
     /// compartment come first, then the default patterns that no compartment holds.
     ///
     /// The read runs the checks of every command first, in one read transaction, and
-    /// changes nothing. `gos v source add` prints the patterns as lines of
-    /// `.git/info/exclude`.
+    /// changes nothing. `gos v source add` and `gos v change hooks install` print the
+    /// patterns as lines of `.git/info/exclude`.
     /// # Arguments
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// The patterns.
+    /// The patterns of each native compartment in the order of the names, then each
+    /// default pattern that no compartment holds. The IDs of the compartments are random,
+    /// so the order of the names keeps the output the same in each run.
     /// # Errors
     /// Gives each refusal of the admission and of `WriteTransaction::path_claims`.
     /// # Examples
@@ -157,7 +159,9 @@ impl LocalOwnerRepository {
                 .await?;
             tx.check_recording_state(&self.principal, limits, &mut budget)
                 .await?;
-            let claims = tx.path_claims(&mut budget).await?;
+            let mut lists = tx.native_claims(&mut budget).await?;
+            lists.sort_by(|a, b| a.1.cmp(&b.1));
+            let claims = Claims::with_ids(&lists).map_err(StorageError::state)?;
             Ok(claims.patterns().into_iter().map(str::to_owned).collect())
         }
         .await;

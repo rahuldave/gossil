@@ -361,6 +361,7 @@ impl LocalOwnerRepository {
             tags: wanted_tags,
             dry_run,
             compartment,
+            compartments_only,
         } = options;
         if shared_start && new_branch.is_none() {
             return Err(StorageError::state(
@@ -426,7 +427,7 @@ impl LocalOwnerRepository {
         let enabled = true;
         // A commit of one part reads its working files under the write lock, since the
         // preparation reads every tracked working file.
-        let mut prepared = if enabled && compartment.is_none() {
+        let mut prepared = if enabled && compartment.is_none() && !compartments_only {
             self.prepare_commit(
                 checkout,
                 request.expected,
@@ -475,7 +476,9 @@ impl LocalOwnerRepository {
             // `--compartment` limits the commit to one part, the code or one compartment (D1
             // of the compartment addressing amendment). Each other part keeps its changes.
             let scope = tx.read_scope("commit", compartment, &mut work).await?;
-            let code_in = scope.covers(None);
+            // The snapshot of `bind --head` records every compartment and not the code.
+            let covers = |owner: Option<&str>| scope.covers(owner) && !(compartments_only && owner.is_none());
+            let code_in = covers(None);
             if !code_in && (new_branch.is_some() || close || !tags.is_empty()) {
                 return Err(StorageError::state(PART_OPTIONS));
             }
@@ -571,11 +574,11 @@ impl LocalOwnerRepository {
             // the branch of the compartment. A commit of one part records, and takes in,
             // only the compartments of that part.
             let mut shown = tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
-            shown.retain(|compartment| scope.covers(Some(&compartment.id)));
+            shown.retain(|compartment| covers(Some(&compartment.id)));
             // The commit of one part reads only its working files, and stores a new racy
             // stamp. So no row of another part may keep a time that the new stamp would
             // trust before a command reads its working file.
-            if scope != super::compartment_read::ReadScope::Every {
+            if scope != super::compartment_read::ReadScope::Every || compartments_only {
                 tx.forget_racy_times(checkout, &mut work).await?;
             }
             // The branch of the new check-in, which only its T cards of a new branch name.
@@ -629,7 +632,7 @@ impl LocalOwnerRepository {
                 return Err(StorageError::state("recording requires exact all-tracked set"));
             }
             // The commit records every tracked path of its parts, and each removal.
-            let in_scope = |path: &&String| scope.covers(owners.get(*path).map(String::as_str));
+            let in_scope = |path: &&String| covers(owners.get(*path).map(String::as_str));
             let paths: Vec<String> = kept.iter().filter(in_scope).cloned().collect();
             let removed: Vec<String> = marked.iter().filter(in_scope).cloned().collect();
             // The one parent of the new check-in: the head, or the check-in that a new
@@ -1825,6 +1828,11 @@ pub struct CommitOptions<'a> {
     /// The value of `commit --compartment NAME`. `main` records the code only, and the
     /// name of a compartment records that compartment only. `None` records every part.
     pub compartment: Option<&'a str>,
+    /// Record the working files of every native compartment and not those of the code, for
+    /// the snapshot of `gos v change bind --head`. A change of the code is left as it is, and
+    /// refuses nothing. With `compartment` it records that one compartment, and it refuses the
+    /// options of the code branch.
+    pub compartments_only: bool,
 }
 
 /// What a shared commit on a shared branch other than `trunk` builds on.

@@ -1627,6 +1627,24 @@ impl Pass<'_> {
         Ok(self.root.kind_within(path)? == Some(unix::Kind::Directory))
     }
 
+    /// Say whether a path below the root is a regular file or a folder, with no symlink
+    /// followed.
+    /// # Arguments
+    /// * `path` - A path from the root of the working copy.
+    /// # Returns
+    /// Whether the entry is a regular file or a folder.
+    /// # Errors
+    /// Refuses a failed lookup for a reason other than an absent entry.
+    pub(in crate::storage::repository) fn is_file_or_directory(
+        &self,
+        path: &str,
+    ) -> Result<bool, StorageError> {
+        Ok(matches!(
+            self.root.kind_within(path)?,
+            Some(unix::Kind::Directory | unix::Kind::File)
+        ))
+    }
+
     /// Say whether the root of the working copy holds an entry `.git`, a folder, a file
     /// as in a linked Git worktree, or any other kind.
     ///

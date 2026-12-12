@@ -554,16 +554,24 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 || add(repository.clone(), checkout.clone(), &facts, &label),
                 locked,
             ))?;
-            let mut text = format!(
-                "{id}\nAdd these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:\n.gossil/\n"
-            );
-            for role in roles {
-                text.push_str(&role);
-                text.push('\n');
-            }
-            Ok(text)
+            Ok(format!("{id}\n{}", exclude_lines(&roles)))
         }
     }
+}
+
+/// Give the lines that the user adds to `.git/info/exclude` (decision 15 and R2), after a
+/// sentence that says why. Gossil prints them and never writes them.
+/// # Arguments
+/// * `patterns` - The patterns of the compartments.
+/// # Returns
+/// The sentence, then `.gossil/`, then each pattern, one on each line.
+pub(crate) fn exclude_lines(patterns: &[String]) -> String {
+    let mut text = "Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:\n.gossil/\n".to_owned();
+    for pattern in patterns {
+        text.push_str(pattern);
+        text.push('\n');
+    }
+    text
 }
 
 /// Run `gos v source`.
