@@ -709,6 +709,16 @@ User: me (from USER)
 $ gos v cat --path .gossil/capture/claude/chat.jsonl
 {&quot;role&quot;:&quot;user&quot;,&quot;text&quot;:&quot;Write a greeting script&quot;}
 {&quot;role&quot;:&quot;agent&quot;,&quot;text&quot;:&quot;Wrote hello.py&quot;}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos v capture list</code> names each capture of each compartment, with the hash of the newest check-in
+that holds it. <code>gos v capture export</code> writes every file of a capture into a new folder that only you
+can read, and any tool can then open the files:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v capture list
+claude in agent: 1 file, at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d
+$ gos v capture export --as claude --to ~/demo/read-back
+EXPORTED chat.jsonl
+Exported 1 file of the capture claude of the compartment agent at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d into ~/demo/read-back</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Export makes a new folder outside each working copy, and refuses a path where anything exists. The
+folder holds private bytes that no <code>gos</code> command tracks or purges, so delete it when you are done.</p>
 <p>A capture refuses a path inside a working copy and the SQLite file. Inside the folder, it
 skips each symbolic link. A stock clone gets no captured file, because each check-in of a compartment
 is private. The <a href="cli.html#capture-a-file-from-outside-the-working-copy">command reference</a> gives the
@@ -724,7 +734,7 @@ gives each later commit a new hash.</p>
 branch that starts at the empty first check-in holds no public working file. Go to that check-in,
 commit the token on a new private branch, then remove the working file and commit again. The tip of
 the branch must not hold the path:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
 REMOVE README.md
 REMOVE agent-notes/plan.md
 REMOVE hello.py
@@ -751,7 +761,7 @@ Recorded private check-in: e49f2d6b2fd9bc9dfbf737ce4ee5587c803741144a3216480d4cc
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A purge has no undo, so without <code>--yes</code> it only prints its plan and exits with status 1. Read the plan,
 then purge with <code>--yes</code>, and look at the old version:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v purge files token.txt  # exit status 1
 purge token.txt: would remove 1 versions from 1 private commits, which keep their hashes
   version e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646
   commit  f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
@@ -783,7 +793,7 @@ gives the refusals and the limits of a purge.</p>
 compartment is private. The tip of the compartment must not hold the path, so commit its removal first.
 <code>gos v rm</code> keeps the working file. A pattern of the compartment still matches it, so a later
 <code>gos v add</code> would track it again. Delete the working file too:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb45"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;API_TOKEN=sk-live-5678\n&#x27; &gt; .agents/token.txt
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;API_TOKEN=sk-live-5678\n&#x27; &gt; .agents/token.txt
 $ gos v add --path .agents/token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	&quot;.agents/session.log&quot;
@@ -819,13 +829,13 @@ the command to run there.</p>
 <h2 class="anchored" data-anchor-id="keep-the-code-in-git">Keep the code in Git</h2>
 <p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
 of the checkout a Git worktree, and commit the code there:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
 $ git add README.md hello.py
 $ git -c user.name=me -c user.email=me@example.com commit -q -m &quot;Add the greeting script&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Then register the Git repository in the source registry of the Gossil repository. <code>gos v source add</code>
 reads the Git repository, writes nothing into it, and prints the registry ID of the new entry. It then
 prints the lines that keep the files of Gossil out of Git:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v source add --backend git --path .
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb48"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v source add --backend git --path .
 wvokslxqkzqtkoxpmnlotklqmskxwxlk
 Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:
 .gossil/
@@ -849,7 +859,7 @@ this working copy, and <code>gos v commit</code> records only them.</p>
 <h2 class="anchored" data-anchor-id="make-another-compartment">Make another compartment</h2>
 <p>The compartment <code>agent</code> holds the four patterns of the agents. <code>gos v compartment new</code> makes another
 private compartment, for example for the drafts of an agent:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb48"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb49"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
 made the compartment drafts: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
 path patterns: 1
   drafts/*
@@ -866,7 +876,7 @@ compartment holds. <code>gos v add</code> now tracks each path below <code>draft
 <a href="cli.html#make-a-compartment">command reference</a> gives the options and the refusals.</p>
 <p><code>gos v compartment edit</code> changes the patterns of a compartment later. Give the drafts of the agent a
 second folder:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb49"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment edit drafts --add-path &#x27;sketches/*&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb50"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment edit drafts --add-path &#x27;sketches/*&#x27;
 changed the path patterns of the compartment drafts
 added: sketches/*
 path patterns: 2
@@ -882,7 +892,7 @@ tracked working file from its compartment, so that its bytes cannot reach the co
 <p>Each command above checks only what it reads and writes. <code>gos v verify</code> checks the whole repository. It
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb50"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb51"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
 verified: 18 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -897,7 +907,7 @@ check-in of <code>gos v init</code>. It also leaves out the records of the close
 <code>fossil backup</code>. The copy is safe while another <code>gos</code> command, such as a commit of your agent,
 writes to the file. A plain <code>cp</code> at that moment can give a torn copy, which mixes two states of the
 file. With a folder as the target, the backup gets the name of the repository file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb51"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
 Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -910,7 +920,7 @@ backup to the same file needs <code>--overwrite</code>. A backup with <code>--ov
 good backup with a file that <code>gos v verify</code> refuses.</p>
 <p>To go back to the backup, restore it. Before it writes, the restore keeps the current repository in a
 file beside it:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
 Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
 The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/hello.gossil to prove the history
@@ -925,7 +935,7 @@ says what a restore does to each checkout.</p>
 <p>On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
 file. No stock command that opens it as a repository can show your private data, serve it or destroy
 the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb54"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
 locked ~/demo/hello.gossil against stock Fossil
 Stock Fossil now refuses to open this file as a repository, with &quot;not a valid repository&quot;.
 These stop working on this file:

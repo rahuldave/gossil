@@ -383,13 +383,19 @@ it, because the path would then belong to the code. The
 <code>.gossil/capture/NAME/</code>:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb23"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v capture --from ~/.claude/projects/hello/session.jsonl --as claude-session
 gos v capture --from ~/.claude/projects/hello --as claude --compartment agent
-gos v cat --path .gossil/capture/claude-session/session.jsonl</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+gos v cat --path .gossil/capture/claude-session/session.jsonl
+gos v capture list
+gos v capture <span class="bu">export</span> --as claude --to ~/claude-read-back</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When only one compartment can take a capture, such as <code>agent</code>, <code>--compartment</code> may be left out. A
 second capture of the same NAME records the new bytes on top of the last capture. So a transcript that
 grows stores a small delta.
 A capture writes no working file, and status, diff, update and revert never show a captured path as a
 working file. <code>cat</code> reads it, and <code>gos v purge files</code> removes it. The
 <a href="cli.html#capture-a-file-from-outside-the-working-copy">command reference</a> gives the rules.</p>
+<p><code>gos v capture list</code> names each capture, and <code>gos v capture export</code> writes every file of one capture
+into a new folder outside each working copy. That folder holds private bytes, and no <code>gos</code>
+command tracks or purges it. The <a href="cli.html#read-a-capture-back">command reference</a> gives the rules of
+export.</p>
 </section>
 <section id="register-the-git-repository-of-your-code" class="level2">
 <h2 class="anchored" data-anchor-id="register-the-git-repository-of-your-code">Register the Git repository of your code</h2>
