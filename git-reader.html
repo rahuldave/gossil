@@ -7,8 +7,10 @@ three keys of the configuration. The section
 <a href="#the-guards-against-writes">The guards against writes</a> gives the checks that keep
 the module from writing.</p>
 <p><code>gos v source add</code> uses the module to find the object format and the
-<a href="#anchor-commits">anchor commits</a> of a Git worktree that it registers. The bind
-command and the hooks are separate work.</p>
+<a href="#anchor-commits">anchor commits</a> of a Git worktree that it registers.
+<code>gos v change bind</code> uses it to read a commit and <code>HEAD</code>. <code>gos v change hooks install</code> uses it to find the common Git directory and to check <code>core.hooksPath</code>.
+The install then writes the hook file itself, outside this module, so the module
+still has no write path.</p>
 <section id="open-a-worktree" class="level2">
 <h2 class="anchored" data-anchor-id="open-a-worktree">Open a worktree</h2>
 <p><code>GitRepository::open(worktree, limits)</code> opens one worktree. A worktree is a

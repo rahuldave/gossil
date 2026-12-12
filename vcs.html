@@ -416,6 +416,13 @@ commits. The entry is private, so a stock clone does not get it. The
 the commit, the check-in of each compartment that the working copy shows, and the state of each task of
 the change. In a working copy whose root holds <code>.git</code>, <code>gos v add</code> takes only the paths of the private
 compartments, because Git holds the code there.</p>
+<p>To bind each commit as you make it, run <code>gos v change hooks install --hook post-commit</code>. Git then runs
+<code>gos v change bind --head</code> after each <code>git commit</code>. That command first commits the working files of the
+compartments, new ones included, with the comment <code>Snapshot at Git commit OID</code>. Then it binds the commit
+that <code>HEAD</code> names, so the point shows those working files as they were at the commit. The hook never
+makes <code>git commit</code> fail. The <a href="cli.html#install-the-post-commit-hook">command reference</a> gives the rules
+of the install, and <a href="cli.html#bind-head-after-a-snapshot-of-the-compartments">the section on <code>--head</code></a>
+gives the rules of the snapshot.</p>
 </section>
 <section id="work-on-a-branch" class="level2">
 <h2 class="anchored" data-anchor-id="work-on-a-branch">Work on a branch</h2>
