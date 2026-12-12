@@ -150,7 +150,7 @@ tells these refusals apart by the SQLite result codes 5 and 15, not by their
 text.
 
 The read commands `info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`,
-`task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
+`capture list`, `capture export`, `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
 read takes no write lock and writes no row. Only a read that closes the last
 connection moves the WAL into the file, as SQLite does. `just read-lock-oracle` reads such
@@ -273,7 +273,26 @@ part that the working copy shows. It then also moves the `vid` of its saved undo
 `undo_compartments` row of `g_vvar` names the compartment.
 `tests/capture_cli.rs` holds the cases, and the ignored
 `stock_fossil_reads_a_capture_and_no_clone_holds_one` of `tests/vcs_compartment_cli.rs` checks a
-rebuild, an open at a C, both clone forms and a push. `gos v capture export` is slice 2.
+rebuild, an open at a C, both clone forms and a push.
+
+Capture export: `gos v capture export [-r VERSION] --as NAME --to DIR [--compartment NAME]` and
+`gos v capture list [--compartment NAME]`, in `src/vcs_capture/export.rs`, build slice 2 of step 7.
+`capture_export` and `capture_list` in `src/storage/repository/capture_export.rs` run in one read
+snapshot, take no write lock and write no row. Export selects one C, the tip with no `-r`. Before any
+change on disk, it refuses artifacts that stock Fossil added and no proof admitted (`ARRIVED`), an
+unknown NAME and a version that is no C. It also refuses a purged file, paths that one folder cannot
+hold, a reserved name, and a path with a part `.git`, `.gossil` or `.fos`.
+
+Export refuses a DIR at the path of the SQLite file or a sidecar, and a DIR with a part `.git`.
+`resolve_dir` refuses a DIR at which anything exists, and a DIR in a working copy or `.gossil` by
+`inside_working_copy` of `tracking/capture/outside.rs`, the one rule of `capture --from`. `Staging` in
+`tracking/capture.rs` makes a folder of the export beside DIR, mode 0700. The writes go into it through
+`Pass::private` and the writer of `tracking/capture/write.rs`, which make each file 0600, or 0700 when
+executable, and each folder 0700. `Staging::move_to` then moves it to DIR by `native_rename_new`, which
+never replaces an entry, and a stop removes it by descriptor.
+
+`c_named` in `compartment_read.rs` lets the refusal of `update` and `checkout` to a C name
+`gos v capture export`. The cases are in `tests/capture_cli.rs`.
 
 Compartment reads: `status`, `diff`, `cat`, `timeline` and `log` read the code and each
 compartment that the working copy shows (D1). Each takes `--compartment NAME`, where `main`
@@ -1100,7 +1119,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.70.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.71.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

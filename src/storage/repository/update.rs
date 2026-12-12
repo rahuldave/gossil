@@ -558,7 +558,7 @@ fn temp_name(operation: &str, path: &str) -> Result<std::ffi::CString, StorageEr
 /// * `path` - The path.
 /// # Returns
 /// Whether the path is reserved.
-fn reserved(path: &str) -> bool {
+pub(super) fn reserved(path: &str) -> bool {
     path.split('/').enumerate().any(|(index, name)| {
         name.eq_ignore_ascii_case(".gossil")
             || capture::fossil_reserved(name.as_bytes(), index == 0)
@@ -1409,7 +1409,13 @@ impl Line {
                     Some(hash) => position(&self.versions, name, &hash),
                     // A name that starts like a date and is no tag is a date.
                     None if error.is_empty() => Err(version_name::dated(name)),
-                    None => Err(StorageError::state(error)),
+                    // A hash of a check-in C of a compartment names its two readers.
+                    None => match super::compartment_read::c_named(tx, name, width, work).await? {
+                        Some(hash) => Err(StorageError::state(format!(
+                            "{name:?} names the check-in C {hash} of a compartment, and no version of the code; gos v update --compartment NAME {name} writes its working files, and gos v capture export -r {name} --as NAME --to DIR writes its captured files"
+                        ))),
+                        None => Err(StorageError::state(error)),
+                    },
                 }
             }
         }

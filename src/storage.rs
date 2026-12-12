@@ -69,6 +69,7 @@ pub use repository::{
     UndoDirection, UndoLine, UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest,
     UserSource, VerifySummary, VersionStamp,
 };
+pub use repository::{CaptureEntry, CaptureExportOutcome, CaptureExportRequest, capture_shown};
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]
 pub(crate) use repository::{IssuePhase, inject_issue_failure, inject_row_ceiling};

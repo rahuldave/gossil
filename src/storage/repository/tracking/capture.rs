@@ -3,7 +3,10 @@
 //! ## Recommendations
 //! Capture and recheck the complete explicit batch before publishing native tracking rows.
 use super::{StorageError, TrackingLimits};
-use std::{fs::File, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    ffi::CString, fs::File, os::fd::AsRawFd, os::unix::ffi::OsStrExt, os::unix::fs::MetadataExt,
+    path::Path,
+};
 pub(in crate::storage::repository) mod outside;
 mod unix;
 pub(in crate::storage::repository) mod write;
@@ -156,6 +159,257 @@ pub(in crate::storage::repository) fn open_root(
     inode: u64,
 ) -> Result<OpenedRoot, StorageError> {
     OpenedRoot::open(path, device, inode)
+}
+
+/// Turn the result of a system call into the error that it set.
+/// # Arguments
+/// * `result` - The result, negative on failure.
+/// # Returns
+/// Success, or the error of the call.
+fn called(result: libc::c_int) -> std::io::Result<()> {
+    if result < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// A folder that one export makes for itself, beside the new folder DIR, with mode 0700
+/// and a random name. The export writes into it, then moves it to DIR in one step that
+/// never replaces an entry.
+pub(in crate::storage::repository) struct Staging {
+    /// The folder above DIR, held for lookups, which also holds the staging folder.
+    parent: File,
+    /// Its path, which must still name it at the move.
+    parent_path: std::path::PathBuf,
+    /// The name of the staging folder in that folder.
+    name: CString,
+    /// The held staging folder.
+    root: OpenedRoot,
+    /// True once the folder is DIR.
+    moved: std::cell::Cell<bool>,
+}
+
+impl Drop for Staging {
+    /// Remove a staging folder that never became DIR, as on an early return.
+    fn drop(&mut self) {
+        if !self.moved.get() {
+            let _ = self.remove();
+        }
+    }
+}
+
+/// How the move of a staging folder to DIR ended.
+pub(in crate::storage::repository) enum Moved {
+    /// DIR is the staging folder now.
+    Done,
+    /// An entry appeared at DIR, and the move left it alone.
+    Appeared,
+    /// The file system cannot move a folder without the risk of a replace.
+    Unsupported(std::io::Error),
+    /// Another failure, with the staging folder left in place.
+    Failed(std::io::Error),
+}
+
+impl Staging {
+    /// Make the staging folder in the folder above DIR.
+    /// # Arguments
+    /// * `parent_path` - The folder above DIR, resolved, with no symbolic link.
+    /// * `name` - The name of the staging folder.
+    /// # Returns
+    /// The held staging folder.
+    /// # Errors
+    /// Refuses a folder above DIR that changed while it opened, and a failed system
+    /// call. A staging folder that this call made and cannot hold goes away again.
+    pub(in crate::storage::repository) fn make(
+        parent_path: &Path,
+        name: &[u8],
+    ) -> Result<Self, StorageError> {
+        use std::os::unix::fs::MetadataExt;
+        let parent = unix::search_directory(parent_path).map_err(unix::io)?;
+        let facts = unix::Facts::read(&parent)?;
+        let meta = std::fs::symlink_metadata(parent_path).map_err(unix::io)?;
+        if !meta.is_dir() || (meta.dev(), meta.ino()) != (facts.device, facts.inode) {
+            return Err(StorageError::state(format!(
+                "the folder {} changed while the export opened it",
+                parent_path.display()
+            )));
+        }
+        let child = unix::name(name)?;
+        // SAFETY: the descriptor and the name stay live through the call.
+        called(unsafe { libc::mkdirat(parent.as_raw_fd(), child.as_ptr(), 0o700) })
+            .map_err(unix::io)?;
+        let stat = unix::entry_stat(&parent, &child).map_err(unix::io)?;
+        #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+        let (device, inode) = (stat.st_dev as u64, stat.st_ino as u64);
+        match OpenedRoot::open(
+            &parent_path.join(std::ffi::OsStr::from_bytes(name)),
+            device,
+            inode,
+        ) {
+            Ok(root) => Ok(Self {
+                parent,
+                parent_path: parent_path.to_owned(),
+                name: child,
+                root,
+                moved: std::cell::Cell::new(false),
+            }),
+            Err(error) => {
+                // Only the empty folder that this call made goes away.
+                let ours = unix::entry_stat(&parent, &child).is_ok_and(|now| {
+                    #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+                    let same = (now.st_dev as u64, now.st_ino as u64) == (device, inode);
+                    same
+                });
+                // SAFETY: the descriptor and the name stay live through the call.
+                let _ = ours.then(|| unsafe {
+                    libc::unlinkat(parent.as_raw_fd(), child.as_ptr(), libc::AT_REMOVEDIR)
+                });
+                Err(error)
+            }
+        }
+    }
+
+    /// Borrow the held staging folder, for the writes.
+    /// # Returns
+    /// The folder.
+    pub(in crate::storage::repository) fn root(&self) -> &OpenedRoot {
+        &self.root
+    }
+
+    /// Say whether the name in the folder above DIR still names the held staging folder.
+    /// # Returns
+    /// True when it does.
+    pub(in crate::storage::repository) fn ours(&self) -> bool {
+        unix::entry_stat(&self.parent, &self.name).is_ok_and(|stat| {
+            #[allow(clippy::unnecessary_cast, reason = "the types differ by platform")]
+            let identity = (stat.st_dev as u64, stat.st_ino as u64);
+            identity == self.root.identity()
+        })
+    }
+
+    /// Move the staging folder to DIR by the rename of the system that refuses a name
+    /// that exists.
+    ///
+    /// The rename is `renameat2` with `RENAME_NOREPLACE` on Linux and `renameatx_np` with
+    /// `RENAME_EXCL` on macOS. No other rename serves, so no move can replace an entry.
+    /// # Arguments
+    /// * `last` - The last part of DIR.
+    /// # Returns
+    /// How the move ended.
+    pub(in crate::storage::repository) fn move_to(&self, last: &[u8]) -> Moved {
+        let Ok(to) = unix::name(last) else {
+            return Moved::Failed(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        if !self.ours() {
+            return Moved::Failed(std::io::Error::other(
+                "the staging folder of the export was moved or replaced",
+            ));
+        }
+        // DIR must land where the checks of its path looked.
+        let held = unix::Facts::read(&self.parent);
+        if !std::fs::symlink_metadata(&self.parent_path).is_ok_and(|meta| {
+            held.as_ref()
+                .is_ok_and(|facts| (meta.dev(), meta.ino()) == (facts.device, facts.inode))
+        }) {
+            return Moved::Failed(std::io::Error::other(format!(
+                "the folder {} was moved or replaced during the export",
+                self.parent_path.display()
+            )));
+        }
+        match write::native_rename_new(&self.parent, &self.name, &to) {
+            Ok(()) => {
+                self.moved.set(true);
+                // The rename lasts through a power loss once the folder above is synced.
+                let _ = File::open(&self.parent_path).and_then(|folder| folder.sync_all());
+                Moved::Done
+            }
+            Err(error) if matches!(error.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) => {
+                Moved::Appeared
+            }
+            Err(error)
+                if matches!(
+                    error.raw_os_error(),
+                    Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP)
+                ) =>
+            {
+                Moved::Unsupported(error)
+            }
+            Err(error) => Moved::Failed(error),
+        }
+    }
+
+    /// Remove the staging folder and each entry below it, through the descriptors that
+    /// the export holds, with no symbolic link followed.
+    /// # Returns
+    /// Success when the staging folder is gone.
+    /// # Errors
+    /// Refuses a staging folder that its name no longer names, and a failed system call.
+    pub(in crate::storage::repository) fn remove(&self) -> Result<(), StorageError> {
+        // A staging folder that another process moved is left whole, where it went.
+        if !self.ours() {
+            return Err(StorageError::state(
+                "the staging folder of the export was moved or replaced, so its path no longer names it",
+            ));
+        }
+        clear(self.root.descriptor())?;
+        // SAFETY: the descriptor and the name stay live through the call.
+        called(unsafe {
+            libc::unlinkat(
+                self.parent.as_raw_fd(),
+                self.name.as_ptr(),
+                libc::AT_REMOVEDIR,
+            )
+        })
+        .map_err(unix::io)
+    }
+
+    /// Give the path of the staging folder, for a message.
+    /// # Returns
+    /// The path.
+    pub(in crate::storage::repository) fn path(&self) -> &Path {
+        self.root.path()
+    }
+}
+
+/// Remove each entry below an open folder, by descriptor, with no symbolic link
+/// followed.
+/// # Arguments
+/// * `directory` - The open folder.
+/// # Returns
+/// Success when the folder is empty.
+/// # Errors
+/// Refuses a failed system call.
+fn clear(directory: &File) -> Result<(), StorageError> {
+    for entry in unix::entries(directory, |_| Ok(()))? {
+        let child = unix::name(&entry.name)?;
+        let flag = if entry.kind == unix::Kind::Directory {
+            let below = unix::open_directory(directory, &child).map_err(unix::io)?;
+            clear(&below)?;
+            libc::AT_REMOVEDIR
+        } else {
+            0
+        };
+        // SAFETY: the descriptor and the name stay live through the call.
+        called(unsafe { libc::unlinkat(directory.as_raw_fd(), child.as_ptr(), flag) })
+            .map_err(unix::io)?;
+    }
+    Ok(())
+}
+
+/// Say whether a folder holds the database of a checkout.
+///
+/// The database is a folder `.gossil`, or a Fossil `_FOSSIL_`, `.fslckout` or `.fos`,
+/// as [`unix::top_of_checkout`] reads them.
+/// # Arguments
+/// * `path` - An absolute folder, whose symbolic links are already resolved.
+/// # Returns
+/// True for a working copy of a Gossil repository or a Fossil checkout. A folder
+/// that cannot be opened for a lookup gives false.
+/// # Errors
+/// Refuses a failed lookup of `.gossil` other than an absent name.
+pub(in crate::storage::repository) fn holds_checkout(path: &Path) -> Result<bool, StorageError> {
+    unix::search_directory(path).map_or(Ok(false), |folder| unix::top_of_checkout(&folder))
 }
 
 /// Open a recording root after charging descriptor ancestry and pathname buffers.
@@ -643,6 +897,10 @@ pub(in crate::storage::repository) struct Pass<'a> {
     /// writes forgets it, in [`Pass::forget_directory`], and so does each
     /// [`Pass::recheck`], which walks again for each file.
     last: std::cell::RefCell<Option<(String, std::sync::Arc<unix::Parent>)>>,
+    /// True for a pass that writes private bytes outside each working copy, as
+    /// `gos v capture export` does. Its new files have mode 0600 and its new folders
+    /// 0700, before the umask, from the moment that they exist.
+    private: bool,
 }
 
 impl<'a> Pass<'a> {
@@ -682,6 +940,28 @@ impl<'a> Pass<'a> {
         Self::start(root, protected, Some(guard))
     }
 
+    /// Check the root path of a folder outside each working copy, and take the
+    /// identities of the protected paths, for a pass that writes private bytes there.
+    ///
+    /// The pass has no guard, because the folder holds no locator. Each file that it
+    /// makes has mode 0600 and each folder 0700, before the umask, so no other user
+    /// can open one while the pass writes it. An executable file gets 0700.
+    /// # Arguments
+    /// * `root` - The held descriptor of the folder.
+    /// * `protected` - The SQLite file and its sidecars.
+    /// # Returns
+    /// The pass.
+    /// # Errors
+    /// As for [`Pass::guarded`].
+    pub(in crate::storage::repository) fn private(
+        root: &'a OpenedRoot,
+        protected: &[&Path],
+    ) -> Result<Self, StorageError> {
+        let mut pass = Self::start(root, protected, None)?;
+        pass.private = true;
+        Ok(pass)
+    }
+
     /// Check the root path, and take the identities of the protected files.
     /// # Arguments
     /// * `root` - Retained registered root descriptor.
@@ -713,6 +993,7 @@ impl<'a> Pass<'a> {
             protected: std::cell::RefCell::new(identities),
             guard,
             last: std::cell::RefCell::new(None),
+            private: false,
         })
     }
 
@@ -1754,6 +2035,94 @@ pub(super) fn recheck(
 mod tests {
     //! Exercise descriptor stability, protected objects and finite capture bounds.
     use super::*;
+
+    /// The staging folder of an export moves to a new name, refuses a name that
+    /// exists, stops on a system with no rename that keeps an entry, and goes away by
+    /// its descriptors (D12, D13, D14, D15 of capture export).
+    #[test]
+    fn a_staging_folder_moves_only_to_a_new_name() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let parent = std::fs::canonicalize(base.path()).unwrap();
+        let make = |name: &str| {
+            let staging = Staging::make(&parent, name.as_bytes()).unwrap();
+            std::fs::create_dir(staging.path().join("sub")).unwrap();
+            std::fs::write(staging.path().join("sub/f"), "x").unwrap();
+            staging
+        };
+        let one = make(".gossil-export-one");
+        assert_eq!(
+            std::fs::metadata(one.path()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert!(matches!(one.move_to(b"dir"), Moved::Done));
+        assert_eq!(
+            std::fs::read_to_string(parent.join("dir/sub/f")).unwrap(),
+            "x"
+        );
+        // An entry at the name stays, and the staging folder goes away whole.
+        let two = make(".gossil-export-two");
+        assert!(matches!(two.move_to(b"dir"), Moved::Appeared));
+        two.remove().unwrap();
+        assert!(!parent.join(".gossil-export-two").exists());
+        assert_eq!(
+            std::fs::read_to_string(parent.join("dir/sub/f")).unwrap(),
+            "x"
+        );
+        // With no rename that keeps an entry, nothing moves.
+        let three = make(".gossil-export-three");
+        write::NO_NATIVE_RENAME.with(|flag| flag.set(true));
+        let moved = three.move_to(b"other");
+        write::NO_NATIVE_RENAME.with(|flag| flag.set(false));
+        assert!(matches!(moved, Moved::Unsupported(_)));
+        assert!(!parent.join("other").exists());
+        three.remove().unwrap();
+        // A staging folder that another process moved is neither moved nor emptied.
+        let four = make(".gossil-export-four");
+        std::fs::rename(parent.join(".gossil-export-four"), parent.join("away")).unwrap();
+        assert!(matches!(four.move_to(b"third"), Moved::Failed(_)));
+        assert!(four.remove().is_err());
+        assert_eq!(
+            std::fs::read_to_string(parent.join("away/sub/f")).unwrap(),
+            "x"
+        );
+        assert!(!parent.join("third").exists());
+        // A name with NUL, a folder above DIR that is missing, and a folder above that
+        // moved stop the move.
+        let five = make(".gossil-export-five");
+        assert!(matches!(five.move_to(b"a\0b"), Moved::Failed(_)));
+        assert!(matches!(five.move_to(b"missing/x"), Moved::Failed(_)));
+        five.remove().unwrap();
+        let inner = parent.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let six = Staging::make(&inner, b".gossil-export-six").unwrap();
+        std::fs::rename(&inner, parent.join("inner-moved")).unwrap();
+        std::fs::create_dir(&inner).unwrap();
+        assert!(matches!(six.move_to(b"out"), Moved::Failed(_)));
+        assert!(!inner.join("out").exists());
+    }
+
+    /// A staging folder is made only in a folder that its path names with no symbolic
+    /// link, and one that it cannot hold goes away again.
+    #[test]
+    fn a_staging_folder_needs_a_folder_with_no_link() {
+        let base = tempfile::tempdir().unwrap();
+        let parent = std::fs::canonicalize(base.path()).unwrap();
+        std::fs::create_dir(parent.join("real")).unwrap();
+        std::os::unix::fs::symlink(parent.join("real"), parent.join("link")).unwrap();
+        // The path names a link: refused before any folder is made.
+        assert!(Staging::make(&parent.join("link"), b".gossil-export-x").is_err());
+        // A link above the folder: the folder is made, then the walk refuses the link,
+        // and the folder goes away.
+        std::fs::create_dir(parent.join("real/below")).unwrap();
+        assert!(Staging::make(&parent.join("link/below"), b".gossil-export-y").is_err());
+        assert_eq!(
+            std::fs::read_dir(parent.join("real/below"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
     use std::{
         os::unix::{
             ffi::OsStrExt,

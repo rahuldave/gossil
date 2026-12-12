@@ -227,6 +227,19 @@ const CASES: &[Case] = &[
         ],
         Kind::Write,
     ),
+    case(&["v", "capture", "list"], Kind::Read),
+    case(
+        &[
+            "v",
+            "capture",
+            "export",
+            "--as",
+            "sweep",
+            "--to",
+            "{home}/export",
+        ],
+        Kind::Read,
+    ),
     case(&["v", "compartment", "list"], Kind::Read),
     case(&["v", "compartment", "show", "main"], Kind::Read),
     case(

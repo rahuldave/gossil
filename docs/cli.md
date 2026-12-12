@@ -3786,6 +3786,104 @@ captured path.
 because no working copy shows it. A later capture of the purged bytes records nothing for that path.
 The same bytes at another path are refused.
 
+### Read a capture back
+
+```text
+gos v capture list [--compartment NAME] [--repository REPO] [--checkout ID]
+gos v capture export [-r VERSION] --as NAME --to DIR [--compartment NAME] [--repository REPO] [--checkout ID]
+```
+
+`capture list` prints one line for each capture at the tip of each compartment, or of the compartment
+that `--compartment` names. The line gives NAME, the compartment, the count of files, the count that
+`gos v purge` removed when there are any, and the full hash of the tip:
+
+```text
+claude in agent: 3 files, 1 purged, at HASH
+```
+
+When there is no capture, `capture list` prints nothing and exits 0.
+
+`capture export` writes each file of `.gossil/capture/NAME/` of one check-in C to `DIR/REL`, where DIR
+is a new folder. It then prints `EXPORTED REL` for each file, in path order. Last, it prints one line
+with the count, the compartment, the hash of the C and DIR with its folders resolved. DIR is relative
+to the current folder.
+
+- With no `-r`, and with `-r tip`, export reads the tip of the branch of the compartment. `-r current`
+  reads the C that the working copy shows, which is older when the working copy is behind. A hash or a
+  unique hash prefix reads that C.
+- `--compartment` may be left out when exactly one compartment holds NAME at that version. A hash of
+  `-r` names its own compartment.
+- Nothing may exist at DIR, and the folder above it must exist. Export first makes a folder of its own
+  beside DIR, named `.gossil-export-HEX`, with mode 0700, and writes each file into it. Then one rename
+  that never replaces an entry moves that folder to DIR. So DIR shows up with every file or not at all.
+- DIR and each folder below it get mode 0700. Each file gets mode 0600, or 0700 when the C records the
+  executable bit. The umask can only take bits away. A file system without modes, such as vfat, ignores
+  them.
+- Export writes each file by descriptor and follows no symbolic link. It resolves a symbolic link
+  above DIR.
+- On Linux with glibc the rename is `renameat2` with `RENAME_NOREPLACE`, and on macOS
+  `renameatx_np` with `RENAME_EXCL`. Each other system refuses an export, and so does a Linux build
+  on musl. A file system that lacks the rename stops the export, because no other rename keeps an
+  entry that appears at DIR.
+- Export is a read of the SQLite file. It takes no write lock and writes no row. Like each read, it
+  prints a note when the wipe of a purge is unfinished, and goes on.
+
+The files in DIR are private bytes outside the SQLite file. No `gos` command tracks them, and `gos v
+purge` does not reach them. Export refuses a DIR in a working copy. It does not refuse a DIR in a Git
+worktree, where `git add` would take the files. Delete DIR when you no longer need it.
+
+A failure part-way, such as a full disk or bytes that do not decode, stops the export. So does an
+entry that appears at DIR before the rename, which export leaves as it is. Export then removes its own
+folder through the descriptors that it holds, and DIR stays as it was. The message names the file
+where the export stopped, or says that a folder moved. When the folder of its own cannot be removed,
+the message names it. When another process moved that folder, export leaves it whole and says so.
+
+An export that a signal kills can leave that folder, with private bytes, beside DIR.
+
+An output that fails after the rename, such as a broken pipe, leaves every file in DIR, and the
+message says so.
+
+Export reads one snapshot of the SQLite file. A purge that commits while an export runs does not
+reach the files of that export, as it does not reach a backup made before it. The wipe of the purge
+waits until the export ends.
+
+### Refusals of an export
+
+Export refuses each of these with exit 1, before it makes or writes anything:
+
+- A NAME that capture refuses, a positional argument, an option given twice, an empty `--to` or `-r`,
+  and more than 32 arguments.
+- A NAME that the C does not hold. The message lists the captures that it holds, and names one that
+  differs only in letter case.
+- A NAME that two compartments hold, with no `--compartment`. Also `--compartment main`, `issues`, a
+  Git source or an unknown name.
+- A `-r` that names no C, such as `trunk`, `prev`, a date or the hash of a check-in of the code. Also a
+  C of another compartment than `--compartment`, and `-r current` when the working copy shows no C of
+  the compartment.
+- Artifacts that stock Fossil added since the last write of Gossil and that no proof admitted. The next
+  write of Gossil, such as `gos v commit`, admits them or refuses them, and export reads them after it.
+  A pass of `gos v verify` alone does not admit them.
+- A file of the capture that `gos v purge` removed. The message names each such path and its date, and
+  `cat` still reads each other file. Also a phantom, a file whose bytes the SQLite file never received.
+  Other bytes that do not decode stop the export part-way, as the section above says.
+- Two paths of the capture that differ only in letter case, such as `A.txt` and `a.txt`, or two
+  folders, such as `a/B/c` and `a/b/d`. A folder of a system that folds case cannot hold both, so
+  export refuses on every system. Also a file and a folder of one spelling. `cat` reads each.
+- A path with a part `.git`, `.gossil` or `.fos`, in any letter case. Git would read such a
+  `.git/config` as its own and run a command that it names. Fossil would open a `.fos` as a checkout.
+- A DIR at which anything exists, such as a file, a folder, even an empty one, or a symbolic link, even
+  one that names nothing. Also `/`, a DIR that ends in `.` or `..`, and a DIR whose folder above is missing
+  or no folder. Also a DIR whose lookup fails, such as a last part longer than 255 bytes.
+- A DIR that is, lies in or holds a working copy of the repository. Export finds the working copy by the rule
+  of `capture --from`, by path and by the device and inode of DIR and each folder above it. Also a DIR
+  below a folder that holds `.gossil`, `_FOSSIL_`, `.fslckout` or `.fos`, and a DIR with a part
+  `.gossil` or `.git` in any letter case. Also a DIR named `_FOSSIL_`, `.fslckout` or `.fos` in any
+  letter case. Also a DIR at the path of the SQLite file or of a sidecar of it, such as
+  `REPO-journal`, in any letter case.
+
+`gos v update` and `gos v checkout` of the hash of a C refuse it, and name `gos v update --compartment
+NAME` for its working files and `gos v capture export` for its captured files.
+
 ### Refusals of a capture
 
 Capture refuses each of these with exit 1, and records nothing:

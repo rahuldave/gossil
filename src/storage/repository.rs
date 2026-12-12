@@ -84,6 +84,11 @@ pub use default_user::UserSource;
 mod capture_from;
 mod fossil_lock;
 pub use capture_from::{CaptureOutcome, CaptureRequest, check_capture_name};
+/// Read the captures of a compartment back, for `gos v capture export` and `list`.
+mod capture_export;
+pub use capture_export::{
+    CaptureEntry, CaptureExportOutcome, CaptureExportRequest, shown as capture_shown,
+};
 pub use tracking::capture::outside::SkippedEntry;
 mod purge;
 pub use purge::{PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope, PurgedEntry};

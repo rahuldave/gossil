@@ -897,6 +897,21 @@ $ gos v cat --path .gossil/capture/claude/chat.jsonl
 {"role":"agent","text":"Wrote hello.py"}
 ```
 
+`gos v capture list` names each capture of each compartment, with the hash of the newest check-in
+that holds it. `gos v capture export` writes every file of a capture into a new folder that only you
+can read, and any tool can then open the files:
+
+```text
+$ gos v capture list
+claude in agent: 1 file, at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d
+$ gos v capture export --as claude --to ~/demo/read-back
+EXPORTED chat.jsonl
+Exported 1 file of the capture claude of the compartment agent at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d into ~/demo/read-back
+```
+
+Export makes a new folder outside each working copy, and refuses a path where anything exists. The
+folder holds private bytes that no `gos` command tracks or purges, so delete it when you are done.
+
 A capture refuses a path inside a working copy and the SQLite file. Inside the folder, it
 skips each symbolic link. A stock clone gets no captured file, because each check-in of a compartment
 is private. The [command reference](cli.md#capture-a-file-from-outside-the-working-copy) gives the

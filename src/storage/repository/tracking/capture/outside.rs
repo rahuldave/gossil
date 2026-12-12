@@ -204,41 +204,59 @@ fn refuse_reserved(name: &[u8], shown: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Refuse a path that is a working copy of the repository, lies in one or holds one, by
-/// its spelling, and a part named `.gossil`.
+/// Say why a capture or an export may not read or write a path.
+///
+/// The path is refused when its spelling shows that it is, lies in or holds a working
+/// copy of the repository, or when it has a part named `.gossil` in any letter case. It
+/// is also refused when the path, or a folder of it, has the device and inode of the
+/// root of a working copy. So a second name of a working copy, such as a bind mount or a
+/// symbolic link of a folder above, is caught too. The function is the one rule of both
+/// commands.
 /// # Arguments
 /// * `full` - The absolute path, with its folders resolved.
 /// * `fence` - The working copies.
 /// # Returns
-/// Success for a path outside every working copy.
-/// # Errors
-/// Names the working copy, or the part `.gossil`.
-fn refuse_by_name(full: &Path, fence: &Fence) -> Result<(), StorageError> {
+/// The reason, or `None` for a path outside every working copy.
+pub(in crate::storage::repository) fn inside_working_copy(
+    full: &Path,
+    fence: &Fence,
+) -> Option<String> {
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
     let shown = full.display();
     if full
         .components()
         .any(|part| matches!(part, Component::Normal(name) if gossil(name.as_bytes())))
     {
-        return Err(refused(format!(
+        return Some(format!(
             "{shown} lies in a folder .gossil, which holds the locator of a working copy"
-        )));
+        ));
     }
     for root in &fence.roots {
         if full == root || full.starts_with(root) {
-            return Err(refused(format!(
-                "{shown} lies in the working copy {}; gos v commit records the working files of a compartment, and capture takes only paths outside each working copy",
+            return Some(format!(
+                "{shown} lies in the working copy {}; gos v commit records the working files of a compartment, so give a path outside each working copy",
                 root.display()
-            )));
+            ));
         }
         if root.starts_with(full) {
-            return Err(refused(format!(
-                "{shown} holds the working copy {}; capture takes only paths outside each working copy",
+            return Some(format!(
+                "{shown} holds the working copy {}; give a path outside each working copy",
                 root.display()
-            )));
+            ));
         }
     }
-    Ok(())
+    for folder in full.ancestors() {
+        if let Ok(meta) = std::fs::metadata(folder)
+            && fence.root_identities.contains(&(meta.dev(), meta.ino()))
+        {
+            return Some(format!(
+                "{} is a working copy of this repository, and {shown} lies in it or is it",
+                folder.display()
+            ));
+        }
+    }
+    None
 }
 
 /// Open a path as a directory for lookups, with its symbolic links followed.
@@ -251,32 +269,6 @@ fn refuse_by_name(full: &Path, fence: &Fence) -> Result<(), StorageError> {
 fn open_folder(path: &Path) -> Result<File, StorageError> {
     unix::search_directory(path)
         .map_err(cannot(format!("cannot open the folder {}", path.display())))
-}
-
-/// Refuse a folder of `PATH`, or `PATH` itself, whose device and inode are those of the
-/// root of a working copy, so that a second name of a working copy, such as a bind
-/// mount or a symbolic link of a folder above, is caught too.
-/// # Arguments
-/// * `full` - The absolute path.
-/// * `fence` - The working copies.
-/// # Returns
-/// Success when no folder of the path is a working copy.
-/// # Errors
-/// Names the folder that is a working copy.
-fn refuse_by_identity(full: &Path, fence: &Fence) -> Result<(), StorageError> {
-    use std::os::unix::fs::MetadataExt;
-    for folder in full.ancestors() {
-        if let Ok(meta) = std::fs::metadata(folder)
-            && fence.root_identities.contains(&(meta.dev(), meta.ino()))
-        {
-            return Err(refused(format!(
-                "{} is a working copy of this repository, and {} lies in it or is it",
-                folder.display(),
-                full.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 impl Source {
@@ -304,8 +296,9 @@ impl Source {
             Some(name) => folder.join(name),
             None => folder.clone(),
         };
-        refuse_by_name(&full, fence)?;
-        refuse_by_identity(&full, fence)?;
+        if let Some(reason) = inside_working_copy(&full, fence) {
+            return Err(refused(reason));
+        }
         let shown = full.display().to_string();
         let mut source = match &last {
             Some(name) => {
