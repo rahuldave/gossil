@@ -271,7 +271,9 @@ builds slice 1 of step 7. `capture_from` in `src/storage/repository/capture_from
 regular file of PATH at `.gossil/capture/NAME/REL` in a new C on the tip of the branch of the
 compartment, and keeps every other path of the tip. `tracking/capture/outside.rs` walks PATH by
 descriptor, skips symbolic links and special files, and refuses a working copy by path and by device
-and inode, the SQLite file, a Fossil repository by its header, and `.gossil`.
+and inode, the SQLite file, a Fossil repository by its header, and `.gossil`. `Fence::add_root` in
+`outside.rs` counts a stored device and inode while the root still has it, and for a moved root only
+in a folder that holds `.gossil`, so a folder that reuses the inode of a deleted working copy is read.
 
 A captured path is no working file. `working_part` and `captured` in `compartment_branch.rs` leave it
 out of each map of a C to a working copy, such as the rows, the take-in, update, status, the diff with
@@ -1147,7 +1149,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.72.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.72.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

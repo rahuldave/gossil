@@ -2184,3 +2184,92 @@ fn export_takes_a_folder_in_a_git_worktree() {
         "t\n"
     );
 }
+
+/// Give the stored device and inode of a working copy the identity of a folder, as when
+/// the file system gives the inode of a deleted root to a new folder.
+fn inject_identity(repo: &Path, checkout: &str, folder: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(folder).unwrap();
+    exec(
+        repo,
+        &format!(
+            "UPDATE g_checkout_owner SET root_device='{}',root_inode='{}' WHERE checkout_id='{checkout}'",
+            meta.dev(),
+            meta.ino()
+        ),
+    );
+}
+
+/// A folder that has the inode of a deleted working copy is no working copy. Capture reads
+/// it, and export writes into it. The stored identity is injected, so the test needs no
+/// luck of the kernel. A folder `.gossil` in it makes it count again.
+#[test]
+fn a_folder_with_the_inode_of_a_deleted_working_copy_is_read() {
+    let f = Fixture::new();
+    let gone = f.open("gone");
+    std::fs::remove_dir_all(&gone).unwrap();
+    write(&f.src, "sub/a.txt", "a\n");
+    inject_identity(&f.repo, "gone", &f.src);
+    ok(f.capture(&f.src_text(), "s", &[]));
+    ok(f.capture(f.src.join("sub").to_str().unwrap(), "t", &[]));
+    ok(f.export(&["--as", "s", "--to", f.src.join("out").to_str().unwrap()]));
+    assert_eq!(
+        std::fs::read_to_string(f.src.join("out/sub/a.txt")).unwrap(),
+        "a\n"
+    );
+    f.verify();
+    std::fs::create_dir_all(f.src.join(".gossil")).unwrap();
+    let before = f.checkins();
+    let error = refused(f.capture(f.src.join("sub").to_str().unwrap(), "u", &[]));
+    assert!(
+        error.contains(&format!(
+            "{} is a working copy of this repository",
+            f.src.display()
+        )),
+        "{error}"
+    );
+    let error = refused(f.export(&["--as", "s", "--to", f.src.join("out2").to_str().unwrap()]));
+    assert!(
+        error.contains("is a working copy of this repository"),
+        "{error}"
+    );
+    assert!(!f.src.join("out2").exists());
+    assert_eq!(f.checkins(), before);
+}
+
+/// A working copy moved to a new path keeps its inode and its `.gossil`, so capture and
+/// export refuse it by its stored identity, also when a new folder stands at the old path.
+#[test]
+fn a_moved_working_copy_is_refused_by_its_identity() {
+    let f = Fixture::new();
+    let w2 = f.open("w2");
+    write(&w2, "sub/secret", "secret\n");
+    write(&f.src, "t.txt", "t\n");
+    ok(f.capture(&f.src_text(), "s", &[]));
+    let moved = f.home.join("w2-moved");
+    std::fs::rename(&w2, &moved).unwrap();
+    let before = f.checkins();
+    for fresh_at_old_path in [false, true] {
+        if fresh_at_old_path {
+            std::fs::create_dir_all(w2.join("x")).unwrap();
+            let error = refused(f.capture(w2.join("x").to_str().unwrap(), "leak", &[]));
+            assert!(error.contains("lies in the working copy"), "{error}");
+        }
+        let error = refused(f.capture(moved.join("sub").to_str().unwrap(), "leak", &[]));
+        assert!(
+            error.contains(&format!(
+                "{} is a working copy of this repository",
+                moved.display()
+            )),
+            "{error}"
+        );
+        let error =
+            refused(f.export(&["--as", "s", "--to", moved.join("sub/out").to_str().unwrap()]));
+        assert!(
+            error.contains("is a working copy of this repository"),
+            "{error}"
+        );
+        assert!(!moved.join("sub/out").exists());
+    }
+    assert_eq!(f.checkins(), before);
+}

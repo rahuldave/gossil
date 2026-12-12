@@ -482,7 +482,8 @@ impl LocalOwnerRepository {
 
 /// Read what a capture must not read: the root of each working copy of the repository,
 /// with its device and inode, and the device and inode of the SQLite file and of each
-/// sidecar that exists.
+/// sidecar that exists. [`Fence::add_root`] puts the device and inode of each root in
+/// `root_identities` or in `moved_identities`.
 /// # Arguments
 /// * `tx` - The transaction of the capture.
 /// * `work` - The operation ledger.
@@ -507,20 +508,13 @@ pub(super) async fn fence(
     let mut fence = Fence {
         roots: Vec::new(),
         root_identities: Vec::new(),
+        moved_identities: Vec::new(),
         protected: Vec::new(),
     };
     for row in rows {
         let invalid = StorageError::state("capture working copy row invalid");
         let (root, device, inode) = root_row(&row).ok_or(invalid)?;
-        // A folder above the root that became a symbolic link gives the root a second
-        // spelling, which the canonical PATH may use.
-        fence.roots.extend(
-            std::fs::canonicalize(&root)
-                .ok()
-                .filter(|real| *real != root),
-        );
-        fence.roots.push(root);
-        fence.root_identities.push((device, inode));
+        fence.add_root(root, (device, inode));
     }
     for path in tx.tracking_protected_paths()? {
         if let Ok(meta) = std::fs::metadata(&path) {

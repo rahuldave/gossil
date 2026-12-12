@@ -12,7 +12,9 @@
 //! - a part of `PATH`, or an entry below it, named `.gossil` in any letter case, and a
 //!   folder below it that holds another Fossil checkout;
 //! - `PATH` that is a working copy of the repository, lies in one, or holds one, by its
-//!   path and by the device and inode of each folder;
+//!   path and by the device and inode of each folder. The device and inode that the
+//!   registration stores count while the root still has them, or for a folder that holds
+//!   `.gossil`, as a moved working copy does (see [`Fence::add_root`]);
 //! - the SQLite file and its sidecars, by device and inode;
 //! - a Fossil repository by its header, such as a backup of the SQLite file, and a
 //!   `-wal`, `-shm` or `-journal` beside one;
@@ -49,10 +51,84 @@ const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 pub(in crate::storage::repository) struct Fence {
     /// The registered root of each working copy of the repository.
     pub(in crate::storage::repository) roots: Vec<PathBuf>,
-    /// The device and inode of each registered root.
+    /// The device and inode of each registered root whose path still has them, or whose
+    /// path cannot be read. Each folder with such an identity is a working copy.
     pub(in crate::storage::repository) root_identities: Vec<(u64, u64)>,
+    /// The stored device and inode of each registered root whose path is missing or has
+    /// another identity. The working copy was moved or deleted. The file system may give
+    /// a deleted inode to a new folder, so such an identity counts only for a folder that
+    /// holds an entry `.gossil`, as a moved working copy does.
+    pub(in crate::storage::repository) moved_identities: Vec<(u64, u64)>,
     /// The device and inode of the SQLite file and of each sidecar that exists.
     pub(in crate::storage::repository) protected: Vec<(u64, u64)>,
+}
+
+impl Fence {
+    /// Add the registered root of one working copy, with its stored device and inode.
+    ///
+    /// The identity goes to `root_identities` when the root path still has it. It also goes
+    /// there when the root cannot be read for a cause other than a missing path, so that
+    /// capture refuses when it cannot tell.
+    /// It goes to `moved_identities` when the path is missing or has another identity.
+    /// # Arguments
+    /// * `root` - The registered root.
+    /// * `identity` - The device and inode that the registration stores.
+    pub(in crate::storage::repository) fn add_root(&mut self, root: PathBuf, identity: (u64, u64)) {
+        use std::os::unix::fs::MetadataExt;
+        let here = match std::fs::metadata(&root) {
+            Ok(meta) => (meta.dev(), meta.ino()) == identity,
+            Err(error) => !missing(&error),
+        };
+        if here {
+            self.root_identities.push(identity);
+        } else {
+            self.moved_identities.push(identity);
+        }
+        // A folder above the root that became a symbolic link gives the root a second
+        // spelling, which the canonical PATH may use.
+        self.roots.extend(
+            std::fs::canonicalize(&root)
+                .ok()
+                .filter(|real| *real != root),
+        );
+        self.roots.push(root);
+    }
+
+    /// Say whether a folder with a device and inode is a working copy of the repository.
+    /// # Arguments
+    /// * `identity` - The device and inode of the folder.
+    /// * `holds_gossil` - Says whether the folder holds an entry `.gossil`. It runs only
+    ///   for the stored identity of a moved root.
+    /// # Returns
+    /// True for the identity of a root that is still there, and for the stored identity
+    /// of a moved root in a folder that holds `.gossil`.
+    fn is_working_copy(&self, identity: (u64, u64), holds_gossil: impl FnOnce() -> bool) -> bool {
+        self.root_identities.contains(&identity)
+            || (self.moved_identities.contains(&identity) && holds_gossil())
+    }
+}
+
+/// Say whether an error of a lookup means that nothing is at the path.
+/// # Arguments
+/// * `error` - The error.
+/// # Returns
+/// True for `ENOENT`, and for `ENOTDIR` when a folder of the path is now a file.
+fn missing(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR))
+}
+
+/// Say whether a folder holds an entry `.gossil`, of any kind. A lookup that fails for a
+/// cause other than a missing entry counts as one, so that capture refuses when it cannot
+/// tell.
+/// # Arguments
+/// * `folder` - The path of the folder.
+/// # Returns
+/// True when the entry is there or cannot be ruled out.
+fn holds_gossil(folder: &Path) -> bool {
+    match std::fs::symlink_metadata(folder.join(".gossil")) {
+        Ok(_) => true,
+        Err(error) => !missing(&error),
+    }
 }
 
 /// One regular file that a capture reads.
@@ -209,9 +285,9 @@ fn refuse_reserved(name: &[u8], shown: &str) -> Result<(), StorageError> {
 /// The path is refused when its spelling shows that it is, lies in or holds a working
 /// copy of the repository, or when it has a part named `.gossil` in any letter case. It
 /// is also refused when the path, or a folder of it, has the device and inode of the
-/// root of a working copy. So a second name of a working copy, such as a bind mount or a
-/// symbolic link of a folder above, is caught too. The function is the one rule of both
-/// commands.
+/// root of a working copy, by the rule of [`Fence::is_working_copy`]. So a second name of
+/// a working copy, such as a bind mount, a symbolic link of a folder above or a moved
+/// folder, is caught too. The function is the one rule of both commands.
 /// # Arguments
 /// * `full` - The absolute path, with its folders resolved.
 /// * `fence` - The working copies.
@@ -248,7 +324,7 @@ pub(in crate::storage::repository) fn inside_working_copy(
     }
     for folder in full.ancestors() {
         if let Ok(meta) = std::fs::metadata(folder)
-            && fence.root_identities.contains(&(meta.dev(), meta.ino()))
+            && fence.is_working_copy((meta.dev(), meta.ino()), || holds_gossil(folder))
         {
             return Some(format!(
                 "{} is a working copy of this repository, and {shown} lies in it or is it",
@@ -428,7 +504,11 @@ impl Source {
             )));
         }
         let facts = unix::Facts::read(directory)?;
-        if fence.root_identities.contains(&(facts.device, facts.inode)) {
+        if fence.is_working_copy((facts.device, facts.inode), || {
+            unix::name(b".gossil")
+                .and_then(|child| unix::entry_stat_if_present(directory, &child))
+                .map_or(true, |stat| stat.is_some())
+        }) {
             return Err(refused(format!(
                 "{shown} is a working copy of this repository"
             )));
@@ -661,6 +741,7 @@ mod tests {
         Fence {
             roots: Vec::new(),
             root_identities: Vec::new(),
+            moved_identities: Vec::new(),
             protected: Vec::new(),
         }
     }
@@ -779,6 +860,7 @@ mod tests {
         let fence = Fence {
             roots: vec![base.join("w")],
             root_identities: vec![(meta.dev(), meta.ino())],
+            moved_identities: Vec::new(),
             protected: Vec::new(),
         };
         for (path, words) in [
@@ -802,6 +884,7 @@ mod tests {
         let by_identity = Fence {
             roots: Vec::new(),
             root_identities: vec![(meta.dev(), meta.ino())],
+            moved_identities: Vec::new(),
             protected: Vec::new(),
         };
         for path in [base.join("h/w3/sub"), base.join("h")] {
@@ -817,6 +900,7 @@ mod tests {
         let fence = Fence {
             roots: Vec::new(),
             root_identities: Vec::new(),
+            moved_identities: Vec::new(),
             protected: vec![(meta.dev(), meta.ino())],
         };
         let error = walk(&base.join("r"), &fence).err().unwrap().to_string();
@@ -846,6 +930,100 @@ mod tests {
         let source = walk(&base.join("s"), &open_fence()).unwrap();
         assert_eq!(source.files.len(), 2);
         assert!(source.read(&source.files[0], 1000).is_ok());
+    }
+
+    /// A stored device and inode counts only while it can still be the working copy. It
+    /// counts when the root path still has it, when the root cannot be read, or when the
+    /// folder that has it holds `.gossil`. A folder that took the inode of a deleted
+    /// working copy is read.
+    #[test]
+    fn a_stored_identity_counts_only_while_it_can_be_the_working_copy() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let identity = |path: &Path| {
+            let meta = std::fs::metadata(path).unwrap();
+            (meta.dev(), meta.ino())
+        };
+        let refusal = |path: &Path, fence: &Fence| {
+            walk(path, fence)
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default()
+        };
+        // The root path is there with its identity, so the identity counts.
+        std::fs::create_dir_all(base.join("here/sub")).unwrap();
+        let mut fence = open_fence();
+        fence.add_root(base.join("here"), identity(&base.join("here")));
+        assert_eq!(fence.root_identities, vec![identity(&base.join("here"))]);
+        assert!(fence.moved_identities.is_empty());
+        // The root path is missing, and a new folder has its inode, as when the file
+        // system gives the inode of a deleted working copy to a new folder. The stored
+        // identity is injected, so the test needs no luck of the kernel.
+        std::fs::create_dir_all(base.join("fresh/sub")).unwrap();
+        std::fs::write(base.join("fresh/sub/a"), b"a").unwrap();
+        let mut gone = open_fence();
+        gone.add_root(base.join("gone"), identity(&base.join("fresh")));
+        assert!(gone.root_identities.is_empty());
+        assert_eq!(gone.moved_identities, vec![identity(&base.join("fresh"))]);
+        for path in [base.join("fresh"), base.join("fresh/sub")] {
+            assert_eq!(
+                walk(&path, &gone).map(|source| source.files.len()).unwrap(),
+                1
+            );
+            assert_eq!(inside_working_copy(&path, &gone), None);
+        }
+        // A spelling of the missing root is still refused.
+        assert!(
+            inside_working_copy(&base.join("gone/x"), &gone)
+                .is_some_and(|reason| reason.contains("lies in the working copy"))
+        );
+        // The moved working copy holds `.gossil`, so its stored identity counts, above
+        // PATH and at PATH, for a folder or any other entry of that name.
+        for kind in ["folder", "file"] {
+            let moved = base.join(format!("moved-{kind}"));
+            std::fs::create_dir_all(moved.join("sub")).unwrap();
+            if kind == "folder" {
+                std::fs::create_dir_all(moved.join(".gossil")).unwrap();
+            } else {
+                std::fs::write(moved.join(".gossil"), b"x").unwrap();
+            }
+            let mut fence = open_fence();
+            fence.add_root(base.join("gone"), identity(&moved));
+            let error = refusal(&moved.join("sub"), &fence);
+            assert!(
+                error.contains("is a working copy of this repository"),
+                "{error}"
+            );
+            let error = refusal(&moved, &fence);
+            assert!(
+                error.contains("is a working copy of this repository"),
+                "{error}"
+            );
+        }
+        // A new folder at the old root path has another identity. The moved working copy
+        // still counts by `.gossil`, the new folder counts by its spelling, and an
+        // unrelated folder with the stored inode is read.
+        std::fs::create_dir_all(base.join("old")).unwrap();
+        let mut fence = open_fence();
+        fence.add_root(base.join("old"), identity(&base.join("moved-folder")));
+        assert_eq!(
+            fence.moved_identities,
+            vec![identity(&base.join("moved-folder"))]
+        );
+        assert!(refusal(&base.join("moved-folder/sub"), &fence).contains("is a working copy"));
+        assert!(refusal(&base.join("old"), &fence).contains("lies in the working copy"));
+        let mut fence = open_fence();
+        fence.add_root(base.join("old"), identity(&base.join("fresh")));
+        assert!(walk(&base.join("fresh/sub"), &fence).is_ok());
+        // A root that cannot be read for a cause other than a missing path counts. A
+        // symbolic link that names itself fails each lookup with `ELOOP`, also for the
+        // superuser.
+        std::os::unix::fs::symlink(base.join("loop"), base.join("loop")).unwrap();
+        let mut fence = open_fence();
+        fence.add_root(base.join("loop/w"), identity(&base.join("fresh")));
+        assert_eq!(fence.root_identities, vec![identity(&base.join("fresh"))]);
+        assert!(refusal(&base.join("fresh/sub"), &fence).contains("is a working copy"));
     }
 
     /// The count of files, the depth and a name that is not UTF-8 are refused.

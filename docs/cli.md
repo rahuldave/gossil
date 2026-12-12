@@ -3900,7 +3900,11 @@ Capture refuses each of these with exit 1, and records nothing:
   file nor a folder.
 - A PATH that is a working copy of the repository, lies in one or holds one. Capture checks each
   registered root by its path and by its device and inode. So it also refuses a second name of a
-  working copy, such as a bind mount.
+  working copy, such as a bind mount. The device and inode that the registration stores count while
+  the root still has them. A root may be missing, or have another device and inode. Then the stored
+  device and inode count only for a folder that holds `.gossil`, as a working copy moved with `mv`
+  does. The file system may give the inode of a deleted working copy to a new folder. Capture reads
+  such a folder when it holds no `.gossil`.
 - A part of PATH, or an entry below it, named `.gossil` in any letter case. Also a folder below PATH
   that holds a Fossil checkout.
 - A file, as PATH or below it, whose name Fossil keeps for the database of a checkout, at any size.
