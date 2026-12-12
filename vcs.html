@@ -428,6 +428,13 @@ takes <code>checkin:HASH</code> and <code>task:ID</code>. The address of a point
 <code>gos v cat -r point:06cbbd6dd4 --path .agents/plan.md</code> prints a trace as it was at the commit, and
 <code>update</code> moves one compartment to the check-in of the point. The
 <a href="cli.html#read-the-work-at-a-point">command reference</a> gives the rules.</p>
+<p><code>gos v change describe CHANGE --title TEXT -m TEXT</code> sets the title and the description of a change, as
+a private ticket change. <code>gos v change new</code> makes a change with no task, and makes it the
+current change. The <a href="cli.html#describe-a-change">command reference</a> gives the rules.</p>
+<p>When the work is finished, <code>gos v change done CHANGE</code> writes the final done mark of the change. With a version, it also
+writes an <code>implements</code> link to each task of the change. It closes no task. It clears the current
+change, and <code>task:ID</code> then names no change. The <a href="cli.html#mark-a-change-done">command reference</a> gives
+the rules.</p>
 </section>
 <section id="work-on-a-branch" class="level2">
 <h2 class="anchored" data-anchor-id="work-on-a-branch">Work on a branch</h2>
