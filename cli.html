@@ -4442,7 +4442,11 @@ source or an unknown name.</li>
 file nor a folder.</li>
 <li>A PATH that is a working copy of the repository, lies in one or holds one. Capture checks each
 registered root by its path and by its device and inode. So it also refuses a second name of a
-working copy, such as a bind mount.</li>
+working copy, such as a bind mount. The device and inode that the registration stores count while
+the root still has them. A root may be missing, or have another device and inode. Then the stored
+device and inode count only for a folder that holds <code>.gossil</code>, as a working copy moved with <code>mv</code>
+does. The file system may give the inode of a deleted working copy to a new folder. Capture reads
+such a folder when it holds no <code>.gossil</code>.</li>
 <li>A part of PATH, or an entry below it, named <code>.gossil</code> in any letter case. Also a folder below PATH
 that holds a Fossil checkout.</li>
 <li>A file, as PATH or below it, whose name Fossil keeps for the database of a checkout, at any size.
