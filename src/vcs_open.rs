@@ -814,6 +814,34 @@ pub(crate) async fn admit_existing_read(
     admit(repository, checkout, true, false).await
 }
 
+/// Admit the working copy whose locator holds a folder, by the checks that each command
+/// run in that folder makes: the registration of its root, and a locator that names this
+/// SQLite file, its repository and that registration.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `repository` - The SQLite file of `owner`.
+/// * `folder` - The folder, made canonical.
+/// # Returns
+/// The view of the working copy, or `None` when no `.gossil` folder holds the folder.
+/// # Errors
+/// Refuses a `.gossil` folder with no locator, a locator that cannot be read, a root that
+/// the repository does not register, and a locator that differs from the registration.
+pub(crate) async fn admitted_working_copy(
+    owner: &mut LocalOwnerRepository,
+    repository: &Path,
+    folder: &Path,
+) -> Result<Option<CheckoutView>, Error> {
+    let (root, existing) = match marker(folder)? {
+        None => return Ok(None),
+        Some((root, None)) => return Err(no_locator(&root).into()),
+        Some((root, Some(existing))) => (root, existing),
+    };
+    let view = owner.checkout_view_for_root(&root, limits()).await?;
+    let repository = std::fs::canonicalize(repository)?;
+    admitted_locator(&repository, &view, &existing.checkout_id, Some(&existing))?;
+    Ok(Some(view))
+}
+
 /// Admit the locator and the native binding, for writes or for one read snapshot.
 ///
 /// A read prints the note [`ARRIVED`] on standard error when stock Fossil added

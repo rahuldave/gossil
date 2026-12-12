@@ -304,6 +304,8 @@ async fn start_makes_a_change_then_takes_it() {
         repository_id: entry(),
         label: Some("web".into()),
         tasks: vec![task.clone()],
+        versions: Vec::new(),
+        points: Vec::new(),
     };
     for query in [
         ChangeQuery::Key(&first.0),
@@ -806,4 +808,672 @@ async fn the_proof_refuses_two_links_with_one_relation_id() {
         refused.to_string().contains("share the relation ID"),
         "{refused}"
     );
+}
+
+/// Give a request to bind a fixture commit to a change, with no working copy.
+/// # Arguments
+/// * `change` - The key of the change.
+/// * `oid` - The ID of the commit.
+/// * `parents` - The IDs of its parents.
+/// * `relation` - The relation ID of a new point.
+/// # Returns
+/// The request, dated 20 seconds after noon.
+fn bind<'a>(
+    change: &'a str,
+    registry: &'a str,
+    oid: &'a str,
+    parents: &'a [String],
+    relation: &'a str,
+) -> crate::storage::ChangeBind<'a> {
+    crate::storage::ChangeBind {
+        change,
+        registry_id: registry,
+        algorithm: crate::change_record::CommitAlgorithm::Sha1,
+        oid,
+        parents,
+        working_copy: None,
+        relation,
+        date: date(20),
+        user: "agent",
+    }
+}
+
+/// Make the fixture repository with one started change.
+/// # Returns
+/// The owner and the key of the change.
+async fn started(path: &std::path::Path) -> (LocalOwnerRepository, String) {
+    let mut owner = repository(path).await;
+    let first = keys("q", "00000000000000000000000000000000000000c1");
+    let stamp = json!("2026-11-18T12:00:10Z");
+    owner
+        .start_change(request(&git(), &first, &stamp, &task()), limits())
+        .await
+        .unwrap();
+    (owner, first.0)
+}
+
+/// Bind writes the version and the point, which the full proof admits. A second bind of the
+/// same commit writes nothing and gives the same point, and show reads both.
+#[tokio::test]
+async fn bind_writes_a_version_and_a_point_then_finds_them() {
+    use crate::storage::PointMember;
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let oid = "a".repeat(40);
+    let parents = ["b".repeat(40), "c".repeat(40)];
+    let entry = entry();
+    let bound = owner
+        .bind_change(
+            bind(&change, &entry, &oid, &parents, &"s".repeat(32)),
+            limits(),
+        )
+        .await
+        .unwrap();
+    assert!(bound.written);
+    assert_eq!(bound.change, change);
+    assert_eq!(
+        bound.point.members,
+        vec![
+            PointMember::Version { oid: oid.clone() },
+            PointMember::State { task: task() }
+        ]
+    );
+    assert_eq!(
+        bound.point.address,
+        format!("point:{}", &bound.point.payload[..10])
+    );
+    owner.verify(limits().admission).await.unwrap();
+    let after = snapshot(&mut owner).await;
+    let again = owner
+        .bind_change(
+            bind(&change, &entry, &oid, &parents, &"o".repeat(32)),
+            limits(),
+        )
+        .await
+        .unwrap();
+    assert!(!again.written);
+    assert_eq!(again.point, bound.point);
+    assert_eq!(snapshot(&mut owner).await, after);
+    // A root commit, with no parent, is a second version with its own point.
+    let root = "d".repeat(40);
+    let second = owner
+        .bind_change(bind(&change, &entry, &root, &[], &"o".repeat(32)), limits())
+        .await
+        .unwrap();
+    assert!(second.written);
+    owner.verify(limits().admission).await.unwrap();
+    let found = owner
+        .find_changes(ChangeQuery::Key(&change), limits().admission)
+        .await
+        .unwrap();
+    // Each version records the parents that Git gives, in order, and a root commit none.
+    for (commit, expected) in [(&oid, &parents[..]), (&root, &[][..])] {
+        let payload = one_text(
+            &mut owner,
+            &format!("SELECT payload_hash FROM g_change_commit WHERE oid='{commit}'"),
+        )
+        .await;
+        let (mut budget, _, _) = ledgers();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let (_, _, bytes) = tx
+            .recorded_content(&owner.principal, &payload, &mut budget)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        let crate::change_record::ReadOutcome::Valid(record) = crate::change_record::read_with(
+            &bytes,
+            &mut crate::change_record::Allowance::default(),
+        ) else {
+            panic!("the payload {payload} is no valid record")
+        };
+        let Record::ChangeVersion(version) = *record else {
+            panic!("the payload {payload} is no version")
+        };
+        assert_eq!(version.commit.oid, *commit);
+        assert_eq!(version.commit.source_repository.repository_id, entry);
+        assert_eq!(version.actual_parents.len(), expected.len());
+        for (parent, wanted) in version.actual_parents.iter().zip(expected) {
+            assert_eq!(parent.oid, *wanted);
+            assert_eq!(
+                parent.algorithm,
+                crate::change_record::CommitAlgorithm::Sha1
+            );
+            assert_eq!(parent.source_repository.repository_id, entry);
+        }
+    }
+    assert_eq!(found[0].versions, vec![oid, root]);
+    assert_eq!(found[0].points, vec![bound.point, second.point]);
+    let current = owner
+        .find_changes(ChangeQuery::Current(&git()), limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(current, found);
+}
+
+/// Bind refuses a change that the repository lacks, a change of another source, a commit
+/// of another object format, an ID that is not hex and a working copy that is not
+/// registered, and writes nothing.
+#[tokio::test]
+async fn bind_refuses_each_bad_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let before = snapshot(&mut owner).await;
+    let (entry, other, relation) = (entry(), "n".repeat(32), "s".repeat(32));
+    let (oid, long, bad) = ("a".repeat(40), "a".repeat(64), "zz".to_owned());
+    let unknown = "o".repeat(32);
+    let working = crate::storage::BoundWorkingCopy {
+        checkout_id: "gone".into(),
+        root: "/gone".into(),
+        device: "1".into(),
+        inode: "2".into(),
+    };
+    let mut sha256 = bind(&change, &entry, &long, &[], &relation);
+    sha256.algorithm = crate::change_record::CommitAlgorithm::Sha256;
+    let mut unregistered = bind(&change, &entry, &oid, &[], &relation);
+    unregistered.working_copy = Some(&working);
+    let link = one_text(&mut owner, "SELECT relation_id FROM g_change_issue").await;
+    let cases = [
+        (
+            bind(&unknown, &entry, &oid, &[], &relation),
+            "no change has the key",
+        ),
+        (
+            bind(&change, &other, &oid, &[], &relation),
+            "is not the Git entry",
+        ),
+        (sha256, "another source or object format"),
+        (
+            bind(&change, &entry, &bad, &[], &relation),
+            "the version of the commit zz",
+        ),
+        (unregistered, "is no longer registered as the checkout gone"),
+        (
+            bind(&change, &entry, &oid, &[], &link),
+            "names another record",
+        ),
+    ];
+    for (request, expected) in cases {
+        let refused = owner.bind_change(request, limits()).await.unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+    assert_eq!(snapshot(&mut owner).await, before);
+}
+
+/// The full proof refuses each changed row of a version or a point, and the checks of each
+/// write refuse each row that names nothing.
+#[tokio::test]
+async fn the_proof_refuses_each_changed_bind_row() {
+    let other = "o".repeat(32);
+    let cases = [
+        ("another commit", "UPDATE g_change_commit SET oid='e'||substr(oid,2)".to_owned(), false),
+        ("a native commit", "UPDATE g_change_commit SET backend='native'".to_owned(), true),
+        ("a commit of no change", format!("UPDATE g_change_commit SET change_key='{other}'"), true),
+        ("a commit of no version", "UPDATE g_change_commit SET payload_hash='e'||substr(payload_hash,2)".to_owned(), true),
+        ("no commit row", "DELETE FROM g_change_commit".to_owned(), false),
+        ("an inactive point", "UPDATE g_change_point SET active=0".to_owned(), true),
+        ("a member of another kind", "UPDATE g_change_point SET member_kind='other' WHERE member_kind='state'".to_owned(), true),
+        ("a member of another task", format!("UPDATE g_change_point SET member_ref='{other}' WHERE member_kind='state'"), false),
+        ("a point of no change", format!("UPDATE g_change_point SET change_key='{other}'"), true),
+        ("a shared point", "UPDATE g_change_point SET scope_key='shared'".to_owned(), true),
+        ("no point row", "DELETE FROM g_change_point".to_owned(), false),
+        ("a public point", "DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid=(SELECT carrier_hash FROM g_change_record WHERE record_kind='change_point'))".to_owned(), true),
+    ];
+    for (case, sql, write_refuses) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut owner, change) = started(&temp.path().join("repo")).await;
+        let entry = entry();
+        owner
+            .bind_change(
+                bind(&change, &entry, &"a".repeat(40), &[], &"s".repeat(32)),
+                limits(),
+            )
+            .await
+            .unwrap();
+        if !tamper(&mut owner, &sql).await {
+            println!("{case}: the schema refuses it");
+            continue;
+        }
+        let refused = owner.verify(limits().admission).await;
+        assert!(refused.is_err(), "{case}: the proof admits it");
+        let again = owner
+            .bind_change(
+                bind(&change, &entry, &"f".repeat(40), &[], &"p".repeat(32)),
+                limits(),
+            )
+            .await;
+        assert_eq!(again.is_err(), write_refuses, "{case}: {again:?}");
+    }
+}
+
+/// The full proof refuses a point that shares the relation ID of a link, which the writer
+/// refuses.
+#[tokio::test]
+async fn the_proof_refuses_a_point_with_the_relation_id_of_a_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let link = one_text(&mut owner, "SELECT relation_id FROM g_change_issue").await;
+    let moved = "s".repeat(32);
+    assert!(
+        tamper(
+            &mut owner,
+            &format!("UPDATE g_change_issue SET relation_id='{moved}'")
+        )
+        .await
+    );
+    owner
+        .bind_change(
+            bind(&change, &entry(), &"a".repeat(40), &[], &link),
+            limits(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        tamper(
+            &mut owner,
+            &format!("UPDATE g_change_issue SET relation_id='{link}'")
+        )
+        .await
+    );
+    let refused = owner.verify(limits().admission).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("share the relation ID"),
+        "{refused}"
+    );
+}
+
+/// Bind refuses a change row whose declaration heads are no JSON or name no one
+/// declaration, and an attachment on the change that is no carrier.
+#[tokio::test]
+async fn bind_refuses_a_change_that_its_rows_do_not_prove() {
+    for (sql, expected) in [
+        (
+            "UPDATE g_change SET declaration_heads='x'",
+            "declaration heads of a change",
+        ),
+        (
+            "UPDATE g_change SET declaration_heads='[]'",
+            "has no one declaration with a source",
+        ),
+        (
+            "UPDATE g_change SET declaration_heads=(SELECT json_array(payload_hash) FROM g_change_record WHERE record_kind='issue_change_link')",
+            "has no one declaration with a source",
+        ),
+        (
+            "INSERT INTO attachment(attachid,mtime,src,target,filename,comment,user) SELECT b.rid,9e6,'x',c.ticket_uuid,'f','','agent' FROM blob b, g_change c WHERE b.uuid=(SELECT payload_hash FROM g_change_record WHERE record_kind='logical_change')",
+            "is not the carrier of a Gossil record",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut owner, change) = started(&temp.path().join("repo")).await;
+        assert!(tamper(&mut owner, sql).await, "{sql}");
+        let refused = owner
+            .bind_change(
+                bind(&change, &entry(), &"a".repeat(40), &[], &"s".repeat(32)),
+                limits(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+}
+
+/// The record store refuses a version or a point on a K that is no change, and a point that
+/// names a version that the change does not hold.
+#[tokio::test]
+async fn the_store_refuses_a_version_or_a_point_of_no_change() {
+    use crate::change_record::{ChangePoint, Member, RecordRef};
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let ticket = one_text(&mut owner, "SELECT ticket_uuid FROM g_change").await;
+    let point = |ticket: &str| {
+        Record::ChangePoint(ChangePoint {
+            change_id: EntityId {
+                key: change.clone(),
+                repository_id: HOST.into(),
+                ticket_uuid: ticket.into(),
+            },
+            relation_id: "s".repeat(32),
+            members: vec![Member::Version(RecordRef {
+                carrier: "1".repeat(64),
+                payload: "2".repeat(64),
+            })],
+            active: true,
+            supersedes: Vec::new(),
+        })
+    };
+    let mut unknown = point(&ticket);
+    if let Record::ChangePoint(point) = &mut unknown {
+        point.members.push(Member::Checkin {
+            compartment: "m".repeat(32),
+            checkin: "c".repeat(64),
+        });
+    }
+    // A state that names the task with the K of its project is no state of the task.
+    let mut misnamed = point(&ticket);
+    if let Record::ChangePoint(point) = &mut misnamed {
+        point.members.push(Member::State {
+            project: "k".repeat(32),
+            state: crate::change_record::EntityState {
+                repository_id: HOST.into(),
+                key: task(),
+                ticket_uuid: PROJECT_K.into(),
+                alias_groups: vec![vec!["d".repeat(64)]],
+                contributor_ids: vec!["d".repeat(64)],
+                scope: crate::change_record::Scope::Combined,
+            },
+        });
+    }
+    for (record, expected) in [
+        (
+            unknown,
+            "which is no version of the change stored before it",
+        ),
+        (
+            misnamed,
+            "which is no version of the change stored before it",
+        ),
+        (point(TASK_K), "is neither"),
+        (
+            point(&ticket),
+            "which is no version of the change stored before it",
+        ),
+    ] {
+        let (mut budget, mut parse, mut sql) = ledgers();
+        let mut tx = owner.store.begin_write().await.unwrap();
+        let refused = tx
+            .store_private_records(
+                &owner.principal,
+                &PrivateRecordWrite {
+                    entities: &[],
+                    records: &[record],
+                    date: date(20),
+                    user: "agent",
+                    locations: &[],
+                    defaults: &[],
+                },
+                limits().admission,
+                &mut budget,
+                &mut parse,
+                &mut sql,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+        tx.rollback().await.unwrap();
+    }
+}
+
+/// The rules of a version refuse each fault that the writer never writes.
+#[test]
+fn the_rules_of_a_version_refuse_each_fault() {
+    use super::super::change_store::{TicketFacts, check_version};
+    use crate::change_record::{
+        ChangeVersion, CommitAlgorithm, CommitRef, ObjectFormat, RecordRef, Source,
+    };
+    let key = "q".repeat(32);
+    let ticket = TicketFacts {
+        key: &key,
+        ticket: "00000000000000000000000000000000000000c1",
+        host: HOST,
+        artifacts: &[],
+        before: None,
+    };
+    let source = Source {
+        backend: Backend::Git,
+        repository_id: entry(),
+    };
+    let commit = |algorithm, oid: &str| CommitRef {
+        algorithm,
+        oid: oid.into(),
+        source_repository: source.clone(),
+    };
+    let good = ChangeVersion {
+        change_id: EntityId {
+            key: key.clone(),
+            repository_id: HOST.into(),
+            ticket_uuid: ticket.ticket.into(),
+        },
+        resolution: None,
+        commit: commit(CommitAlgorithm::Sha256, &"a".repeat(64)),
+        actual_parents: vec![commit(CommitAlgorithm::Sha256, &"b".repeat(64))],
+        supersedes: Vec::new(),
+    };
+    let formats = BTreeMap::from([(entry(), ObjectFormat::Sha256)]);
+    check_version(&good, &ticket, Some(&source), &formats).unwrap();
+    let reference = RecordRef {
+        carrier: "1".repeat(64),
+        payload: "2".repeat(64),
+    };
+    let native = Source {
+        backend: Backend::Native,
+        repository_id: entry(),
+    };
+    let mut other_id = good.clone();
+    other_id.change_id.key = "p".repeat(32);
+    let mut resolved = good.clone();
+    resolved.resolution = Some(reference.clone());
+    let mut replaces = good.clone();
+    replaces.supersedes = vec![reference];
+    let mut parent = good.clone();
+    parent.actual_parents = vec![commit(CommitAlgorithm::Sha1, &"b".repeat(40))];
+    for (version, source, expected) in [
+        (&other_id, Some(&source), "names another entity"),
+        (&good, None, "comes before the declaration"),
+        (&resolved, Some(&source), "has a resolution"),
+        (&replaces, Some(&source), "has a resolution"),
+        (&good, Some(&native), "no declared Git entry"),
+        (&parent, Some(&source), "another source or object format"),
+    ] {
+        let refused = check_version(version, &ticket, source, &formats).unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+}
+
+/// The rules of a point refuse each fault that the writer never writes.
+#[test]
+fn the_rules_of_a_point_refuse_each_fault() {
+    use super::super::change_store::{
+        CheckinFacts, PointFacts, TaskFacts, TicketFacts, check_point,
+    };
+    use crate::change_record::{ChangePoint, EntityState, Member, RecordRef, Scope};
+    let key = "q".repeat(32);
+    let ticket = TicketFacts {
+        key: &key,
+        ticket: "00000000000000000000000000000000000000c1",
+        host: HOST,
+        artifacts: &[],
+        before: Some(100),
+    };
+    let compartment = "m".repeat(32);
+    let project = "k".repeat(32);
+    let version = RecordRef {
+        carrier: "1".repeat(64),
+        payload: "2".repeat(64),
+    };
+    let creation = "3".repeat(64);
+    let state = EntityState {
+        repository_id: HOST.into(),
+        key: task(),
+        ticket_uuid: TASK_K.into(),
+        contributor_ids: vec![creation.clone()],
+        alias_groups: vec![vec![creation.clone()]],
+        scope: Scope::Combined,
+    };
+    let checkin = |hash: &str| Member::Checkin {
+        compartment: compartment.clone(),
+        checkin: hash.into(),
+    };
+    let good = ChangePoint {
+        change_id: EntityId {
+            key: key.clone(),
+            repository_id: HOST.into(),
+            ticket_uuid: ticket.ticket.into(),
+        },
+        relation_id: "s".repeat(32),
+        members: vec![
+            Member::Version(version.clone()),
+            checkin(&"c".repeat(64)),
+            Member::State {
+                project: project.clone(),
+                state: state.clone(),
+            },
+        ],
+        active: true,
+        supersedes: Vec::new(),
+    };
+    let branch = format!("gossil-compartment/{compartment}");
+    let facts = |rid: i64, private: bool, branch: Option<String>| CheckinFacts {
+        rid,
+        private,
+        branch,
+    };
+    let checkins = BTreeMap::from([
+        ("c".repeat(64), Some(facts(50, true, Some(branch.clone())))),
+        ("d".repeat(64), Some(facts(50, false, Some(branch.clone())))),
+        ("e".repeat(64), Some(facts(50, true, Some("trunk".into())))),
+        ("f".repeat(64), Some(facts(150, true, Some(branch)))),
+        ("0".repeat(64), None),
+    ]);
+    let natives = std::collections::BTreeSet::from([compartment.clone()]);
+    let tasks = BTreeMap::from([(
+        TASK_K.to_owned(),
+        TaskFacts {
+            key: task(),
+            project: project.clone(),
+            artifacts: vec![(10, creation.clone())],
+        },
+    )]);
+    let linked = std::collections::BTreeSet::from([task()]);
+    let versions = [version.clone()];
+    let all = PointFacts {
+        declared: true,
+        versions: &versions,
+        natives: &natives,
+        checkins: &checkins,
+        tasks: &tasks,
+        linked: &linked,
+    };
+    check_point(&good, &ticket, &all).unwrap();
+    let with = |members: Vec<Member>| ChangePoint {
+        members,
+        ..good.clone()
+    };
+    let state_of = |project: &str, state: &EntityState| Member::State {
+        project: project.into(),
+        state: state.clone(),
+    };
+    let mut shared = state.clone();
+    shared.scope = Scope::Shared;
+    let mut unknown = state.clone();
+    unknown.key = "u".repeat(32);
+    let mut other_id = good.clone();
+    other_id.change_id.repository_id = "f".repeat(40);
+    let mut inactive = good.clone();
+    inactive.active = false;
+    let other_version = RecordRef {
+        carrier: "4".repeat(64),
+        payload: "5".repeat(64),
+    };
+    let foreign = Member::Checkin {
+        compartment: "n".repeat(32),
+        checkin: "c".repeat(64),
+    };
+    let base = |extra: Member| {
+        with(vec![
+            Member::Version(version.clone()),
+            extra,
+            state_of(&project, &state),
+        ])
+    };
+    let cases = [
+        (other_id, "names another entity"),
+        (inactive, "is withdrawn or replaces a point"),
+        (
+            base(Member::Version(other_version)),
+            "which is no version of the change",
+        ),
+        (
+            with(vec![state_of(&project, &state)]),
+            "has 0 version members",
+        ),
+        (base(foreign), "no declared native compartment"),
+        (base(checkin(&"d".repeat(64))), "no private check-in"),
+        (base(checkin(&"e".repeat(64))), "no private check-in"),
+        (base(checkin(&"f".repeat(64))), "no private check-in"),
+        (base(checkin(&"0".repeat(64))), "no private check-in"),
+        (
+            with(vec![
+                Member::Version(version.clone()),
+                checkin(&"c".repeat(64)),
+                checkin(&"0".repeat(64)),
+            ]),
+            "or names it twice",
+        ),
+        (
+            with(vec![
+                Member::Version(version.clone()),
+                state_of(&project, &unknown),
+            ]),
+            "which this repository does not hold",
+        ),
+        (
+            with(vec![
+                Member::Version(version.clone()),
+                state_of(&"l".repeat(32), &state),
+            ]),
+            "which is not its project",
+        ),
+        (
+            with(vec![
+                Member::Version(version.clone()),
+                state_of(&project, &shared),
+            ]),
+            "has the scope shared",
+        ),
+        (
+            with(vec![Member::Version(version.clone())]),
+            "does not name the state of each task",
+        ),
+    ];
+    for (point, expected) in cases {
+        let refused = check_point(&point, &ticket, &all).unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+    let undeclared = PointFacts {
+        declared: false,
+        ..all
+    };
+    let refused = check_point(&good, &ticket, &undeclared).unwrap_err();
+    assert!(
+        refused.to_string().contains("comes before the declaration"),
+        "{refused}"
+    );
+}
+
+/// The address of a point takes 10 digits, and one more digit for each digit that it shares
+/// with another point.
+#[test]
+fn an_address_grows_until_no_other_point_shares_it() {
+    use super::super::change_bind::address;
+    let one = format!("{}1{}", "a".repeat(11), "0".repeat(52));
+    let two = format!("{}2{}", "a".repeat(11), "0".repeat(52));
+    let other = "b".repeat(64);
+    let all = [one.clone(), two.clone(), other.clone()];
+    assert_eq!(address(&one, &all), format!("point:{}1", "a".repeat(11)));
+    assert_eq!(address(&other, &all), format!("point:{}", "b".repeat(10)));
 }

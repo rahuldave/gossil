@@ -1238,10 +1238,7 @@ fn record_refs_value(references: &[RecordRef]) -> Value {
 /// # Returns
 /// The value.
 fn source_value(source: &Source) -> Value {
-    let backend = match source.backend {
-        Backend::Git => "git",
-        Backend::Native => "native",
-    };
+    let backend = source.backend.as_str();
     object_value(vec![
         ("backend", string(backend)),
         ("repository_id", string(&source.repository_id)),
@@ -1256,11 +1253,7 @@ fn source_value(source: &Source) -> Value {
 /// # Returns
 /// The value.
 fn commit_value(commit: &CommitRef) -> Value {
-    let algorithm = match commit.algorithm {
-        CommitAlgorithm::Sha1 => "sha1",
-        CommitAlgorithm::Sha256 => "sha256",
-        CommitAlgorithm::Sha3_256 => "sha3-256",
-    };
+    let algorithm = commit.algorithm.as_str();
     object_value(vec![
         ("algorithm", string(algorithm)),
         ("oid", string(&commit.oid)),
@@ -1335,10 +1328,7 @@ pub(super) fn to_value(record: &Record) -> Value {
     let kind = record.kind();
     let fields = match record {
         Record::Compartment(declaration) => {
-            let backend = match declaration.backend {
-                Backend::Git => "git",
-                Backend::Native => "native",
-            };
+            let backend = declaration.backend.as_str();
             let role = match declaration.role {
                 Role::Code => "code",
                 Role::Agentic => "agentic",

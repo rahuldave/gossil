@@ -46,7 +46,8 @@ enum Kind {
 
 /// One command of the sweep.
 struct Case {
-    /// The arguments after `gos`, with `{repo}`, `{home}`, `{task}` and `{source}` to fill in.
+    /// The arguments after `gos`, with `{repo}`, `{home}`, `{task}`, `{source}` and
+    /// `{commit}`, the Git commit at the head of `source`, to fill in.
     args: &'static [&'static str],
     /// The folder under the fixture home to run in.
     dir: &'static str,
@@ -282,6 +283,12 @@ const CASES: &[Case] = &[
         &["v", "change", "start", "task:{task}", "--path", "{source}"],
         Kind::Write,
     ),
+    case(
+        &[
+            "v", "change", "bind", "--commit", "{commit}", "--path", "{source}",
+        ],
+        Kind::Write,
+    ),
     case(&["v", "change", "show", "task:{task}"], Kind::Read),
     Case {
         args: &["v", "close"],
@@ -515,6 +522,12 @@ impl Fixture {
         let home = self.home.to_str().unwrap();
         let repo = self.repo.to_str().unwrap();
         let source = self.home.join("source");
+        let commit = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&source)
+            .output()
+            .unwrap();
+        let commit = String::from_utf8(commit.stdout).unwrap();
         let args: Vec<String> = case
             .args
             .iter()
@@ -523,6 +536,7 @@ impl Fixture {
                     .replace("{home}", home)
                     .replace("{task}", &self.task)
                     .replace("{source}", source.to_str().unwrap())
+                    .replace("{commit}", commit.trim())
             })
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();

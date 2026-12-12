@@ -959,18 +959,15 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 18 that this build does not write yet, and the rules of
-            // the three that `gos v change start` writes: a change, its planned_for link
-            // and the current change. The full proof replays each row; these rules see a
+            // The tables of catalog 19 that this build does not write yet, and the rules of
+            // the five that `gos v change start` and `gos v change bind` write: a change,
+            // its planned_for link, the current change, a version and a point. The full proof replays each row; these rules see a
             // row that names nothing.
             (
                 "g_change",
                 "SELECT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=c.ticket_uuid AND k.gossil_kind='artifact'))",
             ),
-            (
-                "g_change_commit",
-                "SELECT EXISTS(SELECT 1 FROM g_change_commit)",
-            ),
+            ("g_change_commit", super::change_store::CHANGE_COMMIT_RULE),
             (
                 "g_change_done",
                 "SELECT EXISTS(SELECT 1 FROM g_change_done)",
@@ -991,10 +988,7 @@ impl WriteTransaction<'_> {
                 "g_change_lineage",
                 "SELECT EXISTS(SELECT 1 FROM g_change_lineage)",
             ),
-            (
-                "g_change_point",
-                "SELECT EXISTS(SELECT 1 FROM g_change_point)",
-            ),
+            ("g_change_point", super::change_store::CHANGE_POINT_RULE),
             (
                 "g_change_resolution",
                 "SELECT EXISTS(SELECT 1 FROM g_change_resolution)",
