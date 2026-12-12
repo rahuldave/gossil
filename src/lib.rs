@@ -827,6 +827,8 @@ mod vcs_branch;
 mod vcs_capture;
 /// Print recorded files of a version with `cat`.
 mod vcs_cat;
+/// Start the change of a task and show a change with `change start` and `change show`.
+mod vcs_change;
 /// Close a checkout with `close`.
 mod vcs_close;
 /// Make, edit, list and show compartments with `compartment new`, `edit`, `list` and `show`.

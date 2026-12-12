@@ -56,7 +56,8 @@ pub use repository::check_capture_name;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, BranchEntry, BranchInfo, BranchListRequest,
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest, BranchState,
-    CHECKOUT_ROOT, CaptureOutcome, CaptureRequest, CatRequest, CheckoutStatus, CheckoutView,
+    CHECKOUT_LOCATION, CHECKOUT_ROOT, CaptureOutcome, CaptureRequest, CatRequest, ChangeEntry,
+    ChangeQuery, ChangeSource, ChangeStart, ChangeStarted, CheckoutStatus, CheckoutView,
     ClaimedPath, ClockDate, CloseRequest, CommitOptions, CompartmentCheckIn, CompartmentEntry,
     CompartmentStatus, CreateOptions, DefaultLocation, DiffRequest, FileAction, FileChange,
     FossilLock, HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket,

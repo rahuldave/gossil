@@ -119,6 +119,7 @@ tutorial-fossil:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_guide -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fossil_lock -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_compartment_cli -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_change_cli -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test compartment_read_cli -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test compartment_write_cli -- --ignored
 

@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 17 repository.
+//! Store and replay private Gest task and project tickets in a catalog 18 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -986,6 +986,8 @@ pub(super) struct ArtifactEntity {
     pub(super) declaration: Option<String>,
     /// The path patterns that the J card `gossil_paths` holds, for a native compartment.
     pub(super) paths: Option<Vec<String>>,
+    /// The RID and the native name of each artifact of the ticket, the creation first.
+    pub(super) artifacts: Vec<(i64, String)>,
 }
 
 /// The facts of the issues that the full proof keeps.
@@ -1484,8 +1486,10 @@ impl WriteTransaction<'_> {
         let (mut tables, mut rows) = (None, None);
         let (mut tasks, mut projects) = (0_i64, 0_i64);
         let mut project_ids = Vec::new();
-        // The artifact entities, by their K, for the carriers that target them.
+        // The artifact entities, by their K, for the carriers that target them, and the
+        // Gest ID and the artifacts of each task, by its K, for the links that name it.
         let mut entities = std::collections::BTreeMap::new();
+        let mut task_tickets = std::collections::BTreeMap::new();
         // The ticket changes that the replay of a creation read, which a later page skips,
         // and the facts of each change.
         let mut replayed = BTreeSet::new();
@@ -1521,8 +1525,22 @@ impl WriteTransaction<'_> {
                 {
                     return Err(StorageError::state(DIFFERS));
                 }
+                let artifacts: Vec<(i64, String)> = std::iter::once((*rid, hash.clone()))
+                    .chain(
+                        creation
+                            .changes
+                            .iter()
+                            .map(|change| (change.rid, change.hash.clone())),
+                    )
+                    .collect();
                 match &creation.record {
-                    IssueRecord::Task(_) => tasks += 1,
+                    IssueRecord::Task(task) => {
+                        tasks += 1;
+                        task_tickets.insert(
+                            creation.ticket_id.clone(),
+                            (task.gest_id.to_string(), artifacts),
+                        );
+                    }
                     IssueRecord::Project(_) => {
                         projects += 1;
                         // The first typed value of a project is its Gest ID, as text.
@@ -1535,6 +1553,7 @@ impl WriteTransaction<'_> {
                             title: artifact.title.clone(),
                             declaration: creation.declaration(),
                             paths: creation.paths(),
+                            artifacts,
                         };
                         entities.insert(creation.ticket_id.clone(), entity);
                     }
@@ -1603,7 +1622,7 @@ impl WriteTransaction<'_> {
         }
         // The carriers of the records, after every entity that they may target.
         let records = self
-            .admit_records(principal, limits, &entities, work, parse)
+            .admit_records(principal, limits, &entities, &task_tickets, work, parse)
             .await?;
         self.admit_compartments(
             &principal.repository,
@@ -1620,6 +1639,8 @@ impl WriteTransaction<'_> {
             .filter_map(|row| row.get(1).and_then(Value::as_text).cloned())
             .collect();
         self.admit_locations(principal, &git, row_bytes, work)
+            .await?;
+        self.admit_current_changes(principal, &records.changes, row_bytes, work)
             .await?;
         Ok(AdmittedIssues {
             facts,

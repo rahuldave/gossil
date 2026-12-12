@@ -126,7 +126,7 @@ async fn reject_mutation(sql: &str) {
     c.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
     let expected_constraint = match sql {
         "UPDATE g_storage SET storage_version=1" => {
-            Some("CHECK constraint failed: storage_version=17")
+            Some("CHECK constraint failed: storage_version=18")
         }
         "UPDATE g_vfile SET id=NULL" => Some("NOT NULL constraint failed: g_vfile.id"),
         "UPDATE g_vfile SET checkout_id=NULL" => {

@@ -1112,6 +1112,32 @@ a private change of the ticket of the compartment, so a clone holds none of it. 
 tracked working file from its compartment, so that its bytes cannot reach the code. The
 [command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
+## Name the change of a task
+
+A change is the work that closes a task. `gos v change start task:ID` names the change of a task. The
+first run makes a private change of the task, and makes it the current change of the folder. A later
+run finds the same change. Git holds the code of this folder, so the source of the change is the Git
+repository `hello`.
+
+`gos v change show` prints the change. Its last line, `points: none yet`, keeps a place for work that
+[Not yet in Gossil](#not-yet-in-gossil) lists:
+
+```text
+$ gos v change start task:nsuztslk
+made the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk), private
+current change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+$ gos v change show task:nsuztslk
+change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+source: git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk)
+privacy: private
+points: none yet
+```
+
+The change is a private Gest artifact, so no clone holds it. In a working copy with no Git repository,
+the source is the working copy itself. The [command reference](cli.md#start-the-change-of-a-task)
+gives the rules of `--path` and the refusals.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1527,8 +1553,9 @@ The features below are planned, and this build does not have them. Look for them
   other computers.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
-- **The binding of a Git commit to a trace and a task.** `gos v source add` registers a Git repository.
-  The commands that bind a commit, `gos v change`, come in a later release.
+- **The binding of a Git commit to a trace and a task.** `gos v source add` registers a Git repository,
+  and `gos v change start` names the change of a task. The commands that bind a commit to the change,
+  and its points, come in a later release.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

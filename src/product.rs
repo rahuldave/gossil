@@ -675,6 +675,11 @@ pub fn entry() -> std::process::ExitCode {
         return crate::vcs_source::run(&args[2..]);
     }
     if args.first().is_some_and(|arg| arg == "vcs")
+        && args.get(1).is_some_and(|arg| arg == "change")
+    {
+        return crate::vcs_change::run(&args[2..]);
+    }
+    if args.first().is_some_and(|arg| arg == "vcs")
         && args.get(1).is_some_and(|arg| arg == "compartment")
     {
         return crate::vcs_compartment::run(&args[2..]);
@@ -874,6 +879,7 @@ mod tests {
             "capture",
             "source",
             "compartment",
+            "change",
             "cat",
             "diff",
             "branch",
