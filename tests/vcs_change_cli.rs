@@ -193,7 +193,7 @@ fn start_makes_a_change_and_show_prints_it() {
         format!("the task {task} has the change {key}, source native\ncurrent change: {key}\n")
     );
     let shown = format!(
-        "change: {key}\ntask: {task}\nsource: native\nprivacy: private\npoints: none yet\n"
+        "change: {key}\ntitle: zqtaskxv parser\ntask: {task}\nsource: native\nprivacy: private\ndone: no\npoints: none yet\n"
     );
     for change in [key.clone(), key[..6].to_owned(), format!("task:{task}")] {
         assert_eq!(gos(&home, &["v", "change", "show", &change]), shown);
@@ -262,7 +262,7 @@ fn each_source_has_its_own_change() {
     assert_eq!(
         shown,
         format!(
-            "change: {git_key}\ntask: {task}\nsource: git web ({entry})\nprivacy: private\npoints: none yet\n"
+            "change: {git_key}\ntitle: zqtaskxv parser\ntask: {task}\nsource: git web ({entry})\nprivacy: private\ndone: no\npoints: none yet\n"
         )
     );
     let shown = gos(&home, &["v", "change", "show", &format!("task:{task}")]);
@@ -487,7 +487,11 @@ fn change_refuses_each_bad_request() {
     let outside = home.join("outside");
     std::fs::create_dir(&outside).unwrap();
     for (args, status, words) in [
-        (vec!["v", "change"], 64, "start, bind, show or hooks"),
+        (
+            vec!["v", "change"],
+            64,
+            "start, new, describe, done, bind, show or hooks",
+        ),
         (vec!["v", "change", "start", "kkk"], 64, "takes task:ID"),
         (
             vec!["v", "change", "bind", "x"],
@@ -499,7 +503,7 @@ fn change_refuses_each_bad_request() {
             64,
             "--head is given twice",
         ),
-        (vec!["v", "change", "done"], 69, "not available"),
+        (vec!["v", "change", "link"], 69, "not available"),
         (
             vec!["v", "change", "show", "kkk", "--at", "abcd"],
             64,
@@ -950,7 +954,7 @@ fn bind_without_a_working_copy_warns_and_writes_a_point() {
     assert_eq!(
         shown,
         format!(
-            "change: {key}\ntask: {task}\nsource: git web ({})\nprivacy: private\nversions:\n  git {root_commit}\n  git {merge}\npoints:\n  {first}\n    version git {root_commit}\n    task {task}\n  {second}\n    version git {merge}\n    task {task}\n",
+            "change: {key}\ntitle: zqtaskxv parser\ntask: {task}\nsource: git web ({})\nprivacy: private\ndone: no\nversions:\n  git {root_commit}\n  git {merge}\npoints:\n  {first}\n    version git {root_commit}\n    task {task}\n  {second}\n    version git {merge}\n    task {task}\n",
             query(
                 &home.join("repo"),
                 "SELECT compartment_id FROM g_compartment WHERE name='web'"
@@ -1417,7 +1421,8 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
 /// `FILE` or `file://`, nor a push holds the change key, its ticket, its declaration, its
 /// link, the title of its task, the version, the point, the Git commit or the check-in C
 /// that the point names. The same holds for a bind of `HEAD` and the check-in C of its
-/// snapshot, with an edit and a new working file of the compartment.
+/// snapshot, with an edit and a new working file of the compartment, and for a
+/// description, a done mark, its `implements` link and a change with no task.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
@@ -1479,20 +1484,62 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         snapped.starts_with("Recorded private check-in of the compartment agent: "),
         "{snapped}"
     );
+    // A description and a done mark of the Git change, with an implements link to its
+    // task, and a described change with no task.
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "change",
+            "describe",
+            &git_key,
+            "--title",
+            "zqtitlexv",
+            "-m",
+            "zqdescxv",
+        ],
+    );
+    let done = gos_in(&home, &web, &["v", "change", "done", &git_key]);
+    assert!(done.contains("implements: task "), "{done}");
+    let made = gos(
+        &home,
+        &[
+            "v",
+            "change",
+            "new",
+            "--title",
+            "zqnewtitlexv",
+            "-m",
+            "zqnewbodyxv",
+        ],
+    );
+    let new_key = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap()
+        .to_owned();
     let rows = fossil(
         &home,
         &[
             "sql",
             "-R",
             repo.to_str().unwrap(),
-            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'; SELECT payload_hash FROM g_change_commit; SELECT DISTINCT payload_hash FROM g_change_point; SELECT member_ref FROM g_change_point WHERE member_kind='checkin'",
+            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'; SELECT payload_hash FROM g_change_commit; SELECT DISTINCT payload_hash FROM g_change_point; SELECT member_ref FROM g_change_point WHERE member_kind='checkin'; SELECT payload_hash FROM g_change_done; SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname IN (SELECT 'tkt-'||ticket_uuid FROM g_change)",
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 20, "{rows}");
+    assert_eq!(secrets.len(), 31, "{rows}");
     secrets.extend([
         key,
         git_key,
+        new_key,
+        "zqtitlexv".to_owned(),
+        "zqdescxv".to_owned(),
+        "zqnewtitlexv".to_owned(),
+        "zqnewbodyxv".to_owned(),
+        "implements".to_owned(),
+        "change_done".to_owned(),
         task,
         oid,
         head_oid,

@@ -61,7 +61,8 @@ impl IssueFailure {
     /// Map an error of the locator, the storage boundary or the file system to a CLI-05 status.
     ///
     /// An older Gossil catalog (CAT-07) or lost Gossil tables in the chain give 78. A locator
-    /// error gives its own category, 78 or 74. A storage or I/O error in the chain
+    /// error gives its own category, 78 or 74. A row too large for one SQLite row gives 64, a
+    /// usage error, because the caller's text is too long. A storage or I/O error in the chain
     /// gives 74. Every other error is a refusal of the selection policy, such as a
     /// configured data directory that conflicts with the locator, and gives 78.
     /// # Arguments
@@ -72,6 +73,8 @@ impl IssueFailure {
         let chain = || std::iter::successors(Some(error), |current| current.source());
         let status = if crate::storage::unusable(error) {
             78
+        } else if crate::storage::row_too_large(error) {
+            64
         } else if let Some(locator) = error.downcast_ref::<crate::checkout_locator::Error>() {
             locator.code()
         } else if chain()

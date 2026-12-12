@@ -52,7 +52,7 @@ fn limits() -> IssueLimits {
     }
 }
 
-/// Create a new catalog 19 repository through the product initializer.
+/// Create a new catalog 20 repository through the product initializer.
 /// # Arguments
 /// * `path` - The absent repository file.
 /// # Returns

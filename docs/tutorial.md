@@ -1119,8 +1119,9 @@ first run makes a private change of the task, and makes it the current change of
 run finds the same change. Git holds the code of this folder, so the source of the change is the Git
 repository `hello`.
 
-`gos v change show` prints the change. Its last line, `points: none yet`, says that no Git commit is
-bound to the change yet:
+`gos v change show` prints the change. The change takes the title of the task. The line `done: no` says that
+the work goes on, and the last line, `points: none yet`, says that no Git commit is bound to the change
+yet:
 
 ```text
 $ gos v change start task:nsuztslk
@@ -1128,9 +1129,11 @@ made the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx for the task nsuztslknqpqyrkmrt
 current change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
 $ gos v change show task:nsuztslk
 change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+title: Greet a list of names
 task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 source: git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk)
 privacy: private
+done: no
 points: none yet
 ```
 
@@ -1158,9 +1161,11 @@ point:5d2b8e4f1a
   task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 $ gos v change show task:nsuztslk
 change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+title: Greet a list of names
 task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 source: git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk)
 privacy: private
+done: no
 versions:
   git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
 points:
@@ -1253,6 +1258,66 @@ $ gos v cat -r task:nsuztslk --path .agents/fix.log  # exit status 1
 
 The [command reference](cli.md#read-the-work-at-a-point) gives the forms of the names, and the rules
 of `update` and `checkout` at a point.
+
+## Describe a change and mark it done
+
+`gos v change describe` sets the title and the description of a change. `--title TEXT` sets the title,
+and `-m TEXT` or `-M FILE` sets the description. The change keeps its key, its versions and its points.
+`describe` writes them as a private ticket change, so no clone holds it:
+
+```text
+$ gos v change describe task:nsuztslk -m 'Read the names from names.txt, and log each fix.'
+described the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+```
+
+When the work is finished, `gos v change done` marks the change done. The done mark names each version
+of the change, the two Git commits here. The command also writes an `implements` link to the task, which says
+that these versions implement the task. The folder then has no current change:
+
+```text
+$ gos v change done task:nsuztslk
+marked the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx done, with 2 versions, private
+implements: task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+current change: none where it was the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, so gos v change start or new names the next one
+a done mark closes no task
+$ gos v change show pwqmxorl
+change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
+title: Greet a list of names
+task: nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+source: git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk)
+privacy: private
+done: yes, with the versions
+  git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+  git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+description:
+  Read the names from names.txt, and log each fix.
+versions:
+  git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+  git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+points:
+  point:5d2b8e4f1a
+    version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
+    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+  point:e4a7c2f9b1
+    version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+    checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+    task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+A done mark is final, so a second `done` writes nothing. A done mark closes no task, so the task stays open.
+`task:nsuztslk` now names no change, so a later `gos v change start task:nsuztslk` makes a new one.
+
+`gos v change new` makes a change that belongs to no task, for work that no task tracks yet. It
+becomes the current change of the folder, as `start` does:
+
+```text
+$ gos v change new --title 'Tidy the README'
+made the change ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk, with no task, source git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk), private
+current change: ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk
+```
+
+The [command reference](cli.md#describe-a-change) gives the rules of `new`, `describe` and `done`.
 
 ## Verify the repository
 
@@ -1672,8 +1737,7 @@ The features below are planned, and this build does not have them. Look for them
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It has no
-  `change new`, `describe`, `done` or `link`, and no `commit --change` for a change of the native
-  history.
+  `change link`, and no `commit --change` for a change of the native history.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

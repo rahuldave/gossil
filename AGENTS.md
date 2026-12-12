@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 19 repository and reads it again; its guide is
+  creation in a catalog 20 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -46,7 +46,8 @@ Read and follow @.agents/instructions/prose.md
   `gos v source add` and `gos v source list`, in `src/vcs_source.rs`, register a Git
   worktree and list the entries. `init` writes the `g_compartment` row `main`, and
   `issue init` the row `issues`. This build writes the kinds `compartment`,
-  `logical_change`, `planned_for`, `change_version` and `change_point`. Each table of catalog 19
+  `logical_change`, `planned_for`, `change_version`, `change_point`, `change_done` and the
+  `implements` role of `issue_change_link`. Each table of catalog 20
   that they do not fill stays
   required-empty. `just record-oracle` checks an
   entry with stock Fossil.
@@ -107,6 +108,19 @@ Read and follow @.agents/instructions/prose.md
   `change_store.rs` hold the rules for the writer and for `admit_records`, which compares
   `g_change_commit` and `g_change_point` with the replay. `change show` lists the versions and the
   points, each as `point:` and at least 10 hex digits.
+- Change text and done marks. Slice 1 of step 9 builds `gos v change new`, `describe` and `done`, in
+  `src/vcs_change.rs`. `new_change`, `describe_change` and `done_change` are in
+  `src/storage/change_done.rs`. `new` writes a change with no task, through `write_change_entity` of
+  `change_start.rs`, and makes it current. `describe` writes one private ticket change on the K of the
+  change. It is a J patch of `title`, `body` or both, and of `updated_at`, which `change_description_bytes`
+  in `src/gest_ticket.rs` emits. `derive_change` of `issue_ticket.rs` replays it for an artifact with
+  no declaration and no paths. `done` writes the final `change_done`, which names each stored
+  version, and with a version an `implements` link to each task of the change. It deletes each
+  `g_current_change` row of the change, and closes no task. `check_done`, `check_implements` and
+  `check_complete` in `change_store.rs` hold the rules for the writer and for `admit_records`, which
+  compares `g_change_done` and the `implements` rows of `g_change_issue` with the replay.
+  `LIVE_CHANGES` leaves out a done change, so `task:ID` then names none. `tests/change_done_cli.rs` holds
+  the cases, and the ignored oracle of `tests/vcs_change_cli.rs` checks a description and a done mark.
 - Change hooks: `gos v change bind --head`, `change hooks show` and `change hooks install
   --hook post-commit` build slice 3 of step 8. `head_commit` in `src/vcs_change.rs` reads `HEAD`; an
   unborn `HEAD` exits 78, and a detached one binds. `snapshot` first runs `add_paths` with
@@ -259,8 +273,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 19, the newest catalog. Every command refuses a
-repository at catalog 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 or 18 with exit 78 and a message to create a
+New repositories start at catalog 20, the newest catalog. Every command refuses a
+repository at catalog 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 or 19 with exit 78 and a message to create a
 new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -268,8 +282,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 19. The metered private put admits
-only catalog 19, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 20. The metered private put admits
+only catalog 20, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
@@ -277,7 +291,7 @@ One branch per working copy. A working copy has one head, the check-in that it i
 at, public or private, and its branch is the branch of that head. The head lives in
 `g_checkout.head`.
 
-No working file has a scope, and catalog 19 has no table that holds one. The design
+No working file has a scope, and catalog 20 has no table that holds one. The design
 is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
 `compartment-addressing-amendment.md` of the specification.
 
@@ -466,7 +480,7 @@ carriers of the record store. They are written through `recording_put_payload` i
 put in `src/storage/content.rs`. `make_public` in
 `src/storage/content/deltify.rs` publishes an existing private file version whose
 bytes a public commit records, and deletes its ledger row in the same transaction.
-A commit moves the head to the new check-in. Catalog 19 has no receipts of
+A commit moves the head to the new check-in. Catalog 20 has no receipts of
 publication.
 
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks
@@ -847,11 +861,21 @@ Gossil 0.73.0 writes the versions and the points of a change. Gossil 0.72.0 and 
 yet` for a change with points. So 0.72 refuses marker 19, and each command of 0.73.0 refuses
 catalog 18. The developer made the call in step 8, slice 2, and it is still to be confirmed.
 
-Each command refuses every SQLite file at catalog 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 or
-18, by its marker or its schema fingerprint, with exit 78 and a message to create a new
-repository. `the_catalog_18_of_0_72_is_refused_with_exit_78` in `tests/catalog_line.rs`
-builds catalog 18 from `tests/fixtures/catalog18-from-19.sql`, and
-`gossil_0_72_refuses_a_catalog_19_file_by_its_marker_and_fingerprint` checks the marker
+Catalog 20 changes only the check of the marker of `g_storage`, which names catalog 20.
+Gossil 0.76.0 writes descriptions, done marks and `implements` links. Gossil 0.75.0 holds
+`g_change_done` empty, refuses an `implements` row only as a row of a table that must stay empty,
+and its proof refuses the ticket change of a description. Its `change show` prints neither the
+description nor the done mark. So 0.75 refuses marker 20, and each command of 0.76.0 refuses catalog 19. The developer made the
+call in step 9, slice 1, and it is still to be confirmed.
+
+Each command refuses every SQLite file at catalog 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+or 19, by its marker or its schema fingerprint, with exit 78 and a message to create a new
+repository. `the_catalog_19_of_0_75_is_refused_with_exit_78` in `tests/catalog_line.rs`
+builds catalog 19 from `tests/fixtures/catalog19-from-20.sql`, and
+`gossil_0_75_refuses_a_catalog_20_file_by_its_marker_and_fingerprint` checks the marker
+and the fingerprint that 0.75 refuses. `the_catalog_18_of_0_72_is_refused_with_exit_78`
+applies `tests/fixtures/catalog18-from-19.sql` after it, and
+`gossil_0_72_refuses_a_catalog_20_file_by_its_marker_and_fingerprint` checks the marker
 and the fingerprint that 0.72 refuses. `the_catalog_17_of_0_71_is_refused_with_exit_78`
 applies `tests/fixtures/catalog17-from-18.sql` after it, and
 `gossil_0_71_refuses_a_catalog_18_file_by_its_marker_and_fingerprint` checks the marker
@@ -987,7 +1011,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 19 with and without that exact trigger, by two
+catalog admits catalog 20 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -1208,7 +1232,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.75.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.76.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

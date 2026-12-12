@@ -2093,3 +2093,97 @@ fn the_entry_facts_give_each_format_and_each_native_id() {
         vec!["n1".to_owned()]
     );
 }
+
+/// The replay admits a description change only on an artifact with no declaration and no
+/// patterns, with only the fields that Gossil writes. It refuses that change on a Git
+/// registry entry, which has a declaration. It also refuses a change that sets one more field.
+#[tokio::test]
+async fn the_replay_refuses_a_description_change_that_gossil_does_not_write() {
+    use super::super::issue_ticket::{Stored, derive_change};
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    let record = declaration(K, "m", ANCHOR);
+    let creation = entity(K, "m", Some(&hash_of(&record)));
+    write(&mut owner, &[creation], &[record], &[], &[])
+        .await
+        .unwrap();
+    write(&mut owner, &[entity(OTHER_K, "n", None)], &[], &[], &[])
+        .await
+        .unwrap();
+    let l = limits();
+    let mut budget = Budget::new(l.admission.content).unwrap();
+    let mut parse = ParseWork::new(l.admission.parser).unwrap();
+    let mut tx = owner.store.begin_write().await.unwrap();
+    let mut proven = Vec::new();
+    for k in [K, OTHER_K] {
+        let (creation, _) = tx
+            .prove_ticket(&owner.principal, k, l.admission, &mut budget, &mut parse)
+            .await
+            .unwrap();
+        proven.push(creation);
+    }
+    let [mut registry, mut plain] = <[Creation; 2]>::try_from(proven).ok().unwrap();
+    let later = NativeDate::parse(b"2026-11-19T12:00:00Z").unwrap();
+    let described = |creation: &Creation, k: &str| {
+        let mut artifact = creation.artifact().unwrap().clone();
+        artifact.title = "Parse".into();
+        crate::gest_ticket::change_description_bytes(
+            &artifact,
+            crate::gest_ticket::DescriptionFields {
+                title: true,
+                body: false,
+            },
+            k.as_bytes(),
+            b"agent",
+            later,
+            65_536,
+        )
+        .unwrap()
+    };
+    let stored = || Stored {
+        rid: 0,
+        hash: String::new(),
+        receipt: 0,
+    };
+    let refused = derive_change(
+        &mut tx,
+        &described(&registry, K),
+        stored(),
+        &mut registry,
+        &mut parse,
+        &mut budget,
+    )
+    .await;
+    assert!(refused.is_err(), "a registry entry");
+    // The same change with one more J field, and its own Z card.
+    let good = described(&plain, OTHER_K);
+    let body = String::from_utf8(good[..good.len() - 35].to_vec()).unwrap();
+    let wider = body.replace("J title", "J status x\nJ title");
+    assert_ne!(wider, body);
+    let wider = format!(
+        "{wider}Z {}\n",
+        to_hex(&crate::artifact_checksum::md5(wider.as_bytes()))
+    );
+    let refused = derive_change(
+        &mut tx,
+        wider.as_bytes(),
+        stored(),
+        &mut plain,
+        &mut parse,
+        &mut budget,
+    )
+    .await;
+    assert!(refused.is_err(), "one more field");
+    derive_change(
+        &mut tx,
+        &good,
+        stored(),
+        &mut plain,
+        &mut parse,
+        &mut budget,
+    )
+    .await
+    .unwrap();
+    assert_eq!(plain.artifact().unwrap().title, "Parse");
+    tx.rollback().await.unwrap();
+}

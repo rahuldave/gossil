@@ -959,27 +959,21 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 19 that this build does not write yet, and the rules of
-            // the five that `gos v change start` and `gos v change bind` write: a change,
-            // its planned_for link, the current change, a version and a point. The full proof replays each row; these rules see a
-            // row that names nothing.
+            // The tables of catalog 20 that this build does not write yet, and the rules of
+            // the six that `gos v change start`, `bind` and `done` write: a change, its
+            // links to tasks, the current change, a version, a point and a done mark. The
+            // full proof replays each row; these rules see a row that names nothing.
             (
                 "g_change",
                 "SELECT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=c.ticket_uuid AND k.gossil_kind='artifact'))",
             ),
             ("g_change_commit", super::change_store::CHANGE_COMMIT_RULE),
-            (
-                "g_change_done",
-                "SELECT EXISTS(SELECT 1 FROM g_change_done)",
-            ),
+            ("g_change_done", super::change_store::CHANGE_DONE_RULE),
             (
                 "g_change_edge",
                 "SELECT EXISTS(SELECT 1 FROM g_change_edge)",
             ),
-            (
-                "g_change_issue",
-                "SELECT EXISTS(SELECT 1 FROM g_change_issue i WHERE i.scope_key<>'combined' OR i.role<>'planned_for' OR i.active IS NOT 1 OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=i.change_key) OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=i.issue_ticket AND k.gossil_kind='task'))",
-            ),
+            ("g_change_issue", super::change_store::CHANGE_ISSUE_RULE),
             (
                 "g_change_landing",
                 "SELECT EXISTS(SELECT 1 FROM g_change_landing)",
@@ -1006,10 +1000,7 @@ impl WriteTransaction<'_> {
             ),
             // The current change of a Git location or of a working copy, whose location
             // is `checkout:` and the checkout ID.
-            (
-                "g_current_change",
-                "SELECT EXISTS(SELECT 1 FROM g_current_change x WHERE NOT EXISTS(SELECT 1 FROM g_local_owner o WHERE o.owner_id=x.owner_id) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=x.change_key AND c.ticket_uuid=x.change_ticket) OR NOT (EXISTS(SELECT 1 FROM g_source_location l WHERE l.owner_id=x.owner_id AND l.location_id=x.location_id) OR EXISTS(SELECT 1 FROM g_checkout k WHERE 'checkout:'||k.checkout_id=x.location_id)))",
-            ),
+            ("g_current_change", super::change_start::CURRENT_CHANGE_RULE),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",

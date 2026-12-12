@@ -544,6 +544,15 @@ takes `checkin:HASH` and `task:ID`. The address of a point, such as `point:06cbb
 `update` moves one compartment to the check-in of the point. The
 [command reference](cli.md#read-the-work-at-a-point) gives the rules.
 
+`gos v change describe CHANGE --title TEXT -m TEXT` sets the title and the description of a change, as
+a private ticket change. `gos v change new` makes a change with no task, and makes it the
+current change. The [command reference](cli.md#describe-a-change) gives the rules.
+
+When the work is finished, `gos v change done CHANGE` writes the final done mark of the change. With a version, it also
+writes an `implements` link to each task of the change. It closes no task. It clears the current
+change, and `task:ID` then names no change. The [command reference](cli.md#mark-a-change-done) gives
+the rules.
+
 ## Work on a branch
 
 A branch is a chain of commits with a name. Gossil has two kinds. A private branch keeps work in

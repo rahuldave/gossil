@@ -19,11 +19,16 @@
 //! native and derived row. `WriteTransaction::admit_locations` checks the local rows
 //! `g_source_location` and `g_git_checkout` against the declared entries.
 //!
-//! This build writes and admits three record kinds. A `compartment` declaration gives a
+//! This build writes and admits six record kinds. A `compartment` declaration gives a
 //! row of `g_compartment`. A `logical_change` declaration gives a row of `g_change`, and an
-//! `issue_change_link` of the role `planned_for` a row of `g_change_issue`. `gos v change
-//! start` writes the last two, through `src/storage/change_start.rs`. Each later kind adds
-//! its arm to `derived_rows`, to the plan of the writer and to the check of
+//! `issue_change_link` of the role `planned_for` or `implements` a row of `g_change_issue`.
+//! `gos v change start` writes the declaration and the `planned_for` link, through
+//! `src/storage/change_start.rs`. A `change_version` gives a row of `g_change_commit`, and a
+//! `change_point` one row of `g_change_point` for each member, which `gos v change bind`
+//! writes. A `change_done` gives a row of `g_change_done`, and `gos v change done` writes it
+//! with an `implements` link to each task of the change.
+//!
+//! Each later kind adds its arm to `derived_rows`, to the plan of the writer and to the check of
 //! `WriteTransaction::admit_records`, and takes its table out of the guards of the tables
 //! that stay empty.
 //!
@@ -44,10 +49,10 @@ use super::recorded_history::{
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, Principal, StorageError};
 use crate::artifact::ArtifactType;
 use crate::change_record::{
-    Allowance, Backend, ChangePoint, ChangeVersion, CommitAlgorithm, CommitRef,
-    CompartmentDeclaration, EntityState, LogicalChange, Member, ObjectFormat, PlannedForLink,
-    ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes, carrier_hash,
-    check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
+    Allowance, Backend, ChangeDone, ChangePoint, ChangeVersion, CommitAlgorithm, CommitRef,
+    CompartmentDeclaration, EntityState, ImplementsLink, LogicalChange, Member, ObjectFormat,
+    PlannedForLink, ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes,
+    carrier_hash, check_carrier_for, encode_checked, parse_carrier, payload_hash, read_with,
 };
 use crate::native_date::NativeDate;
 use crate::storage::{WriteTransaction, content::Budget, metered_query::SqlWork};
@@ -266,6 +271,21 @@ const CHANGE: &str = "INSERT INTO g_change(scope_key,change_key,ticket_uuid,decl
 /// Insert the `g_change_issue` row of a `planned_for` link.
 const CHANGE_ISSUE: &str = "INSERT INTO g_change_issue(scope_key,payload_hash,change_key,relation_id,role,issue_key,issue_ticket,active) VALUES('combined',?1,?2,?3,'planned_for',?4,?5,1)";
 
+/// Store the derived row of an `implements` link.
+const CHANGE_IMPLEMENTS: &str = "INSERT INTO g_change_issue(scope_key,payload_hash,change_key,relation_id,role,issue_key,issue_ticket,active) VALUES('combined',?1,?2,?3,'implements',?4,?5,1)";
+
+/// Store the derived row of a done mark.
+const CHANGE_DONE: &str = "INSERT INTO g_change_done(scope_key,payload_hash,change_key,versions) VALUES('combined',?1,?2,?3)";
+
+/// Read every derived row of a done mark, in key order.
+const ALL_CHANGE_DONES: &str = "SELECT scope_key,payload_hash,change_key,versions FROM g_change_done ORDER BY scope_key,payload_hash";
+
+/// Read the payload of the stored done mark of a change, the first by carrier.
+const STORED_DONE: &str = "SELECT payload_hash FROM g_change_record WHERE scope_key='combined' AND record_kind='change_done' AND target_k=?1 AND status='valid' ORDER BY carrier_hash LIMIT 1";
+
+/// Read the task of each `implements` link of one change.
+const IMPLEMENTED: &str = "SELECT issue_key FROM g_change_issue WHERE scope_key='combined' AND role='implements' AND change_key=?1 ORDER BY 1";
+
 /// Read every row of `g_change`, in column order and key order.
 const ALL_CHANGES: &str = "SELECT scope_key,change_key,ticket_uuid,declaration_heads FROM g_change ORDER BY scope_key,change_key";
 
@@ -297,6 +317,14 @@ pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_chang
 /// name a change and a stored point. The full proof replays each row, and this rule finds a
 /// row that names nothing.
 pub(super) const CHANGE_POINT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_point m WHERE m.scope_key<>'combined' OR m.active IS NOT 1 OR m.member_kind NOT IN('version','checkin','state') OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_point' AND r.change_key=m.change_key))";
+
+/// Find a row of `g_change_done` that names no done mark of its change, for the checks of
+/// each command. The full proof replays each row.
+pub(super) const CHANGE_DONE_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_done d WHERE d.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=d.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=d.payload_hash AND r.record_kind='change_done' AND r.change_key=d.change_key))";
+
+/// Find a row of `g_change_issue` that names no link of a change to a task, for the checks
+/// of each command. The full proof replays each row.
+pub(super) const CHANGE_ISSUE_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_issue i WHERE i.scope_key<>'combined' OR i.role NOT IN('planned_for','implements') OR i.active IS NOT 1 OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=i.change_key) OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=i.issue_ticket AND k.gossil_kind='task'))";
 
 /// Read the RID and the private flag of a check-in by its hash.
 const CHECKIN_ROW: &str = "SELECT b.rid,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=?1";
@@ -741,6 +769,249 @@ pub(super) fn check_point(
         );
     }
     Ok(())
+}
+
+/// Refuse a `change_done` that this build does not write (CHANGE-06, COMP-04).
+///
+/// The done mark names its own change, which has a declaration and no done mark stored
+/// before it. Its versions are exactly the versions of the change stored before it, so a
+/// change with no version gets a done mark with an empty set (COMP-T21).
+/// # Arguments
+/// * `done` - The done mark.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `declared` - Whether the change has a declaration stored before the done mark.
+/// * `versions` - The reference of each version of the change stored before it.
+/// * `earlier` - Whether the change has a done mark stored before it.
+/// # Returns
+/// Success when the done mark follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_done(
+    done: &ChangeDone,
+    ticket: &TicketFacts<'_>,
+    declared: bool,
+    versions: &[RecordRef],
+    earlier: bool,
+) -> Result<(), StorageError> {
+    check_change_id(&done.change_id, ticket, "change_done")?;
+    let refuse = |why: &str| {
+        Err(StorageError::state(format!(
+            "a change_done of the change {} {why}",
+            ticket.key
+        )))
+    };
+    if !declared {
+        return refuse("comes before the declaration of its change");
+    }
+    if earlier {
+        return refuse(
+            "follows another done mark of the change, and a change has one, since a done mark is final (COMP-04)",
+        );
+    }
+    let named: BTreeSet<(&str, &str)> = done
+        .versions
+        .iter()
+        .map(|version| (version.payload.as_str(), version.carrier.as_str()))
+        .collect();
+    let held: BTreeSet<(&str, &str)> = versions
+        .iter()
+        .map(|version| (version.payload.as_str(), version.carrier.as_str()))
+        .collect();
+    if named != held {
+        return refuse("does not name exactly the versions of the change stored before it");
+    }
+    Ok(())
+}
+
+/// The facts of the repository that the rules of an `implements` link need.
+pub(super) struct ImplementsFacts<'a> {
+    /// The versions of the done mark of the change stored before the link, or `None` when
+    /// the change has no done mark before it.
+    pub(super) done: Option<&'a [RecordRef]>,
+    /// The Gest ID and the artifacts of the task that the link names, or `None` when no task
+    /// has its K.
+    pub(super) task: Option<(&'a str, &'a [(i64, String)])>,
+    /// The Gest ID of each task that a `planned_for` link of the change names.
+    pub(super) linked: &'a BTreeSet<String>,
+    /// The Gest ID of each task that an `implements` link of the change before this one
+    /// names.
+    pub(super) implemented: &'a BTreeSet<String>,
+}
+
+/// Refuse an `implements` link that this build does not write (CHANGE-05, CHANGE-06,
+/// COMP-04).
+///
+/// The link names its own change, which has a done mark stored before it, and exactly the
+/// versions of that done mark, which are not empty. Its issue is a task of the host that a
+/// `planned_for` link of the change names, with no other `implements` link to it, and its
+/// state names a state of that task. It is active and replaces nothing.
+/// # Arguments
+/// * `link` - The link.
+/// * `ticket` - The facts of the ticket of the change.
+/// * `facts` - The facts of the repository.
+/// # Returns
+/// Success when the link follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_implements(
+    link: &ImplementsLink,
+    ticket: &TicketFacts<'_>,
+    facts: &ImplementsFacts<'_>,
+) -> Result<(), StorageError> {
+    check_change_id(&link.change_id, ticket, "implements link")?;
+    let refuse = |why: String| {
+        Err(StorageError::state(format!(
+            "the implements link of the change {} {why}",
+            ticket.key
+        )))
+    };
+    let Some(done) = facts.done else {
+        return refuse("comes before the done mark of its change".into());
+    };
+    let named: BTreeSet<(&str, &str)> = link
+        .versions
+        .iter()
+        .map(|version| (version.payload.as_str(), version.carrier.as_str()))
+        .collect();
+    let finished: BTreeSet<(&str, &str)> = done
+        .iter()
+        .map(|version| (version.payload.as_str(), version.carrier.as_str()))
+        .collect();
+    if named != finished {
+        return refuse("does not name exactly the versions of the done mark of the change".into());
+    }
+    let issue = &link.issue;
+    let Some((_, artifacts)) = facts
+        .task
+        .filter(|(key, _)| *key == issue.key && issue.repository_id == ticket.host)
+    else {
+        return refuse(format!(
+            "names the task {}, which this repository does not hold",
+            issue.key
+        ));
+    };
+    if !facts.linked.contains(&issue.key) {
+        return refuse(format!(
+            "names the task {}, for which the change was not planned",
+            issue.key
+        ));
+    }
+    if facts.implemented.contains(&issue.key) {
+        return refuse(format!(
+            "names the task {}, which another implements link of the change names",
+            issue.key
+        ));
+    }
+    check_state(&link.issue_state, artifacts, ticket.before, "issue_state")?;
+    if !link.active || !link.supersedes.is_empty() {
+        return refuse("is withdrawn or replaces a link, which this build does not write".into());
+    }
+    Ok(())
+}
+
+/// Refuse a relation ID that another record of the replay has (CHANGE-06).
+/// # Arguments
+/// * `relations` - The relation ID of each link and point of the replay so far.
+/// * `id` - The relation ID of the next record.
+/// # Returns
+/// Success when no other record has the ID, after the ID joins the set.
+/// # Errors
+/// Refuses an ID that another record has.
+fn unique_relation(relations: &mut BTreeSet<String>, id: &str) -> Result<(), StorageError> {
+    if relations.insert(id.to_owned()) {
+        Ok(())
+    } else {
+        Err(StorageError::state(format!(
+            "two records share the relation ID {id}"
+        )))
+    }
+}
+
+/// Refuse a done mark whose `implements` links do not match the tasks of its change
+/// (COMP-04, COMP-T21).
+///
+/// A done mark with a version has an `implements` link to each task that a `planned_for`
+/// link of the change names, and to no other. A done mark with no version has no link.
+/// # Arguments
+/// * `key` - The key of the change.
+/// * `finished` - The versions of the done mark.
+/// * `linked` - The task of each `planned_for` link of the change.
+/// * `implemented` - The task of each `implements` link of the change.
+/// # Returns
+/// Success when the links match.
+/// # Errors
+/// Refuses links that do not match.
+pub(super) fn check_complete(
+    key: &str,
+    finished: &[RecordRef],
+    linked: &BTreeSet<String>,
+    implemented: &BTreeSet<String>,
+) -> Result<(), StorageError> {
+    let matched = if finished.is_empty() {
+        implemented.is_empty()
+    } else {
+        implemented == linked
+    };
+    if matched {
+        Ok(())
+    } else {
+        Err(StorageError::state(format!(
+            "the done mark of the change {key} does not have an implements link to exactly each task of the change"
+        )))
+    }
+}
+
+/// Give the derived `g_change_done` row of a done mark, in column order.
+///
+/// The column `versions` holds the JSON array of the payload hash of each finished version,
+/// in byte order.
+/// # Arguments
+/// * `done` - The done mark.
+/// * `payload` - The payload hash of the done mark.
+/// * `key` - The key of the change.
+/// # Returns
+/// The row.
+pub(super) fn done_row(done: &ChangeDone, payload: &str, key: &str) -> Vec<Value> {
+    let mut versions: Vec<serde_json::Value> = done
+        .versions
+        .iter()
+        .map(|version| serde_json::Value::String(version.payload.clone()))
+        .collect();
+    versions.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    vec![
+        Value::Text("combined".into()),
+        Value::Text(payload.into()),
+        Value::Text(key.into()),
+        Value::Text(serde_json::Value::Array(versions).to_string()),
+    ]
+}
+
+/// Give the derived `g_change_issue` row of a link, in column order.
+/// # Arguments
+/// * `payload` - The payload hash of the link.
+/// * `key` - The key of the change.
+/// * `relation` - The relation ID of the link.
+/// * `role` - `planned_for` or `implements`.
+/// * `issue` - The task of the link.
+/// # Returns
+/// The row.
+fn issue_row(
+    payload: &str,
+    key: &str,
+    relation: &str,
+    role: &str,
+    issue: &crate::change_record::EntityId,
+) -> Vec<Value> {
+    vec![
+        Value::Text("combined".into()),
+        Value::Text(payload.into()),
+        Value::Text(key.into()),
+        Value::Text(relation.into()),
+        Value::Text(role.into()),
+        Value::Text(issue.key.clone()),
+        Value::Text(issue.ticket_uuid.clone()),
+        Value::Integer(1),
+    ]
 }
 
 /// Give the derived `g_change_commit` row of a version, in column order.
@@ -1488,6 +1759,11 @@ impl WriteTransaction<'_> {
         let mut linked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut commits: Vec<Vec<Value>> = Vec::new();
         let mut points: Vec<Vec<Value>> = Vec::new();
+        // The finished versions of the done mark of each change by K, the tasks of its
+        // `implements` links, and the expected rows of `g_change_done`.
+        let mut dones: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
+        let mut implemented: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut done_rows: Vec<Vec<Value>> = Vec::new();
         let mut after = i64::MIN;
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -1659,16 +1935,13 @@ impl WriteTransaction<'_> {
                         .insert(link.issue.key.clone());
                     links.insert(
                         carrier.payload_hash.clone(),
-                        vec![
-                            Value::Text("combined".into()),
-                            Value::Text(carrier.payload_hash.clone()),
-                            Value::Text(entity.gest_id.clone()),
-                            Value::Text(link.relation_id.clone()),
-                            Value::Text("planned_for".into()),
-                            Value::Text(link.issue.key.clone()),
-                            Value::Text(link.issue.ticket_uuid.clone()),
-                            Value::Integer(1),
-                        ],
+                        issue_row(
+                            &carrier.payload_hash,
+                            &entity.gest_id,
+                            &link.relation_id,
+                            "planned_for",
+                            &link.issue,
+                        ),
                     );
                 } else if let Record::ChangeVersion(version) = record {
                     let (formats, _) = entry_facts(compartments.values());
@@ -1698,13 +1971,46 @@ impl WriteTransaction<'_> {
                             linked: linked.get(&carrier.target).unwrap_or(&none),
                         },
                     )?;
-                    if !relations.insert(point.relation_id.clone()) {
-                        return Err(StorageError::state(format!(
-                            "two records share the relation ID {}",
-                            point.relation_id
-                        )));
-                    }
+                    unique_relation(&mut relations, &point.relation_id)?;
                     points.extend(point_rows(&point, &carrier.payload_hash, &entity.gest_id));
+                } else if let Record::ChangeDone(done) = record {
+                    check_done(
+                        &done,
+                        &ticket,
+                        changes.contains_key(&carrier.target),
+                        versions.get(&carrier.target).map_or(&[], Vec::as_slice),
+                        dones.contains_key(&carrier.target),
+                    )?;
+                    done_rows.push(done_row(&done, &carrier.payload_hash, &entity.gest_id));
+                    dones.insert(carrier.target.clone(), done.versions);
+                } else if let Record::Implements(link) = record {
+                    let task = tasks
+                        .get(&link.issue.ticket_uuid)
+                        .map(|task| (task.key.as_str(), task.artifacts.as_slice()));
+                    let none = BTreeSet::new();
+                    let done_of = implemented.entry(carrier.target.clone()).or_default();
+                    check_implements(
+                        &link,
+                        &ticket,
+                        &ImplementsFacts {
+                            done: dones.get(&carrier.target).map(Vec::as_slice),
+                            task,
+                            linked: linked.get(&carrier.target).unwrap_or(&none),
+                            implemented: done_of,
+                        },
+                    )?;
+                    done_of.insert(link.issue.key.clone());
+                    unique_relation(&mut relations, &link.relation_id)?;
+                    links.insert(
+                        carrier.payload_hash.clone(),
+                        issue_row(
+                            &carrier.payload_hash,
+                            &entity.gest_id,
+                            &link.relation_id,
+                            "implements",
+                            &link.issue,
+                        ),
+                    );
                 }
                 facts.push(RecordFact {
                     carrier_rid: rid,
@@ -1736,6 +2042,20 @@ impl WriteTransaction<'_> {
                     entity.gest_id
                 )));
             }
+        }
+        // A done mark with a version has an `implements` link to each task of its change,
+        // and a done mark with none has no link (COMP-04, COMP-T21).
+        let none = BTreeSet::new();
+        for (k, finished) in &dones {
+            let key = changes
+                .get(k)
+                .map_or(k.as_str(), |(key, _, _)| key.as_str());
+            check_complete(
+                key,
+                finished,
+                linked.get(k).unwrap_or(&none),
+                implemented.get(k).unwrap_or(&none),
+            )?;
         }
         // The Git source of each change is a declared Git entry.
         for (key, _, source) in changes.values() {
@@ -1790,6 +2110,7 @@ impl WriteTransaction<'_> {
         let tables = [
             (commits, ALL_CHANGE_COMMITS, &[0, 1, 2, 3, 4, 5][..]),
             (points, ALL_CHANGE_POINTS, &[0, 1, 5, 8][..]),
+            (done_rows, ALL_CHANGE_DONES, &[0, 1][..]),
         ];
         for (mut expected, sql, columns) in tables {
             expected.sort_by_key(|row| row_key(row, columns));
@@ -1918,7 +2239,9 @@ impl WriteTransaction<'_> {
             Record::LogicalChange(_)
             | Record::PlannedFor(_)
             | Record::ChangeVersion(_)
-            | Record::ChangePoint(_) => {}
+            | Record::ChangePoint(_)
+            | Record::Implements(_)
+            | Record::ChangeDone(_) => {}
         }
         Ok(CarrierReplay {
             rid,
@@ -2111,6 +2434,99 @@ impl WriteTransaction<'_> {
             ))
         })?;
         Ok(Some((key, source)))
+    }
+
+    /// Read the reference of each valid version stored on a K, in the order of its carrier
+    /// hash.
+    /// # Arguments
+    /// * `k` - The K of the change.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The references.
+    /// # Errors
+    /// Refuses exhausted ceilings and SQL failures.
+    pub(super) async fn stored_versions(
+        &mut self,
+        k: &str,
+        work: &mut Budget,
+    ) -> Result<Vec<RecordRef>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            STORED_VERSIONS,
+            vec![Value::Text(k.into())],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok(RecordRef {
+                    carrier: text(row.first())?,
+                    payload: text(row.get(1))?,
+                })
+            })
+            .collect()
+    }
+
+    /// Refuse a relation ID that a stored link or point, or another record of the write, has.
+    /// # Arguments
+    /// * `relations` - The relation ID of each record of the write so far.
+    /// * `id` - The relation ID of the next record.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when no other record has the ID, after the ID joins the set.
+    /// # Errors
+    /// Refuses an ID that another record has, exhausted ceilings and SQL failures.
+    async fn fresh_relation(
+        &mut self,
+        relations: &mut BTreeSet<String>,
+        id: &str,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let held = bounded_scalar(
+            self,
+            "SELECT (SELECT count(*) FROM g_change_issue WHERE relation_id=?1)+(SELECT count(*) FROM g_change_point WHERE relation_id=?1)",
+            vec![Value::Text(id.into())],
+            work,
+        )
+        .await?;
+        if held != 0 || !relations.insert(id.to_owned()) {
+            return Err(StorageError::state(format!(
+                "the relation ID {id} names another record"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Read the done mark stored on a K.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `k` - The K of the change.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The done mark, or `None` when the change has none.
+    /// # Errors
+    /// Refuses a payload that is no valid done mark with [`DIFFERS`], exhausted ceilings
+    /// and SQL failures.
+    pub(super) async fn stored_done(
+        &mut self,
+        principal: &Principal,
+        k: &str,
+        work: &mut Budget,
+    ) -> Result<Option<ChangeDone>, StorageError> {
+        let rows =
+            bounded_rows(self, STORED_DONE, vec![Value::Text(k.into())], 1, 256, work).await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let payload = text(row.first())?;
+        let (_, _, bytes) = self.recorded_content(principal, &payload, work).await?;
+        let record = valid_record(&bytes, &payload)?;
+        record
+            .into_done()
+            .ok_or(StorageError::state(DIFFERS))
+            .map(Some)
     }
 
     /// Give the D card of the newest artifact of a stored K: its newest ticket artifact or
@@ -2428,6 +2844,14 @@ impl WriteTransaction<'_> {
         let mut relations = BTreeSet::new();
         // The versions of each change of this write, by K.
         let mut new_versions: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
+        // The finished versions of a done mark of this write, and the tasks of its
+        // `implements` links, by K.
+        let mut new_dones: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
+        let mut new_implemented: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        // The tasks of each `planned_for` link of this write, and the key of each change of
+        // a done mark or an `implements` link of this write, by K.
+        let mut new_linked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut finishing: BTreeMap<String, String> = BTreeMap::new();
         let width = admission.parser.input_bytes;
         for record in request.records {
             let payload = encode_checked(record)
@@ -2460,11 +2884,15 @@ impl WriteTransaction<'_> {
                 continue;
             }
             let entity = fresh.get(&k);
-            // A version or a point targets a stored change.
+            // A version, a point, a done mark and an `implements` link target a stored change.
             let stored = match (entity, record) {
-                (None, Record::ChangeVersion(_) | Record::ChangePoint(_)) => {
-                    tx.stored_change(principal, &k, budget).await?
-                }
+                (
+                    None,
+                    Record::ChangeVersion(_)
+                    | Record::ChangePoint(_)
+                    | Record::ChangeDone(_)
+                    | Record::Implements(_),
+                ) => tx.stored_change(principal, &k, budget).await?,
                 _ => None,
             };
             let (key, title, own) = match (entity, &stored) {
@@ -2476,7 +2904,7 @@ impl WriteTransaction<'_> {
                 (None, Some((key, _))) => (key.clone(), String::new(), Vec::new()),
                 (None, None) => {
                     return Err(StorageError::state(format!(
-                        "a record of this build is stored with its new entity, or a version or a point with its stored change, and the ticket {k} is neither"
+                        "a record of this build is stored with its new entity, or a version, a point, a done mark or an implements link with its stored change, and the ticket {k} is neither"
                     )));
                 }
             };
@@ -2547,6 +2975,10 @@ impl WriteTransaction<'_> {
                         task.as_deref()
                             .map(|artifacts| (link.issue.key.as_str(), artifacts)),
                     )?;
+                    new_linked
+                        .entry(k.clone())
+                        .or_default()
+                        .insert(link.issue.key.clone());
                     let held = bounded_scalar(
                         tx,
                         "SELECT count(*) FROM g_change_issue WHERE relation_id=?1",
@@ -2571,28 +3003,82 @@ impl WriteTransaction<'_> {
                         ],
                     )]
                 }
+                Record::ChangeDone(done) => {
+                    let mut known = tx.stored_versions(&k, budget).await?;
+                    known.extend(new_versions.get(&k).into_iter().flatten().cloned());
+                    let earlier = tx.stored_done(principal, &k, budget).await?.is_some()
+                        || new_dones.contains_key(&k);
+                    check_done(done, &ticket, stored.is_some(), &known, earlier)?;
+                    new_dones.insert(k.clone(), done.versions.clone());
+                    finishing.insert(k.clone(), key.clone());
+                    let row = done_row(done, &hash, &key);
+                    vec![(CHANGE_DONE, row.into_iter().skip(1).collect())]
+                }
+                Record::Implements(link) => {
+                    // A later link could name only a task that a link of the done mark names
+                    // already, or no task of the change, so a link comes with its done mark.
+                    let finished = new_dones.get(&k).cloned();
+                    let task = match task_ticket(tx, &link.issue.key, budget).await? {
+                        Some(ticket) if ticket == link.issue.ticket_uuid => {
+                            Some(ticket_artifacts(tx, &ticket, budget).await?)
+                        }
+                        _ => None,
+                    };
+                    let linked = bounded_rows(
+                        tx,
+                        LINKED_TO,
+                        vec![Value::Text(key.clone())],
+                        usize::MAX,
+                        256,
+                        budget,
+                    )
+                    .await?;
+                    let linked: BTreeSet<String> = texts(&linked)?.into_iter().collect();
+                    let held = bounded_rows(
+                        tx,
+                        IMPLEMENTED,
+                        vec![Value::Text(key.clone())],
+                        usize::MAX,
+                        256,
+                        budget,
+                    )
+                    .await?;
+                    let implemented = new_implemented.entry(k.clone()).or_default();
+                    implemented.extend(texts(&held)?);
+                    check_implements(
+                        link,
+                        &ticket,
+                        &ImplementsFacts {
+                            done: finished.as_deref(),
+                            task: task
+                                .as_deref()
+                                .map(|artifacts| (link.issue.key.as_str(), artifacts)),
+                            linked: &linked,
+                            implemented,
+                        },
+                    )?;
+                    implemented.insert(link.issue.key.clone());
+                    tx.fresh_relation(&mut relations, &link.relation_id, budget)
+                        .await?;
+                    let row = issue_row(&hash, &key, &link.relation_id, "implements", &link.issue);
+                    vec![(
+                        CHANGE_IMPLEMENTS,
+                        vec![
+                            row[1].clone(),
+                            row[2].clone(),
+                            row[3].clone(),
+                            row[5].clone(),
+                            row[6].clone(),
+                        ],
+                    )]
+                }
                 Record::ChangeVersion(version) => {
                     let source = stored.as_ref().map(|(_, source)| source);
                     check_version(version, &ticket, source, &formats)?;
                     vec![(CHANGE_COMMIT, commit_row(version, &hash, &key))]
                 }
                 Record::ChangePoint(point) => {
-                    let rows = bounded_rows(
-                        tx,
-                        STORED_VERSIONS,
-                        vec![Value::Text(k.clone())],
-                        usize::MAX,
-                        256,
-                        budget,
-                    )
-                    .await?;
-                    let mut known = Vec::new();
-                    for row in &rows {
-                        known.push(RecordRef {
-                            carrier: text(row.first())?,
-                            payload: text(row.get(1))?,
-                        });
-                    }
+                    let mut known = tx.stored_versions(&k, budget).await?;
                     known.extend(new_versions.get(&k).into_iter().flatten().cloned());
                     let checkins = tx.member_checkins(point, width, budget).await?;
                     let mut tasks = BTreeMap::new();
@@ -2637,19 +3123,8 @@ impl WriteTransaction<'_> {
                             linked: &linked,
                         },
                     )?;
-                    let held = bounded_scalar(
-                        tx,
-                        "SELECT (SELECT count(*) FROM g_change_issue WHERE relation_id=?1)+(SELECT count(*) FROM g_change_point WHERE relation_id=?1)",
-                        vec![Value::Text(point.relation_id.clone())],
-                        budget,
-                    )
-                    .await?;
-                    if held != 0 || !relations.insert(point.relation_id.clone()) {
-                        return Err(StorageError::state(format!(
-                            "the relation ID {} names another record",
-                            point.relation_id
-                        )));
-                    }
+                    tx.fresh_relation(&mut relations, &point.relation_id, budget)
+                        .await?;
                     point_rows(point, &hash, &key)
                         .into_iter()
                         .map(|row| (CHANGE_POINT, row))
@@ -2702,6 +3177,37 @@ impl WriteTransaction<'_> {
                 carrier_name,
                 rows,
             });
+        }
+        // The rule of the full proof: a done mark with a version has an `implements` link to
+        // each task of its change, and a done mark with none has no link (COMP-04, COMP-T21).
+        for (k, key) in &finishing {
+            let finished = new_dones.get(k).map(Vec::as_slice).unwrap_or_default();
+            let linked = bounded_rows(
+                tx,
+                LINKED_TO,
+                vec![Value::Text(key.clone())],
+                usize::MAX,
+                256,
+                budget,
+            )
+            .await?;
+            let mut wanted: BTreeSet<String> = texts(&linked)?.into_iter().collect();
+            wanted.extend(new_linked.get(k).into_iter().flatten().cloned());
+            let mut implemented = match new_implemented.get(k) {
+                Some(tasks) => tasks.clone(),
+                None => BTreeSet::new(),
+            };
+            let held = bounded_rows(
+                tx,
+                IMPLEMENTED,
+                vec![Value::Text(key.clone())],
+                usize::MAX,
+                256,
+                budget,
+            )
+            .await?;
+            implemented.extend(texts(&held)?);
+            check_complete(key, finished, &wanted, &implemented)?;
         }
         for (k, Fresh { creation, .. }) in &fresh {
             if creation.declaration().is_some() && !declared.contains(k) {

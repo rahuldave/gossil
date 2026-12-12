@@ -1,9 +1,11 @@
 //! Hold the unit controls of `start_change` and `find_changes`. They check the write of
 //! the implicit change of a task, its reuse, the refusal of two live changes, and the
-//! refusal by the full proof and by each write of each changed row of a change.
+//! refusal by the full proof and by each write of each changed row of a change. They also
+//! check `new_change`, `describe_change` and `done_change`, and the rules of a done mark.
 use super::*;
 use crate::storage::{
-    InitializeOptions, Limits, PrivateIssueRequest, PrivateRecordWrite, SourceLocation,
+    ChangeDescribe, ChangeFinish, ChangeFinished, ChangeNew, InitializeOptions, Limits,
+    PrivateIssueRequest, PrivateRecordWrite, SourceLocation,
 };
 use serde_json::json;
 
@@ -303,7 +305,10 @@ async fn start_makes_a_change_then_takes_it() {
         backend: "git".into(),
         repository_id: entry(),
         label: Some("web".into()),
+        title: "Fix the parser".into(),
+        body: String::new(),
         tasks: vec![task.clone()],
+        done: None,
         versions: Vec::new(),
         points: Vec::new(),
     };
@@ -832,6 +837,8 @@ fn bind<'a>(
         oid,
         parents,
         working_copy: None,
+        current: None,
+        live: false,
         relation,
         date: date(20),
         user: "agent",
@@ -1494,5 +1501,738 @@ fn an_address_grows_until_no_other_point_shares_it() {
             error.to_string().contains("is not lowercase hex"),
             "{error}"
         );
+    }
+}
+
+/// Give a request to make a change with no task of the fixture Git source.
+fn made<'a>(key: &'a str, ticket: &'a str, stamp: &'a serde_json::Value) -> ChangeNew<'a> {
+    ChangeNew {
+        source: Box::leak(Box::new(git())),
+        key,
+        ticket,
+        title: "Tidy",
+        body: "first",
+        date: date(30),
+        stamp,
+        user: "agent",
+    }
+}
+
+/// Give a request to mark a change done.
+fn finish(change: &str) -> ChangeFinish<'_> {
+    ChangeFinish {
+        change,
+        date: date(40),
+        user: "agent",
+    }
+}
+
+/// New makes a change with no task and makes it current, describe replaces its text and
+/// writes nothing when the text stays, and done writes a final mark with an `implements`
+/// link to the task of a change with a version. The full proof admits each write.
+#[tokio::test]
+async fn new_describe_and_done_write_what_the_proof_admits() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let entry = entry();
+    let oid = "a".repeat(40);
+    owner
+        .bind_change(bind(&change, &entry, &oid, &[], &"s".repeat(32)), limits())
+        .await
+        .unwrap();
+    let stamp = json!("2026-11-18T12:00:30Z");
+    let fresh = "n".repeat(32);
+    owner
+        .new_change(
+            made(&fresh, "00000000000000000000000000000000000000c2", &stamp),
+            limits(),
+        )
+        .await
+        .unwrap();
+    owner.verify(limits().admission).await.unwrap();
+    let found = owner
+        .find_changes(ChangeQuery::Current(&git()), limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(found[0].key, fresh);
+    assert_eq!(
+        (found[0].title.as_str(), found[0].body.as_str()),
+        ("Tidy", "first")
+    );
+    assert!(found[0].tasks.is_empty() && found[0].done.is_none());
+    let describe = |title, body| ChangeDescribe {
+        change: &change,
+        title,
+        body,
+        date: date(35),
+        user: "agent",
+    };
+    assert!(
+        owner
+            .describe_change(describe(Some("Parse"), Some("the plan")), limits())
+            .await
+            .unwrap()
+    );
+    let after = snapshot(&mut owner).await;
+    assert!(
+        !owner
+            .describe_change(describe(Some("Parse"), None), limits())
+            .await
+            .unwrap()
+    );
+    assert_eq!(snapshot(&mut owner).await, after);
+    owner.verify(limits().admission).await.unwrap();
+    // The change of the task is current at no location now, so done clears none.
+    let finished = owner.done_change(finish(&change), limits()).await.unwrap();
+    assert_eq!(
+        finished,
+        ChangeFinished::Written {
+            versions: 1,
+            tasks: vec![task()],
+            cleared: 0,
+        }
+    );
+    owner.verify(limits().admission).await.unwrap();
+    let after = snapshot(&mut owner).await;
+    assert_eq!(
+        owner.done_change(finish(&change), limits()).await.unwrap(),
+        ChangeFinished::Already
+    );
+    assert_eq!(snapshot(&mut owner).await, after);
+    let found = owner
+        .find_changes(ChangeQuery::Key(&change), limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(found[0].done, Some(vec![oid]));
+    assert_eq!(
+        (found[0].title.as_str(), found[0].body.as_str()),
+        ("Parse", "the plan")
+    );
+    // Done of the current change clears it.
+    assert_eq!(
+        owner.done_change(finish(&fresh), limits()).await.unwrap(),
+        ChangeFinished::Written {
+            versions: 0,
+            tasks: Vec::new(),
+            cleared: 1,
+        }
+    );
+    assert!(
+        owner
+            .find_changes(ChangeQuery::Current(&git()), limits().admission)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    owner.verify(limits().admission).await.unwrap();
+}
+
+/// New refuses a repository with no project or with two, and a location that is not
+/// registered. Describe and done refuse a key that names no change. Each writes nothing.
+#[tokio::test]
+async fn new_describe_and_done_refuse_each_bad_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, _change) = started(&temp.path().join("repo")).await;
+    let stamp = json!("2026-11-18T12:00:30Z");
+    let ticket = "00000000000000000000000000000000000000c2";
+    let fresh = "n".repeat(32);
+    let before = snapshot(&mut owner).await;
+    let lost = ChangeSource::Git {
+        registry_id: entry(),
+        location_id: "y".repeat(32),
+    };
+    let request = ChangeNew {
+        source: &lost,
+        ..made(&fresh, ticket, &stamp)
+    };
+    let refused = owner.new_change(request, limits()).await.unwrap_err();
+    assert_eq!(snapshot(&mut owner).await, before, "{refused}");
+    let unknown = "o".repeat(32);
+    let refused = owner
+        .describe_change(
+            ChangeDescribe {
+                change: &unknown,
+                title: Some("x"),
+                body: None,
+                date: date(35),
+                user: "agent",
+            },
+            limits(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("no change has the key"),
+        "{refused}"
+    );
+    let refused = owner
+        .done_change(finish(&unknown), limits())
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("no change has the key"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    // With the one project archived, the repository has none.
+    assert!(
+        tamper(
+            &mut owner,
+            "UPDATE g_gest_projects SET archived_at='2026-11-18T12:00:00Z'"
+        )
+        .await
+    );
+    let tampered = snapshot(&mut owner).await;
+    let refused = owner
+        .new_change(made(&fresh, ticket, &stamp), limits())
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("no one project"), "{refused}");
+    assert_eq!(snapshot(&mut owner).await, tampered);
+}
+
+/// The writer refuses a done mark with no `implements` link to the task of a change with
+/// a version, and the shared rule refuses each mismatch of links and tasks.
+#[tokio::test]
+async fn a_done_mark_needs_an_implements_link_to_each_task() {
+    use super::super::change_store::check_complete;
+    use crate::change_record::{ChangeDone, RecordRef};
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let entry = entry();
+    owner
+        .bind_change(
+            bind(&change, &entry, &"a".repeat(40), &[], &"s".repeat(32)),
+            limits(),
+        )
+        .await
+        .unwrap();
+    let version = RecordRef {
+        carrier: one_text(
+            &mut owner,
+            "SELECT carrier_hash FROM g_change_record WHERE record_kind='change_version'",
+        )
+        .await,
+        payload: one_text(&mut owner, "SELECT payload_hash FROM g_change_commit").await,
+    };
+    let ticket = "00000000000000000000000000000000000000c1";
+    let done = Record::ChangeDone(ChangeDone {
+        change_id: EntityId {
+            key: change.clone(),
+            repository_id: HOST.into(),
+            ticket_uuid: ticket.into(),
+        },
+        versions: vec![version.clone()],
+    });
+    let before = snapshot(&mut owner).await;
+    let refused = owner
+        .write_private_records(
+            PrivateRecordWrite {
+                entities: &[],
+                records: &[done],
+                date: date(40),
+                user: "agent",
+                locations: &[],
+                defaults: &[],
+            },
+            limits(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("does not have an implements link"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    let tasks = std::collections::BTreeSet::from([task()]);
+    let none = std::collections::BTreeSet::new();
+    let versions = [version];
+    check_complete(&change, &versions, &tasks, &tasks).unwrap();
+    check_complete(&change, &[], &tasks, &none).unwrap();
+    for (finished, implemented) in [(&versions[..], &none), (&[][..], &tasks)] {
+        let refused = check_complete(&change, finished, &tasks, implemented).unwrap_err();
+        assert!(refused.to_string().contains(&change), "{refused}");
+    }
+}
+
+/// The rules of a done mark and of an `implements` link refuse each fault that the writer
+/// never writes.
+#[test]
+fn the_rules_of_a_done_mark_refuse_each_fault() {
+    use super::super::change_store::{ImplementsFacts, TicketFacts, check_done, check_implements};
+    use crate::change_record::{ChangeDone, EntityState, ImplementsLink, RecordRef, Scope};
+    let key = "q".repeat(32);
+    let ticket = TicketFacts {
+        key: &key,
+        ticket: "00000000000000000000000000000000000000c1",
+        host: HOST,
+        artifacts: &[],
+        before: Some(100),
+    };
+    let version = RecordRef {
+        carrier: "1".repeat(64),
+        payload: "2".repeat(64),
+    };
+    let other = RecordRef {
+        carrier: "3".repeat(64),
+        payload: "2".repeat(64),
+    };
+    let id = EntityId {
+        key: key.clone(),
+        repository_id: HOST.into(),
+        ticket_uuid: ticket.ticket.into(),
+    };
+    let done = ChangeDone {
+        change_id: id.clone(),
+        versions: vec![version.clone()],
+    };
+    let message = |result: Result<(), StorageError>| result.unwrap_err().to_string();
+    check_done(&done, &ticket, true, std::slice::from_ref(&version), false).unwrap();
+    for (declared, held, earlier, expected) in [
+        (
+            false,
+            &[version.clone()][..],
+            false,
+            "comes before the declaration",
+        ),
+        (
+            true,
+            &[version.clone()][..],
+            true,
+            "follows another done mark",
+        ),
+        (
+            true,
+            &[other.clone()][..],
+            false,
+            "does not name exactly the versions",
+        ),
+        (true, &[][..], false, "does not name exactly the versions"),
+    ] {
+        let refused = message(check_done(&done, &ticket, declared, held, earlier));
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
+    let mut moved = done.clone();
+    moved.change_id.key = "p".repeat(32);
+    let refused = message(check_done(
+        &moved,
+        &ticket,
+        true,
+        std::slice::from_ref(&version),
+        false,
+    ));
+    assert!(refused.contains("names another entity"), "{refused}");
+    let name = "4".repeat(64);
+    let artifacts = [(5, name.clone())];
+    let issue = EntityId {
+        key: task(),
+        repository_id: HOST.into(),
+        ticket_uuid: TASK_K.into(),
+    };
+    let link = ImplementsLink {
+        change_id: id,
+        relation_id: "r".repeat(32),
+        issue: issue.clone(),
+        issue_state: EntityState {
+            repository_id: HOST.into(),
+            key: task(),
+            ticket_uuid: TASK_K.into(),
+            contributor_ids: vec![name.clone()],
+            alias_groups: vec![vec![name.clone()]],
+            scope: Scope::Combined,
+        },
+        versions: vec![version.clone()],
+        active: true,
+        supersedes: Vec::new(),
+    };
+    let linked = std::collections::BTreeSet::from([task()]);
+    let none = std::collections::BTreeSet::new();
+    let task_id = task();
+    let finished = [version.clone()];
+    let facts = |done, task, linked, implemented| ImplementsFacts {
+        done,
+        task,
+        linked,
+        implemented,
+    };
+    let good = Some((task_id.as_str(), &artifacts[..]));
+    check_implements(
+        &link,
+        &ticket,
+        &facts(Some(&finished[..]), good, &linked, &none),
+    )
+    .unwrap();
+    let otherwise = [other];
+    let inactive = ImplementsLink {
+        active: false,
+        ..link.clone()
+    };
+    let mut moved = link.clone();
+    moved.change_id.key = "p".repeat(32);
+    let mut stale = link.clone();
+    stale.issue_state.contributor_ids = vec!["5".repeat(64)];
+    stale.issue_state.alias_groups = vec![vec!["5".repeat(64)]];
+    for (link, facts, expected) in [
+        (
+            &link,
+            facts(None, good, &linked, &none),
+            "comes before the done mark",
+        ),
+        (
+            &link,
+            facts(Some(&otherwise[..]), good, &linked, &none),
+            "does not name exactly the versions",
+        ),
+        (
+            &link,
+            facts(Some(&finished[..]), None, &linked, &none),
+            "which this repository does not hold",
+        ),
+        (
+            &link,
+            facts(Some(&finished[..]), good, &none, &none),
+            "for which the change was not planned",
+        ),
+        (
+            &link,
+            facts(Some(&finished[..]), good, &linked, &linked),
+            "which another implements link of the change names",
+        ),
+        (
+            &inactive,
+            facts(Some(&finished[..]), good, &linked, &none),
+            "is withdrawn or replaces a link",
+        ),
+        (
+            &moved,
+            facts(Some(&finished[..]), good, &linked, &none),
+            "names another entity",
+        ),
+        (
+            &stale,
+            facts(Some(&finished[..]), good, &linked, &none),
+            "issue_state",
+        ),
+    ] {
+        let refused = message(check_implements(link, &ticket, &facts));
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
+}
+
+/// The writer refuses an `implements` link with no done mark in the same write, and a link
+/// to a task that the repository lacks, and writes nothing. A done mark whose stored
+/// payload is no done mark is refused too.
+#[tokio::test]
+async fn the_writer_refuses_a_link_with_no_done_mark_or_task() {
+    use crate::change_record::{ChangeDone, EntityState, ImplementsLink, RecordRef, Scope};
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    owner
+        .bind_change(
+            bind(&change, &entry(), &"a".repeat(40), &[], &"s".repeat(32)),
+            limits(),
+        )
+        .await
+        .unwrap();
+    let version = RecordRef {
+        carrier: one_text(
+            &mut owner,
+            "SELECT carrier_hash FROM g_change_record WHERE record_kind='change_version'",
+        )
+        .await,
+        payload: one_text(&mut owner, "SELECT payload_hash FROM g_change_commit").await,
+    };
+    let creation = one_text(
+        &mut owner,
+        &format!("SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname='tkt-{TASK_K}'"),
+    )
+    .await;
+    let id = EntityId {
+        key: change.clone(),
+        repository_id: HOST.into(),
+        ticket_uuid: "00000000000000000000000000000000000000c1".into(),
+    };
+    let link = |ticket: &str| {
+        Record::Implements(ImplementsLink {
+            change_id: id.clone(),
+            relation_id: "w".repeat(32),
+            issue: EntityId {
+                key: task(),
+                repository_id: HOST.into(),
+                ticket_uuid: ticket.into(),
+            },
+            issue_state: EntityState {
+                repository_id: HOST.into(),
+                key: task(),
+                ticket_uuid: ticket.into(),
+                contributor_ids: vec![creation.clone()],
+                alias_groups: vec![vec![creation.clone()]],
+                scope: Scope::Combined,
+            },
+            versions: vec![version.clone()],
+            active: true,
+            supersedes: Vec::new(),
+        })
+    };
+    let done = Record::ChangeDone(ChangeDone {
+        change_id: id.clone(),
+        versions: vec![version.clone()],
+    });
+    let before = snapshot(&mut owner).await;
+    for (records, expected) in [
+        (vec![link(TASK_K)], "comes before the done mark"),
+        (
+            vec![done, link("00000000000000000000000000000000000000c9")],
+            "which this repository does not hold",
+        ),
+    ] {
+        let refused = owner
+            .write_private_records(
+                PrivateRecordWrite {
+                    entities: &[],
+                    records: &records,
+                    date: date(40),
+                    user: "agent",
+                    locations: &[],
+                    defaults: &[],
+                },
+                limits(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+        assert_eq!(snapshot(&mut owner).await, before, "{expected}");
+    }
+}
+
+/// The writer refuses, before any write, a description or a new change whose `ticket`,
+/// `ticketchng` or `event` row is too large for one SQLite row, and the CLI maps the refusal
+/// to status 64. SQLite would store such a value as NULL with no error. JSON escapes make the
+/// rows larger than the text. Under the real ceiling the writer stores the same description,
+/// and the proof admits it.
+#[tokio::test]
+async fn a_description_over_the_row_ceiling_is_refused_before_any_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let body = "\u{1}".repeat(4_000);
+    let describe = ChangeDescribe {
+        change: &change,
+        title: None,
+        body: Some(&body),
+        date: date(35),
+        user: "agent",
+    };
+    let before = snapshot(&mut owner).await;
+    crate::storage::inject_row_ceiling(Some(20_000));
+    let refused = owner.describe_change(describe, limits()).await.unwrap_err();
+    crate::storage::inject_row_ceiling(None);
+    assert!(crate::storage::row_too_large(&refused), "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains(" bytes is more than the 20000 bytes of one row"),
+        "{refused}"
+    );
+    assert_eq!(
+        crate::product::issue::IssueFailure::from_error(&refused).status,
+        64
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    // New stores a creation, which the same ceiling guards.
+    let stamp = json!("2026-11-18T12:00:30Z");
+    let fresh = "n".repeat(32);
+    let large = ChangeNew {
+        body: &body,
+        ..made(&fresh, "00000000000000000000000000000000000000c2", &stamp)
+    };
+    crate::storage::inject_row_ceiling(Some(20_000));
+    let refused = owner.new_change(large, limits()).await.unwrap_err();
+    crate::storage::inject_row_ceiling(None);
+    assert!(crate::storage::row_too_large(&refused), "{refused}");
+    assert_eq!(snapshot(&mut owner).await, before);
+    assert!(owner.describe_change(describe, limits()).await.unwrap());
+    owner.new_change(large, limits()).await.unwrap();
+    owner.verify(limits().admission).await.unwrap();
+}
+
+/// Done clears each current row of its change. The fixed-cost rule of each write and the
+/// full proof refuse a current row that names a done change, so the hook never binds a
+/// commit to a done change in silence.
+#[tokio::test]
+async fn a_current_row_of_a_done_change_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    assert_eq!(
+        owner.done_change(finish(&change), limits()).await.unwrap(),
+        ChangeFinished::Written {
+            versions: 0,
+            tasks: vec![],
+            cleared: 1,
+        }
+    );
+    owner.verify(limits().admission).await.unwrap();
+    let sql = format!(
+        "INSERT INTO g_current_change SELECT o.owner_id,l.location_id,c.change_key,c.ticket_uuid FROM g_local_owner o, g_source_location l, g_change c WHERE c.change_key='{change}'"
+    );
+    assert!(tamper(&mut owner, &sql).await);
+    let refused = owner.verify(limits().admission).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("g_current_change"),
+        "{refused}"
+    );
+    let tampered = snapshot(&mut owner).await;
+    let refused = owner
+        .describe_change(
+            ChangeDescribe {
+                change: &change,
+                title: Some("x"),
+                body: None,
+                date: date(35),
+                user: "agent",
+            },
+            limits(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("g_current_change"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, tampered);
+}
+
+/// A bind that took the current change of its location, or the live change of a task,
+/// refuses and writes nothing when a `done` of that change ran between its read and its
+/// write. A bind that names the change by its key binds the done change, as documented.
+#[tokio::test]
+async fn a_bind_of_the_current_change_refuses_after_a_done() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let entry = entry();
+    let oid = "a".repeat(40);
+    let relation = "s".repeat(32);
+    owner.done_change(finish(&change), limits()).await.unwrap();
+    let before = snapshot(&mut owner).await;
+    let current = crate::storage::ChangeBind {
+        current: Some(LOCATION),
+        ..bind(&change, &entry, &oid, &[], &relation)
+    };
+    let refused = owner.bind_change(current, limits()).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("is no longer the current change"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    let live = crate::storage::ChangeBind {
+        live: true,
+        ..bind(&change, &entry, &oid, &[], &relation)
+    };
+    let refused = owner.bind_change(live, limits()).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("so its task no longer names it"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    let bound = owner
+        .bind_change(bind(&change, &entry, &oid, &[], &relation), limits())
+        .await
+        .unwrap();
+    assert!(bound.written);
+    owner.verify(limits().admission).await.unwrap();
+}
+
+/// Show lists the versions of a done mark in the order of their binds, as it lists the
+/// versions of the change, and not in the order of the commit IDs.
+#[tokio::test]
+async fn a_done_mark_lists_its_versions_in_the_order_of_the_binds() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let entry = entry();
+    let (first, second) = ("b".repeat(40), "a".repeat(40));
+    owner
+        .bind_change(
+            bind(&change, &entry, &first, &[], &"s".repeat(32)),
+            limits(),
+        )
+        .await
+        .unwrap();
+    owner
+        .bind_change(
+            bind(
+                &change,
+                &entry,
+                &second,
+                std::slice::from_ref(&first),
+                &"t".repeat(32),
+            ),
+            limits(),
+        )
+        .await
+        .unwrap();
+    owner.done_change(finish(&change), limits()).await.unwrap();
+    let found = owner
+        .find_changes(ChangeQuery::Key(&change), limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(found[0].versions, vec![first.clone(), second.clone()]);
+    assert_eq!(found[0].done, Some(vec![first, second]));
+}
+
+/// The full proof compares the stored rows of a done mark and its `implements` links with
+/// the replay, and refuses each changed row. A deleted done row would make the done change
+/// live again.
+#[tokio::test]
+async fn the_proof_refuses_each_changed_done_row() {
+    let other = "o".repeat(32);
+    let cases = [
+        ("no done row", "DELETE FROM g_change_done".to_owned()),
+        (
+            "no version",
+            "UPDATE g_change_done SET versions='[]'".to_owned(),
+        ),
+        (
+            "a shared done row",
+            "UPDATE g_change_done SET scope_key='shared'".to_owned(),
+        ),
+        (
+            "no implements row",
+            "DELETE FROM g_change_issue WHERE role='implements'".to_owned(),
+        ),
+        (
+            "another task",
+            format!("UPDATE g_change_issue SET issue_key='{other}' WHERE role='implements'"),
+        ),
+        (
+            "a shared implements row",
+            "UPDATE g_change_issue SET scope_key='shared' WHERE role='implements'".to_owned(),
+        ),
+    ];
+    for (case, sql) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut owner, change) = started(&temp.path().join("repo")).await;
+        owner
+            .bind_change(
+                bind(&change, &entry(), &"a".repeat(40), &[], &"s".repeat(32)),
+                limits(),
+            )
+            .await
+            .unwrap();
+        owner.done_change(finish(&change), limits()).await.unwrap();
+        owner.verify(limits().admission).await.unwrap();
+        if !tamper(&mut owner, &sql).await {
+            println!("{case}: the schema refuses it");
+            continue;
+        }
+        let refused = owner.verify(limits().admission).await;
+        assert!(refused.is_err(), "{case}: the proof admits it");
     }
 }

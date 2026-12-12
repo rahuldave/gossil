@@ -340,6 +340,82 @@ pub fn compartment_paths_change_bytes(
     )
 }
 
+/// The fields of a change entity that one description change sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DescriptionFields {
+    /// Whether the change sets the title.
+    pub title: bool,
+    /// Whether the change sets the body.
+    pub body: bool,
+}
+
+/// Emit the ticket change that sets the description of a change.
+///
+/// `gos v change describe` writes it on the K of the change entity (COMP-11). It is a J
+/// patch, as GEST-01 asks. It holds the fields that it sets, `body`, `title` or both, and
+/// `updated_at`, and repeats the raw discriminators `gossil_kind=artifact` and
+/// `gossil_schema=1`. The J cards are sorted by name, and the K, U and D cards follow those
+/// of a creation. It holds no other field of the entity, so the patch changes nothing else.
+/// # Arguments
+/// * `artifact` - The entity after the change, validated by
+///   [`crate::gest_artifact_values::artifact_from_values`]. Only the fields that `fields`
+///   names and its `updated_at` are written.
+/// * `fields` - The fields that the change sets. At least one is set.
+/// * `ticket_id` - The 40-character lowercase hexadecimal K card of the change entity.
+/// * `actor` - Actor bytes for the U card.
+/// * `date` - The instant of the D card.
+/// * `max_output` - Maximum complete encoded artifact length in bytes.
+/// # Returns
+/// Complete uncompressed ticket change bytes.
+/// # Errors
+/// Refuses a change that sets no field with [`TicketError::Size`], and gives the errors of
+/// the shared ticket emitter.
+/// # Examples
+/// ```
+/// use gossil::gest_artifact_values::{ArtifactValueInputs, artifact_from_values};
+/// use gossil::gest_ticket::{DescriptionFields, change_description_bytes};
+/// use gossil::native_date::NativeDate;
+/// use serde_json::json;
+///
+/// let artifact = artifact_from_values(ArtifactValueInputs {
+///     gest_id: json!("zyxwvutsrqponmlkzyxwvutsrqponmlk"),
+///     project_id: json!("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"),
+///     title: json!("Parse dates"),
+///     body: json!("Use the D card."),
+///     metadata: json!({}),
+///     archived_at: json!(null),
+///     created_at: json!("2026-12-09T12:00:00Z"),
+///     updated_at: json!("2026-12-12T12:00:00Z"),
+/// })
+/// .unwrap();
+/// let date = NativeDate::parse(b"2026-12-12T12:00:00Z").unwrap();
+/// let k = b"0123456789abcdef0123456789abcdef01234567";
+/// let fields = DescriptionFields { title: false, body: true };
+/// let bytes = change_description_bytes(&artifact, fields, k, b"actor", date, 65_536).unwrap();
+/// assert!(bytes.starts_with(b"D 2026-12-12T12:00:00.000000000\nJ body \"Use\\sthe\\sD\\scard.\"\nJ gossil_kind artifact\nJ gossil_schema 1\nJ updated_at \"2026-12-12T12:00:00Z\"\nK "));
+/// ```
+pub fn change_description_bytes(
+    artifact: &ArtifactValues,
+    fields: DescriptionFields,
+    ticket_id: &[u8],
+    actor: &[u8],
+    date: NativeDate,
+    max_output: usize,
+) -> Result<Vec<u8>, TicketError> {
+    if !fields.title && !fields.body {
+        return Err(TicketError::Size);
+    }
+    let set: Vec<_> = canonical_artifact_fields(artifact)
+        .into_iter()
+        .filter(|(name, _)| {
+            *name == "updated_at"
+                || (*name == "title" && fields.title)
+                || (*name == "body" && fields.body)
+        })
+        .collect();
+    ticket_bytes(b"artifact", &set, false, ticket_id, actor, date, max_output)
+}
+
 /// Emit complete uncompressed Fossil ticket artifact bytes for a validated project creation.
 ///
 /// The four model fields are `archived_at`, `created_at`, `gest_id` and

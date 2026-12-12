@@ -1,11 +1,11 @@
 //! Check the planned-change record codec against the worked examples and the acceptance cases
 //! of record-encoding.md (ENC-T01, ENC-T03 to ENC-T07, ENC-T12 and ENC-T15).
 use gossil::change_record::{
-    Allowance, Backend, Carrier, CarrierError, ChangePoint, ChangeVersion, CommitAlgorithm,
-    CommitRef, CompartmentDeclaration, EntityId, EntityState, LogicalChange, MAX_PAYLOAD, Member,
-    NotCarrier, ObjectFormat, PlannedForLink, ReadOutcome, Record, RecordKind, RecordRef, Role,
-    Scope, Source, carrier_bytes, carrier_hash, check_carrier_for, encode, encode_checked,
-    parse_carrier, payload_hash, read, read_with,
+    Allowance, Backend, Carrier, CarrierError, ChangeDone, ChangePoint, ChangeVersion,
+    CommitAlgorithm, CommitRef, CompartmentDeclaration, EntityId, EntityState, ImplementsLink,
+    LogicalChange, MAX_PAYLOAD, Member, NotCarrier, ObjectFormat, PlannedForLink, ReadOutcome,
+    Record, RecordKind, RecordRef, Role, Scope, Source, carrier_bytes, carrier_hash,
+    check_carrier_for, encode, encode_checked, parse_carrier, payload_hash, read, read_with,
 };
 use gossil::native_date::NativeDate;
 
@@ -346,6 +346,39 @@ fn point() -> Record {
     })
 }
 
+/// The finished version of the done mark and the `implements` link of change A.
+fn finished() -> RecordRef {
+    reference(
+        "ff45fc75719c258aafec287de631b12a5e6d40cdd761aab43c319135766327c3",
+        "b953864fff40c1dda6efbb3fa379e8732d6621f585cd8bdd8ec978e80b72dfae",
+    )
+}
+
+/// The done mark of change A.
+fn done() -> Record {
+    Record::ChangeDone(ChangeDone {
+        change_id: id(A, A_K),
+        versions: vec![finished()],
+    })
+}
+
+/// The `implements` link of the issue to the finished version of change A.
+fn implements() -> Record {
+    Record::Implements(ImplementsLink {
+        change_id: id(A, A_K),
+        relation_id: "vovsuywwzrusynslzvqxsmwxkrukrtuw".to_owned(),
+        issue: id(ISSUE, ISSUE_K),
+        issue_state: state(
+            ISSUE,
+            ISSUE_K,
+            "f1be40892dd05117729f6b666cbdbf504de0965c5dc8a06b9b6b3b3c4421d5bb",
+        ),
+        versions: vec![finished()],
+        active: true,
+        supersedes: vec![],
+    })
+}
+
 /// Each built example with its typed value.
 fn built() -> Vec<(Example, Record)> {
     vec![
@@ -357,6 +390,8 @@ fn built() -> Vec<(Example, Record)> {
         (CHANGE_VERSION_AFTER_AMEND, version_amend()),
         (CHANGE_VERSION_CHANGE_B, version_b()),
         (CHANGE_POINT, point()),
+        (CHANGE_DONE, done()),
+        (ISSUE_CHANGE_LINK_IMPLEMENTS, implements()),
     ]
 }
 
@@ -367,8 +402,6 @@ fn unbuilt() -> Vec<Example> {
         CHANGE_RELATION_PLANNED_PARENT,
         CHANGE_RESOLUTION_CHANGE_B,
         CHANGE_LINEAGE,
-        CHANGE_DONE,
-        ISSUE_CHANGE_LINK_IMPLEMENTS,
         CHANGE_LANDING,
     ]
 }
@@ -502,16 +535,19 @@ fn each_unbuilt_example_is_unsupported_and_its_carrier_parses() {
         );
     }
     assert_outcome(
-        CHANGE_DONE.payload.as_bytes(),
+        CHANGE_LANDING.payload.as_bytes(),
         true,
-        "record_kind change_done is not built",
+        "record_kind change_landing is not built",
     );
     assert_outcome(
-        ISSUE_CHANGE_LINK_IMPLEMENTS.payload.as_bytes(),
-        true,
-        "implements",
+        &ISSUE_CHANGE_LINK_IMPLEMENTS
+            .payload
+            .replacen("\"implements\"", "\"reviews\"", 1)
+            .into_bytes(),
+        false,
+        "role must be planned_for",
     );
-    assert_eq!(RecordKind::parse("change_done"), None);
+    assert_eq!(RecordKind::parse("change_landing"), None);
 }
 
 /// ENC-T03 and ENC-T06: bytes that parse but are not canonical are invalid.
@@ -1038,4 +1074,45 @@ fn a_carrier_must_fit_its_record() {
     let declaration = parse_carrier(COMPARTMENT.carrier.as_bytes()).expect("a carrier");
     assert_eq!(check_carrier_for(&compartment(), &declaration), Ok(()));
     assert_eq!(compartment().target_k(), REGISTRY_K);
+}
+
+/// COMP-T29 and CHANGE-06: a done mark that replaces a record is invalid, and so is an
+/// `implements` link with a declaration or with no version.
+#[test]
+fn a_done_mark_with_a_predecessor_and_a_bad_implements_link_are_invalid() {
+    assert_eq!(done().into_done().map(|done| done.versions.len()), Some(1));
+    assert_eq!(implements().into_done(), None);
+    let finished = r#"{"carrier":"ff45fc75719c258aafec287de631b12a5e6d40cdd761aab43c319135766327c3","payload":"b953864fff40c1dda6efbb3fa379e8732d6621f585cd8bdd8ec978e80b72dfae"}"#;
+    let successor = CHANGE_DONE.payload.replacen(
+        r#""supersedes":[]"#,
+        &format!(r#""supersedes":[{finished}]"#),
+        1,
+    );
+    assert_outcome(successor.as_bytes(), false, "a done mark is final");
+    let declared = ISSUE_CHANGE_LINK_IMPLEMENTS.payload.replacen(
+        r#""declaration":null"#,
+        &format!(r#""declaration":{finished}"#),
+        1,
+    );
+    assert_outcome(declared.as_bytes(), false, "must be null");
+    let empty = ISSUE_CHANGE_LINK_IMPLEMENTS.payload.replacen(
+        &format!(r#""versions":[{finished}]"#),
+        r#""versions":[]"#,
+        1,
+    );
+    assert_outcome(
+        empty.as_bytes(),
+        false,
+        "versions of an implements link is empty",
+    );
+    let empty_done = CHANGE_DONE.payload.replacen(
+        &format!(r#""versions":[{finished}]"#),
+        r#""versions":[]"#,
+        1,
+    );
+    let Record::ChangeDone(done) = valid(empty_done.as_bytes()) else {
+        panic!("a done mark");
+    };
+    assert!(done.versions.is_empty());
+    assert_eq!(encode(&Record::ChangeDone(done)), empty_done.into_bytes());
 }

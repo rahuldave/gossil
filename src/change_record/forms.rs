@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::json::{Value, canonical};
 use super::{
-    Backend, ChangePoint, ChangeVersion, CommitAlgorithm, CommitRef, CompartmentDeclaration,
-    EntityId, EntityState, LogicalChange, Member, ObjectFormat, PlannedForLink, ReadOutcome,
-    Record, RecordKind, RecordRef, Role, Scope, Source, encode, is_hex, is_letters,
+    Backend, ChangeDone, ChangePoint, ChangeVersion, CommitAlgorithm, CommitRef,
+    CompartmentDeclaration, EntityId, EntityState, ImplementsLink, LogicalChange, Member,
+    ObjectFormat, PlannedForLink, ReadOutcome, Record, RecordKind, RecordRef, Role, Scope, Source,
+    encode, is_hex, is_letters,
 };
 
 /// The members of one JSON object.
@@ -30,11 +31,10 @@ const MEMBER_KINDS: [&str; 3] = ["checkin", "version", "state"];
 const STORES: [&str; 2] = ["native", "gest"];
 
 /// The record kinds of version 1 that this build does not read.
-const UNBUILT: [&str; 5] = [
+const UNBUILT: [&str; 4] = [
     "change_relation",
     "change_resolution",
     "change_lineage",
-    "change_done",
     "change_landing",
 ];
 
@@ -118,6 +118,13 @@ fn kind_fields(kind: RecordKind) -> &'static [&'static str] {
             "relation_id",
             "schema_version",
             "supersedes",
+        ],
+        RecordKind::ChangeDone => &[
+            "change_id",
+            "record_kind",
+            "schema_version",
+            "supersedes",
+            "versions",
         ],
     }
 }
@@ -214,10 +221,8 @@ fn unsupported(kind: RecordKind, top: &Map) -> Option<&'static str> {
         RecordKind::LogicalChange => (unknown_source(top.get("source_repository"))
             || unknown_commits(top.get("planned_base")))
         .then_some("unknown backend"),
-        RecordKind::IssueChangeLink => {
-            matches!(top.get("role"), Some(Value::Str(role)) if role == "implements")
-                .then_some("issue_change_link role implements is not built")
-        }
+        // A role other than `planned_for` and `implements` is invalid (CHANGE-06).
+        RecordKind::IssueChangeLink => None,
         RecordKind::ChangeVersion => {
             (unknown_source(field_of(top.get("commit"), "source_repository"))
                 || unknown_commits(top.get("actual_parents")))
@@ -233,6 +238,7 @@ fn unsupported(kind: RecordKind, top: &Map) -> Option<&'static str> {
                     )
             })
             .then_some("unknown member kind or store"),
+        RecordKind::ChangeDone => None,
     }
 }
 
@@ -902,9 +908,15 @@ fn decode(kind: RecordKind, top: &Map) -> Form<Record> {
     match kind {
         RecordKind::Compartment => decode_compartment(top).map(Record::Compartment),
         RecordKind::LogicalChange => decode_logical_change(top).map(Record::LogicalChange),
-        RecordKind::IssueChangeLink => decode_planned_for(top).map(Record::PlannedFor),
+        RecordKind::IssueChangeLink => match &top["role"] {
+            Value::Str(role) if role == "implements" => {
+                decode_implements(top).map(Record::Implements)
+            }
+            _ => decode_planned_for(top).map(Record::PlannedFor),
+        },
         RecordKind::ChangeVersion => decode_change_version(top).map(Record::ChangeVersion),
         RecordKind::ChangePoint => decode_change_point(top).map(Record::ChangePoint),
+        RecordKind::ChangeDone => decode_change_done(top).map(Record::ChangeDone),
     }
 }
 
@@ -1042,6 +1054,64 @@ fn decode_planned_for(top: &Map) -> Form<PlannedForLink> {
         declaration: record_ref(&top["declaration"], "declaration")?,
         active: boolean(&top["active"], "active")?,
         supersedes: record_refs(&top["supersedes"], "supersedes")?,
+    })
+}
+
+/// Check an `issue_change_link` of the role `implements` (CHANGE-06).
+///
+/// # Arguments
+/// * `top` - The top object.
+///
+/// # Returns
+/// The link.
+///
+/// # Errors
+/// Returns the diagnostic of the first fault of form, a declaration that is not null, and
+/// an empty set of versions.
+fn decode_implements(top: &Map) -> Form<ImplementsLink> {
+    let change_id = entity_id(&top["change_id"], "artifact", "change_id")?;
+    let issue = entity_id(&top["issue"], "task", "issue")?;
+    let issue_state = entity_state(&top["issue_state"], "task", "issue_state")?;
+    same_entity(&issue, &issue_state, "issue_state")?;
+    if top["declaration"] != Value::Null {
+        return Err("declaration of an implements link must be null".to_owned());
+    }
+    let versions = record_refs(&top["versions"], "versions")?;
+    if versions.is_empty() {
+        return Err("versions of an implements link is empty".to_owned());
+    }
+    Ok(ImplementsLink {
+        change_id,
+        relation_id: letters(&top["relation_id"], "relation_id")?,
+        issue,
+        issue_state,
+        versions,
+        active: boolean(&top["active"], "active")?,
+        supersedes: record_refs(&top["supersedes"], "supersedes")?,
+    })
+}
+
+/// Check a `change_done` (CHANGE-06, COMP-04).
+///
+/// # Arguments
+/// * `top` - The top object.
+///
+/// # Returns
+/// The done mark.
+///
+/// # Errors
+/// Returns the diagnostic of the first fault of form, and a `supersedes` that is not empty,
+/// because nothing can replace or withdraw a done mark.
+fn decode_change_done(top: &Map) -> Form<ChangeDone> {
+    let change_id = entity_id(&top["change_id"], "artifact", "change_id")?;
+    if !record_refs(&top["supersedes"], "supersedes")?.is_empty() {
+        return Err(
+            "supersedes of a change_done must be empty, since a done mark is final".to_owned(),
+        );
+    }
+    Ok(ChangeDone {
+        change_id,
+        versions: record_refs(&top["versions"], "versions")?,
     })
 }
 
@@ -1414,6 +1484,28 @@ pub(super) fn to_value(record: &Record) -> Value {
                 ),
                 ("relation_id", string(&point.relation_id)),
                 ("supersedes", record_refs_value(&point.supersedes)),
+            ]);
+            fields
+        }
+        Record::Implements(link) => {
+            let mut fields = common(kind, &link.change_id);
+            fields.extend([
+                ("active", Value::Bool(link.active)),
+                ("declaration", Value::Null),
+                ("issue", entity_id_value(&link.issue, "task")),
+                ("issue_state", entity_state_value(&link.issue_state, "task")),
+                ("relation_id", string(&link.relation_id)),
+                ("role", string("implements")),
+                ("supersedes", record_refs_value(&link.supersedes)),
+                ("versions", record_refs_value(&link.versions)),
+            ]);
+            fields
+        }
+        Record::ChangeDone(done) => {
+            let mut fields = common(kind, &done.change_id);
+            fields.extend([
+                ("supersedes", Value::Array(Vec::new())),
+                ("versions", record_refs_value(&done.versions)),
             ]);
             fields
         }

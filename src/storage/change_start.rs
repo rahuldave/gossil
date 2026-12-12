@@ -37,6 +37,12 @@ use crate::storage::{
 use libsql::Value;
 use std::collections::BTreeMap;
 
+/// The fixed-cost rule of `g_current_change`, which open and each write run. It is true
+/// when a row names another owner, no change, a done change or no location. `verify` runs
+/// it too. `done` clears each current row of its change, so a row of a done change is
+/// never written, and a later bind does not take the done change in silence.
+pub(super) const CURRENT_CHANGE_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_current_change x WHERE NOT EXISTS(SELECT 1 FROM g_local_owner o WHERE o.owner_id=x.owner_id) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=x.change_key AND c.ticket_uuid=x.change_ticket) OR EXISTS(SELECT 1 FROM g_change_done d WHERE d.scope_key='combined' AND d.change_key=x.change_key) OR NOT (EXISTS(SELECT 1 FROM g_source_location l WHERE l.owner_id=x.owner_id AND l.location_id=x.location_id) OR EXISTS(SELECT 1 FROM g_checkout k WHERE 'checkout:'||k.checkout_id=x.location_id)))";
+
 /// The start of the location of a working copy in `g_current_change`. The checkout ID
 /// follows it. A location ID of a Git worktree is 32 letters from `[k-z]`, so the two
 /// never meet.
@@ -57,8 +63,16 @@ const CHANGES_MATCHING: &str =
 const LINKED_TASKS: &str = "SELECT DISTINCT issue_key FROM g_change_issue WHERE scope_key='combined' AND role='planned_for' AND active=1 AND change_key=?1 ORDER BY 1";
 
 /// Read the key of the current change of one location of the owner.
-const CURRENT_CHANGE: &str =
+pub(super) const CURRENT_CHANGE: &str =
     "SELECT change_key FROM g_current_change WHERE owner_id=?1 AND location_id=?2";
+
+/// Read the title and the body of the entity of one change.
+const DESCRIPTION: &str =
+    "SELECT title,body FROM g_gest_artifacts WHERE scope_key='combined' AND id=?1";
+
+/// Read the Git commit of each finished version of the done mark of one change, in the order
+/// of their carriers as in the versions of `show`, and the versions JSON of the mark.
+const DONE_OF: &str = "SELECT d.versions,(SELECT group_concat(oid,' ') FROM (SELECT c.oid FROM g_change_commit c JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=c.payload_hash AND r.record_kind='change_version' JOIN blob b ON b.uuid=r.carrier_hash WHERE c.scope_key='combined' AND c.change_key=d.change_key AND EXISTS(SELECT 1 FROM json_each(d.versions) v WHERE v.value=c.payload_hash) ORDER BY b.rid)) FROM g_change_done d WHERE d.scope_key='combined' AND d.change_key=?1 ORDER BY d.payload_hash LIMIT 1";
 
 /// Read the label of a registry entry.
 const LABEL: &str =
@@ -103,6 +117,28 @@ pub struct ChangeStart<'a> {
     pub user: &'a str,
 }
 
+/// The values of a new change, which [`WriteTransaction::write_change_entity`] writes.
+pub(super) struct NewChange<'a> {
+    /// The Gest ID of the change.
+    pub(super) key: &'a str,
+    /// The K of the change, 40 lowercase hex characters.
+    pub(super) ticket: &'a str,
+    /// The Gest ID of the project of the change.
+    pub(super) project: &'a str,
+    /// The title of the entity.
+    pub(super) title: &'a str,
+    /// The body of the entity, its description.
+    pub(super) body: &'a str,
+    /// The source of the change.
+    pub(super) source: &'a ChangeSource,
+    /// The instant of the D card of the creation.
+    pub(super) date: NativeDate,
+    /// The same instant as the JSON RFC3339 string of the Gest timestamps.
+    pub(super) stamp: &'a serde_json::Value,
+    /// The login of the U cards.
+    pub(super) user: &'a str,
+}
+
 /// What `start` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeStarted {
@@ -128,8 +164,15 @@ pub struct ChangeEntry {
     pub repository_id: String,
     /// The label of a Git source, or `None` for the native history.
     pub label: Option<String>,
+    /// The title of the entity of the change.
+    pub title: String,
+    /// The body of the entity of the change, its description (COMP-11).
+    pub body: String,
     /// The Gest ID of each task that an active `planned_for` link names.
     pub tasks: Vec<String>,
+    /// The full ID of the Git commit of each finished version of the done mark, in ID
+    /// order, or `None` when the change has no done mark.
+    pub done: Option<Vec<String>>,
     /// The full ID of the Git commit of each version, in the order of its carrier.
     pub versions: Vec<String>,
     /// Each point, in the order of its carrier.
@@ -185,7 +228,7 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a missing change, a declaration that is not one of this build, exhausted
     /// ceilings and SQL failures.
-    async fn change_entry(
+    pub(super) async fn change_entry(
         &mut self,
         principal: &Principal,
         key: &str,
@@ -263,13 +306,50 @@ impl WriteTransaction<'_> {
         .await?;
         let tasks = texts(&linked)?;
         let (versions, points) = self.change_points(key, work).await?;
+        let described = bounded_rows(
+            self,
+            DESCRIPTION,
+            vec![Value::Text(key.into())],
+            1,
+            usize::MAX,
+            work,
+        )
+        .await?;
+        // The full proof replays the typed row of each entity, so each value is text.
+        let field = |at: usize| {
+            described
+                .first()
+                .and_then(|row| row.get(at))
+                .and_then(Value::as_text)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let (title, body) = (field(0), field(1));
+        let done = bounded_rows(
+            self,
+            DONE_OF,
+            vec![Value::Text(key.into())],
+            1,
+            1 << 20,
+            work,
+        )
+        .await?;
+        let done = done.first().map(|row| {
+            row.get(1)
+                .and_then(Value::as_text)
+                .map(|oids| oids.split(' ').map(str::to_owned).collect())
+                .unwrap_or_default()
+        });
         Ok(ChangeEntry {
             key: key.to_owned(),
             ticket,
             backend: backend.to_owned(),
             repository_id: source.repository_id,
             label,
+            title,
+            body,
             tasks,
+            done,
             versions,
             points,
         })
@@ -327,7 +407,7 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a location or a checkout that the repository no longer registers,
     /// exhausted ceilings and SQL failures.
-    async fn location_of(
+    pub(super) async fn location_of(
         &mut self,
         principal: &Principal,
         source: &ChangeSource,
@@ -486,8 +566,8 @@ impl WriteTransaction<'_> {
     /// # Returns
     /// Success after the write.
     /// # Errors
-    /// Refuses a task that its proof refuses, a value that an encoder refuses, and the
-    /// refusals of the record store.
+    /// Refuses a task that its proof refuses, and gives the refusals of
+    /// [`Self::write_change_entity`].
     async fn write_change(
         &mut self,
         principal: &Principal,
@@ -496,20 +576,62 @@ impl WriteTransaction<'_> {
         limits: IssueLimits,
         ledgers: (&mut Budget, &mut ParseWork, &mut SqlWork),
     ) -> Result<(), StorageError> {
+        let task = self
+            .prove_task(
+                principal,
+                task_ticket,
+                limits.admission,
+                ledgers.0,
+                ledgers.1,
+            )
+            .await?;
+        let entity = NewChange {
+            key: request.key,
+            ticket: request.ticket,
+            project: &task.project_id.to_string(),
+            title: &task.title,
+            body: "",
+            source: request.source,
+            date: request.date,
+            stamp: request.stamp,
+            user: request.user,
+        };
+        let link = (request.task, task_ticket, request.relation);
+        self.write_change_entity(principal, &entity, Some(link), limits, ledgers)
+            .await
+    }
+
+    /// Write a new change, with its entity and its declaration, and its `planned_for` link
+    /// when a task is given.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `request` - The values of the change.
+    /// * `link` - The full Gest ID of the task, its K and the relation ID of the link, or
+    ///   `None` for a change with no task (COMP-T09).
+    /// * `limits` - The ceilings of the call.
+    /// * `ledgers` - The content, parser and SQL ledgers of the call.
+    /// # Returns
+    /// Success after the write.
+    /// # Errors
+    /// Refuses a value that an encoder refuses, and gives the refusals of the record store.
+    pub(super) async fn write_change_entity(
+        &mut self,
+        principal: &Principal,
+        request: &NewChange<'_>,
+        link: Option<(&str, &str, &str)>,
+        limits: IssueLimits,
+        ledgers: (&mut Budget, &mut ParseWork, &mut SqlWork),
+    ) -> Result<(), StorageError> {
         let (work, parse, sql) = ledgers;
         let host = principal.repository.clone();
-        let task = &self
-            .prove_task(principal, task_ticket, limits.admission, work, parse)
-            .await?;
-        let refuse = |why: String| {
-            StorageError::state(format!("the change of the task {}: {why}", request.task))
-        };
+        let refuse =
+            |why: String| StorageError::state(format!("the change {}: {why}", request.key));
         let artifact = crate::gest_artifact_values::artifact_from_values(
             crate::gest_artifact_values::ArtifactValueInputs {
                 gest_id: serde_json::json!(request.key),
-                project_id: serde_json::json!(task.project_id.to_string()),
-                title: serde_json::json!(task.title),
-                body: serde_json::json!(""),
+                project_id: serde_json::json!(request.project),
+                title: serde_json::json!(request.title),
+                body: serde_json::json!(request.body),
                 metadata: serde_json::json!({}),
                 archived_at: serde_json::Value::Null,
                 created_at: request.stamp.clone(),
@@ -558,40 +680,43 @@ impl WriteTransaction<'_> {
             request.user,
         )
         .map_err(carrier_refusal)?;
-        let mut artifacts: Vec<String> = ticket_artifacts(self, task_ticket, work)
-            .await?
-            .into_iter()
-            .map(|(_, hash)| hash)
-            .collect();
-        artifacts.sort();
-        let link = Record::PlannedFor(PlannedForLink {
-            change_id,
-            relation_id: request.relation.to_owned(),
-            issue: EntityId {
-                key: request.task.to_owned(),
-                repository_id: host.clone(),
-                ticket_uuid: task_ticket.to_owned(),
-            },
-            issue_state: EntityState {
-                repository_id: host,
-                key: request.task.to_owned(),
-                ticket_uuid: task_ticket.to_owned(),
-                alias_groups: artifacts.iter().map(|name| vec![name.clone()]).collect(),
-                contributor_ids: artifacts,
-                scope: Scope::Combined,
-            },
-            declaration: RecordRef {
-                carrier: carrier_hash(&carrier),
-                payload: hash,
-            },
-            active: true,
-            supersedes: Vec::new(),
-        });
+        let mut records = vec![declaration];
+        if let Some((task, task_ticket, relation)) = link {
+            let mut artifacts: Vec<String> = ticket_artifacts(self, task_ticket, work)
+                .await?
+                .into_iter()
+                .map(|(_, hash)| hash)
+                .collect();
+            artifacts.sort();
+            records.push(Record::PlannedFor(PlannedForLink {
+                change_id,
+                relation_id: relation.to_owned(),
+                issue: EntityId {
+                    key: task.to_owned(),
+                    repository_id: host.clone(),
+                    ticket_uuid: task_ticket.to_owned(),
+                },
+                issue_state: EntityState {
+                    repository_id: host,
+                    key: task.to_owned(),
+                    ticket_uuid: task_ticket.to_owned(),
+                    alias_groups: artifacts.iter().map(|name| vec![name.clone()]).collect(),
+                    contributor_ids: artifacts,
+                    scope: Scope::Combined,
+                },
+                declaration: RecordRef {
+                    carrier: carrier_hash(&carrier),
+                    payload: hash,
+                },
+                active: true,
+                supersedes: Vec::new(),
+            }));
+        }
         self.store_private_records(
             principal,
             &PrivateRecordWrite {
                 entities: &[creation],
-                records: &[declaration, link],
+                records: &records,
                 date: request.date,
                 user: request.user,
                 locations: &[],

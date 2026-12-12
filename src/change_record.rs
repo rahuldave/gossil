@@ -5,10 +5,10 @@
 //! of 2026-12-08 amends it. It holds no storage, no SQL and no I/O. Bytes go in, and bytes or
 //! values come out.
 //!
-//! This build has five record kinds. They are `compartment`, `logical_change`,
-//! `issue_change_link` with the role `planned_for`, `change_version` and `change_point`.
-//! [`read`](crate::change_record::read) gives
-//! [`ReadOutcome::Unsupported`](crate::change_record::ReadOutcome::Unsupported) for every other kind, for the role `implements`, for a
+//! This build has six record kinds. They are `compartment`, `logical_change`,
+//! `issue_change_link` with the roles `planned_for` and `implements`, `change_version`,
+//! `change_point` and `change_done`. [`read`](crate::change_record::read) gives
+//! [`ReadOutcome::Unsupported`](crate::change_record::ReadOutcome::Unsupported) for every other kind, for a
 //! `schema_version` other than 1, and for an unknown backend, role, member kind or store, as
 //! steps 3, 5 and 6 of ENC-06 say. It gives
 //! [`ReadOutcome::Invalid`](crate::change_record::ReadOutcome::Invalid) for each other fault.
@@ -16,7 +16,7 @@
 //! # Examples
 //! ```
 //! use gossil::change_record::{read, ReadOutcome};
-//! let outcome = read(br#"{"record_kind":"change_done","schema_version":1}"#);
+//! let outcome = read(br#"{"record_kind":"change_landing","schema_version":1}"#);
 //! assert!(matches!(outcome, ReadOutcome::Unsupported(_)));
 //! ```
 mod carrier;
@@ -349,6 +349,38 @@ pub struct ChangeVersion {
     pub supersedes: Vec<RecordRef>,
 }
 
+/// An `issue_change_link` record of the role `implements` (CHANGE-05, CHANGE-06, COMP-04).
+///
+/// Its JSON value also holds `role: "implements"` and `declaration: null`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImplementsLink {
+    /// The change.
+    pub change_id: EntityId,
+    /// The association ID, 32 characters from `[k-z]`.
+    pub relation_id: String,
+    /// The issue.
+    pub issue: EntityId,
+    /// The exact state of the issue.
+    pub issue_state: EntityState,
+    /// The finished versions of the change, a nonempty set.
+    pub versions: Vec<RecordRef>,
+    /// Whether the association is live.
+    pub active: bool,
+    /// The link records that this one replaces.
+    pub supersedes: Vec<RecordRef>,
+}
+
+/// A `change_done` record, the final done mark of a change (COMP-04).
+///
+/// Its JSON value also holds `supersedes: []`, which a done mark always has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeDone {
+    /// The change.
+    pub change_id: EntityId,
+    /// The finished versions of the change, a set that may be empty.
+    pub versions: Vec<RecordRef>,
+}
+
 /// A `change_point` record (compartment addressing amendment, "The point").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangePoint {
@@ -377,6 +409,10 @@ pub enum Record {
     ChangeVersion(ChangeVersion),
     /// A `change_point`.
     ChangePoint(ChangePoint),
+    /// An `issue_change_link` of the role `implements`.
+    Implements(ImplementsLink),
+    /// A `change_done`.
+    ChangeDone(ChangeDone),
 }
 
 /// The record kinds of this build.
@@ -392,6 +428,8 @@ pub enum RecordKind {
     ChangeVersion,
     /// `change_point`.
     ChangePoint,
+    /// `change_done`.
+    ChangeDone,
 }
 
 impl RecordKind {
@@ -406,6 +444,7 @@ impl RecordKind {
             Self::IssueChangeLink => "issue_change_link",
             Self::ChangeVersion => "change_version",
             Self::ChangePoint => "change_point",
+            Self::ChangeDone => "change_done",
         }
     }
 
@@ -423,6 +462,7 @@ impl RecordKind {
             Self::IssueChangeLink,
             Self::ChangeVersion,
             Self::ChangePoint,
+            Self::ChangeDone,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == name)
@@ -430,6 +470,24 @@ impl RecordKind {
 }
 
 impl Record {
+    /// Give the done mark of a `change_done` record.
+    /// # Returns
+    /// The done mark, or `None` for a record of another kind.
+    /// # Examples
+    /// ```
+    /// use gossil::change_record::{ChangeDone, EntityId, Record};
+    /// let id = EntityId { key: "k".repeat(32), repository_id: "r".into(), ticket_uuid: "t".into() };
+    /// let done = ChangeDone { change_id: id, versions: Vec::new() };
+    /// assert_eq!(Record::ChangeDone(done.clone()).into_done(), Some(done));
+    /// ```
+    #[must_use]
+    pub fn into_done(self) -> Option<ChangeDone> {
+        match self {
+            Self::ChangeDone(done) => Some(done),
+            _ => None,
+        }
+    }
+
     /// Give the kind of the record.
     ///
     /// # Returns
@@ -441,6 +499,8 @@ impl Record {
             Self::PlannedFor(_) => RecordKind::IssueChangeLink,
             Self::ChangeVersion(_) => RecordKind::ChangeVersion,
             Self::ChangePoint(_) => RecordKind::ChangePoint,
+            Self::Implements(_) => RecordKind::IssueChangeLink,
+            Self::ChangeDone(_) => RecordKind::ChangeDone,
         }
     }
 
@@ -455,6 +515,8 @@ impl Record {
             Self::PlannedFor(record) => &record.change_id.ticket_uuid,
             Self::ChangeVersion(record) => &record.change_id.ticket_uuid,
             Self::ChangePoint(record) => &record.change_id.ticket_uuid,
+            Self::Implements(record) => &record.change_id.ticket_uuid,
+            Self::ChangeDone(record) => &record.change_id.ticket_uuid,
         }
     }
 }
