@@ -35,8 +35,13 @@ use libsql::Value;
 const CHANGE_TICKET: &str =
     "SELECT ticket_uuid FROM g_change WHERE scope_key='combined' AND change_key=?1";
 
-/// Read the payload of each point of one change, in the order of its carrier.
-const POINTS_OF: &str = "SELECT p.payload_hash FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND p.change_key=?1 GROUP BY p.payload_hash ORDER BY min(b.rid)";
+/// Read the payload of each point of one change, in the order of its carrier. A withdrawal
+/// is no point of its own. It marks the point that it names as withdrawn.
+const POINTS_OF: &str = "SELECT p.payload_hash FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND p.change_key=?1 AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) GROUP BY p.payload_hash ORDER BY min(b.rid)";
+
+/// Say whether a withdrawal names a point.
+const WITHDRAWN: &str =
+    "SELECT count(*) FROM g_change_supersedes WHERE scope_key='combined' AND predecessor=?1";
 
 /// Read the members of one point: the version first, then each check-in by the name of its
 /// compartment, then each task.
@@ -45,12 +50,11 @@ const POINT_MEMBERS: &str = "SELECT p.member_kind,p.member_ref,(SELECT c.oid FRO
 /// Read the Git commit of each version of one change, in the order of its carrier.
 const VERSIONS_OF: &str = "SELECT c.oid FROM g_change_commit c JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=c.payload_hash AND r.record_kind='change_version' JOIN blob b ON b.uuid=r.carrier_hash WHERE c.scope_key='combined' AND c.change_key=?1 ORDER BY b.rid";
 
-/// Read the payload of every point.
-const ALL_POINTS: &str =
-    "SELECT DISTINCT payload_hash FROM g_change_point WHERE scope_key='combined' ORDER BY 1";
+/// Read the payload of every point, withdrawn points included, and no withdrawal.
+pub(super) const ALL_POINTS: &str = "SELECT DISTINCT payload_hash FROM g_change_point p WHERE scope_key='combined' AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) ORDER BY 1";
 
-/// Read the first point of a change that names a version.
-const POINT_OF_VERSION: &str = "SELECT payload_hash FROM g_change_point WHERE scope_key='combined' AND change_key=?1 AND member_kind='version' AND member_ref=?2 ORDER BY 1 LIMIT 1";
+/// Read the carrier of a stored version of one change, by its payload and its K.
+const STORED_VERSION: &str = "SELECT carrier_hash FROM g_change_record WHERE scope_key='combined' AND payload_hash=?1 AND record_kind='change_version' AND target_k=?2 AND status='valid' ORDER BY carrier_hash LIMIT 1";
 
 /// Read whether a working copy is registered with its root, device and inode.
 const WORKING_COPY: &str = "SELECT count(*) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id WHERE c.checkout_id=?1 AND c.root=?2 AND o.root_device=?3 AND o.root_inode=?4";
@@ -136,6 +140,9 @@ pub struct PointEntry {
     pub address: String,
     /// The members: the version, then each check-in, then each task.
     pub members: Vec<PointMember>,
+    /// Whether a withdrawal names the point (CHANGE-06, decision 11). A withdrawn point
+    /// stays in the history, and current navigation leaves it out.
+    pub withdrawn: bool,
 }
 
 /// What `bind` did.
@@ -231,10 +238,13 @@ impl WriteTransaction<'_> {
                 },
             );
         }
+        let withdrawn =
+            bounded_scalar(self, WITHDRAWN, vec![Value::Text(payload.into())], work).await?;
         Ok(PointEntry {
             payload: payload.to_owned(),
             address: address(payload, all)?,
             members,
+            withdrawn: withdrawn != 0,
         })
     }
 
@@ -348,44 +358,38 @@ impl WriteTransaction<'_> {
         };
         let payload = encode_checked(&version).map_err(refuse)?;
         let hash = payload_hash(&payload);
-        let all = bounded_rows(self, ALL_POINTS, vec![], usize::MAX, 256, work).await?;
-        let all = texts(&all)?;
-        let held = bounded_rows(
+        // A change that has the version keeps it, and a new point names it. Otherwise the record store gives the version the D card after
+        // the newest artifact of the K (ENC-07), so the point names the carrier that the
+        // store writes.
+        let stored = bounded_rows(
             self,
-            POINT_OF_VERSION,
-            vec![
-                Value::Text(request.change.into()),
-                Value::Text(hash.clone()),
-            ],
+            STORED_VERSION,
+            vec![Value::Text(hash.clone()), Value::Text(ticket.clone())],
             1,
             256,
             work,
         )
         .await?;
-        if let Some(point) = held.first() {
-            let point = self.point_entry(&text(point.first())?, &all, work).await?;
-            return Ok(ChangeBound {
-                change: request.change.to_owned(),
-                written: false,
-                point,
-            });
-        }
-        // The record store gives the version the D card after the newest artifact of the
-        // K (ENC-07), so the point names the carrier that the store writes.
-        let newest = self
-            .newest_on(principal, &ticket, admission, work, parse)
-            .await?;
-        let date = next_carrier_date(request.date, newest)?;
-        let carrier = carrier_bytes(
-            RecordKind::ChangeVersion,
-            &hash,
-            &ticket,
-            date,
-            request.user,
-        )
-        .map_err(carrier_refusal)?;
+        let carrier = match stored.first() {
+            Some(row) => text(row.first())?,
+            None => {
+                let newest = self
+                    .newest_on(principal, &ticket, admission, work, parse)
+                    .await?;
+                let date = next_carrier_date(request.date, newest)?;
+                let carrier = carrier_bytes(
+                    RecordKind::ChangeVersion,
+                    &hash,
+                    &ticket,
+                    date,
+                    request.user,
+                )
+                .map_err(carrier_refusal)?;
+                carrier_hash(&carrier)
+            }
+        };
         let mut members = vec![Member::Version(RecordRef {
-            carrier: carrier_hash(&carrier),
+            carrier,
             payload: hash,
         })];
         if let Some(working) = request.working_copy {
@@ -452,7 +456,31 @@ impl WriteTransaction<'_> {
                 },
             });
         }
-
+        // A live point with exactly these members, which an earlier bind of the commit or a
+        // link wrote, makes the bind write nothing.
+        let live = bounded_rows(
+            self,
+            super::change_link::LIVE_POINTS,
+            vec![Value::Text(request.change.into())],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        for payload in texts(&live)? {
+            let held = super::change_store::valid_point(self, principal, &payload, work).await?;
+            if held.members.len() == members.len()
+                && held.members.iter().all(|member| members.contains(member))
+            {
+                let all = bounded_rows(self, ALL_POINTS, vec![], usize::MAX, 256, work).await?;
+                let point = self.point_entry(&payload, &texts(&all)?, work).await?;
+                return Ok(ChangeBound {
+                    change: request.change.to_owned(),
+                    written: false,
+                    point,
+                });
+            }
+        }
         let point = Record::ChangePoint(ChangePoint {
             change_id,
             relation_id: request.relation.to_owned(),

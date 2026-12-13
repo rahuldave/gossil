@@ -570,11 +570,14 @@ fn point_member(
     let member = match &scope {
         ReadScope::Code => {
             return Err(refused(format!(
-                "--compartment main moves the code, and the point names no check-in of the code; {}",
+                "--compartment main moves the code, and the point {}; {}",
+                point.no_code(),
                 point.code_words()
             )));
         }
-        ReadScope::One { id, name } => point
+        ReadScope::One { id, name } => {
+            point.one_of(id).map_err(|why| refused(why.to_string()))?;
+            point
             .checkins
             .iter()
             .find(|member| member.compartment == *id)
@@ -583,7 +586,8 @@ fn point_member(
                     "the point names no check-in of the compartment {name}. It names a check-in of: {}",
                     point.names()
                 ))
-            })?,
+            })?
+        }
         ReadScope::Every => match point.checkins.as_slice() {
             [one] => one,
             [] => {
@@ -2656,6 +2660,7 @@ mod tests {
             address: "point:abcdef0123".into(),
             oid: Some("09a6".into()),
             checkins: vec![member("a", "agent")],
+            code: Vec::new(),
         };
         let one = |id: &str, name: &str| ReadScope::One {
             id: id.into(),
@@ -2702,6 +2707,25 @@ mod tests {
             "{error}"
         );
         assert_eq!(point.names(), "none");
+        // Two check-ins of one compartment name no one version of it, and a check-in of the
+        // code is named in the refusal of main.
+        point.checkins = vec![member("a", "agent"), member("a", "agent")];
+        point.checkins[1].hash = "otherhash".into();
+        let error = point_member("update", one("a", "agent"), &point).unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "names 2 check-ins of the compartment agent, so it names no one version of it; give -r HASH with one of: ahash, otherhash; nothing was changed"
+            ),
+            "{error}"
+        );
+        point.code.push("codehash".into());
+        let error = point_member("update", ReadScope::Code, &point).unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "the point gives no check-in of the code as a version name; the point names no version of the code; it names the check-in codehash of the code"
+            ),
+            "{error}"
+        );
     }
 
     /// A refusal of an edit lists the edit lines, then the way out.

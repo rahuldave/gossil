@@ -959,10 +959,11 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 20 that this build does not write yet, and the rules of
-            // the six that `gos v change start`, `bind` and `done` write: a change, its
-            // links to tasks, the current change, a version, a point and a done mark. The
-            // full proof replays each row; these rules see a row that names nothing.
+            // The tables of catalog 21 that this build does not write yet, and the rules of
+            // the seven that `gos v change start`, `bind`, `done`, `link` and `unlink`
+            // write: a change, its links to tasks, the current change, a version, a point,
+            // a withdrawal of a point and a done mark. The full proof replays each row;
+            // these rules see a row that names nothing.
             (
                 "g_change",
                 "SELECT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=c.ticket_uuid AND k.gossil_kind='artifact'))",
@@ -989,7 +990,7 @@ impl WriteTransaction<'_> {
             ),
             (
                 "g_change_supersedes",
-                "SELECT EXISTS(SELECT 1 FROM g_change_supersedes)",
+                super::change_store::CHANGE_SUPERSEDES_RULE,
             ),
             // Catalog 16 writes the check-in of each private compartment that a working
             // copy shows, with no line and no agentic mark, and the column compartment of

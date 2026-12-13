@@ -1,6 +1,6 @@
-//! Start the change of a task, make a change with no task, describe a change, mark it done,
-//! bind a Git commit to it, show it, and print or install the post-commit hook, with
-//! `gos v change`.
+//! Start, make, describe and finish a change, and bind a Git commit to it, with `gos v change`.
+//! The same group links or withdraws a point by hand, shows a change, and prints or installs
+//! the post-commit hook.
 //!
 //! `change start task:ID [--path PATH]` names the forward change of a task (decisions 1
 //! and 2 of the compartment addressing amendment, section "The issue as the forward
@@ -25,13 +25,20 @@
 //! Git worktree of PATH to a change, the current change by default (step 8, slice 2). It reads
 //! the commit through [`crate::git_reader`], and calls
 //! [`crate::storage::LocalOwnerRepository::bind_change`], which in one transaction writes the
-//! version and one private point. A second bind of the same commit writes nothing.
+//! version and one private point. A second bind of the same commit writes nothing when a live
+//! point of the change has exactly the members that it would write.
 //!
 //! `change bind --head` binds the commit that `HEAD` of the worktree names (step 8, slice 3).
 //! First it takes a snapshot. The snapshot adds the new working files that a native compartment
 //! claims. It then commits the working files of the compartments, but not those of the code,
 //! with the comment `Snapshot at Git commit OID`. The add, the commit and the bind are three
 //! transactions.
+//!
+//! `change link CHANGE [--checkin [NAME:]HASH]... [--version OID]... [--task ID]...` writes one
+//! private point of a change by hand, or nothing when a live point has the same members, and
+//! `change unlink point:PREFIX` withdraws a point (step 9, slice 2). They call
+//! [`crate::storage::LocalOwnerRepository::link_change`] and
+//! [`crate::storage::LocalOwnerRepository::unlink_point`].
 //!
 //! `change hooks show` prints the post-commit hook, which runs `bind --head`.
 //! `change hooks install --hook post-commit` writes the hook into the common Git directory.
@@ -44,7 +51,7 @@
 //!
 //! The exit statuses are these:
 //! - 64 for a usage error;
-//! - 69 for a planned subcommand or option that this build does not have, such as `link`;
+//! - 69 for a planned subcommand or option that this build does not have, such as `done --version`;
 //! - 74 for an I/O or storage failure;
 //! - 78 for an unknown task or change, a task or a prefix with two or more matches, a PATH
 //!   that no source holds, a Git worktree that no longer matches its registration, and a
@@ -56,18 +63,22 @@
 use crate::change_record::CommitAlgorithm;
 use crate::product::issue::IssueFailure;
 use crate::storage::{
-    AtRef, BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeFinished, ChangeQuery,
-    ChangeSource, ChangeStarted, PointEntry, PointMember, PointsAt, SourceEntry,
+    AtRef, BoundWorkingCopy, ChangeBind, ChangeBound, ChangeEntry, ChangeFinished, ChangeLink,
+    ChangeQuery, ChangeSource, ChangeStarted, LinkCheckin, PointEntry, PointMember, PointUnlink,
+    PointWritten, PointsAt, SourceEntry,
 };
 use std::{ffi::OsString, io::Write, path::Path, path::PathBuf};
 
 mod hooks;
 
 /// The usage of `change`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change new [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change describe CHANGE|task:ID [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change done CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs change start task:ID [--path PATH] [--repository REPO]\n       gossil vcs change new [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change describe CHANGE|task:ID [--title TEXT] [-m TEXT|-M FILE] [--path PATH] [--repository REPO]\n       gossil vcs change done CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change bind --commit OID|--head [--path PATH] [CHANGE|task:ID] [--repository REPO]\n       gossil vcs change link CHANGE|task:ID [--checkin [NAME:]HASH]... [--version OID]... [--task ID]... [--path PATH] [--repository REPO]\n       gossil vcs change unlink point:PREFIX [--repository REPO]\n       gossil vcs change show CHANGE|task:ID [--path PATH] [--repository REPO]\n       gossil vcs change show --at git:OID|checkin:HASH|task:ID|PREFIX [--repository REPO]\n       gossil vcs change hooks show [--path PATH] [--repository REPO]\n       gossil vcs change hooks install --hook post-commit [--path PATH] [--repository REPO]";
 
 /// The prefix of an argument that names a task.
 const TASK: &str = "task:";
+
+/// The fewest hexadecimal digits of `point:PREFIX`, as `change show` prints the address.
+const POINT_DIGITS: usize = 10;
 
 /// The parsed arguments of `change`.
 #[derive(Debug, PartialEq)]
@@ -139,6 +150,29 @@ enum Request {
         change: String,
         /// The path of the source, for `task:ID`, or `None` for the current folder.
         path: Option<PathBuf>,
+    },
+    /// Write a point by hand.
+    Link {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// A change key or a prefix of one, or `task:` and a task.
+        change: String,
+        /// The path of the source, for `task:ID`, or `None` for the current folder.
+        path: Option<PathBuf>,
+        /// Each `--checkin`: the name of its compartment, if given, and the hash or a prefix,
+        /// in lowercase hex.
+        checkins: Vec<(Option<String>, String)>,
+        /// Each `--version`: the Git commit or a prefix, in lowercase hex.
+        versions: Vec<String>,
+        /// Each `--task`: a task ID or a prefix of one.
+        tasks: Vec<String>,
+    },
+    /// Withdraw a point.
+    Unlink {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// The prefix of the address, in lowercase hex.
+        point: String,
     },
     /// Show one change.
     Show {
@@ -285,16 +319,12 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
     let verb = match args.next().and_then(|arg| arg.to_str()) {
         Some(verb @ ("start" | "show" | "bind" | "new" | "describe" | "done")) => verb,
         Some("hooks") => return hooks_request(args.as_slice()),
+        Some("link") => return link_request(args.as_slice()),
+        Some("unlink") => return unlink_request(args.as_slice()),
         Some("--help" | "-h") => return Ok(Request::Help),
-        Some(other @ "link") => {
-            return Err(IssueFailure::new(
-                69,
-                format!("gossil: change {other} is not available in this build"),
-            ));
-        }
         _ => {
             return Err(usage(
-                "change needs the subcommand start, new, describe, done, bind, show or hooks",
+                "change needs the subcommand start, new, describe, done, bind, link, unlink, show or hooks",
             ));
         }
     };
@@ -505,6 +535,159 @@ fn bind_request(
         change,
         path,
     })
+}
+
+/// Check a hash or a prefix of one: 4 to 64 hexadecimal digits in either letter case.
+/// # Arguments
+/// * `text` - The text.
+/// # Returns
+/// The prefix in lowercase, or `None` for any other text.
+fn hex_prefix(text: &str) -> Option<String> {
+    ((4..=64).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+}
+
+/// Parse the arguments of `change link`.
+/// # Arguments
+/// * `args` - The arguments after `link`.
+/// # Returns
+/// The request.
+/// # Errors
+/// Refuses a missing or bad CHANGE, an unknown or repeated option, a missing value, a
+/// check-in or a version that is not 4 to 64 hex digits, a task that is not a Gest ID or a
+/// prefix of one, and a request with no member, with status 64.
+fn link_request(args: &[OsString]) -> Result<Request, IssueFailure> {
+    let mut args = args.iter();
+    let (mut repository, mut path, mut change) = (None, None, None);
+    let (mut checkins, mut versions, mut tasks) = (Vec::new(), Vec::new(), Vec::new());
+    while let Some(arg) = args.next() {
+        let given = arg
+            .to_str()
+            .ok_or_else(|| usage("change arguments must be UTF-8"))?;
+        if matches!(given, "--help" | "-h") {
+            return Ok(Request::Help);
+        }
+        let (flag, inline) = split_flag(given);
+        let value = |args: &mut std::slice::Iter<'_, OsString>| {
+            option_value(flag, inline, args).map(|value| value.to_string_lossy().into_owned())
+        };
+        match flag {
+            "--repository" | "--path" => {
+                let slot = if flag == "--path" {
+                    &mut path
+                } else {
+                    &mut repository
+                };
+                if slot.is_some() {
+                    return Err(usage(&format!("{flag} is given twice")));
+                }
+                *slot = Some(PathBuf::from(value(&mut args)?));
+            }
+            "--checkin" => {
+                let text = value(&mut args)?;
+                let (name, hash) = match text.rsplit_once(':') {
+                    Some((name, hash)) if !name.is_empty() => (Some(name.to_owned()), hash),
+                    Some(_) => (None, ""),
+                    None => (None, text.as_str()),
+                };
+                let hash = hex_prefix(hash).ok_or_else(|| {
+                    usage(&format!(
+                        "change link --checkin takes HASH or NAME:HASH, where HASH is 4 to 64 hex digits of a check-in, not {text}"
+                    ))
+                })?;
+                checkins.push((name, hash));
+            }
+            "--version" => {
+                let text = value(&mut args)?;
+                versions.push(hex_prefix(&text).ok_or_else(|| {
+                    usage(&format!(
+                        "change link --version takes 4 to 64 hex digits of the Git commit of a version, not {text}"
+                    ))
+                })?);
+            }
+            "--task" => {
+                let text = value(&mut args)?;
+                if !is_id(&text) {
+                    return Err(usage(&format!(
+                        "change link --task takes a task ID or a prefix of one, not {text}"
+                    )));
+                }
+                tasks.push(text);
+            }
+            _ if !given.starts_with('-') && change.is_none() => {
+                change = Some(given.to_owned());
+            }
+            _ => return Err(usage(&format!("unknown change link argument {given}"))),
+        }
+    }
+    let change = change.ok_or_else(|| usage("change link needs CHANGE"))?;
+    if !change
+        .strip_prefix(TASK)
+        .map_or_else(|| is_id(&change), is_id)
+    {
+        return Err(usage(&format!(
+            "change link takes a change key, a prefix of one, or task:ID, not {change}"
+        )));
+    }
+    if checkins.is_empty() && versions.is_empty() && tasks.is_empty() {
+        return Err(usage(
+            "change link needs at least one member: --checkin [NAME:]HASH, --version OID or --task ID",
+        ));
+    }
+    Ok(Request::Link {
+        repository,
+        change,
+        path,
+        checkins,
+        versions,
+        tasks,
+    })
+}
+
+/// Parse the arguments of `change unlink`.
+/// # Arguments
+/// * `args` - The arguments after `unlink`.
+/// # Returns
+/// The request.
+/// # Errors
+/// Refuses a missing or bad `point:PREFIX`, and an unknown or repeated option, with status
+/// 64.
+fn unlink_request(args: &[OsString]) -> Result<Request, IssueFailure> {
+    let mut args = args.iter();
+    let (mut repository, mut point) = (None, None);
+    while let Some(arg) = args.next() {
+        let given = arg
+            .to_str()
+            .ok_or_else(|| usage("change arguments must be UTF-8"))?;
+        if matches!(given, "--help" | "-h") {
+            return Ok(Request::Help);
+        }
+        let (flag, inline) = split_flag(given);
+        if flag == "--repository" {
+            if repository.is_some() {
+                return Err(usage("--repository is given twice"));
+            }
+            repository = Some(PathBuf::from(option_value(flag, inline, &mut args)?));
+            continue;
+        }
+        if given.starts_with('-') || point.is_some() {
+            return Err(usage(&format!("unknown change unlink argument {given}")));
+        }
+        let prefix = given
+            .strip_prefix("point:")
+            .filter(|prefix| {
+                (POINT_DIGITS..=64).contains(&prefix.len())
+                    && prefix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .ok_or_else(|| {
+                usage(&format!(
+                    "change unlink takes point:PREFIX, where PREFIX is {POINT_DIGITS} to 64 hex digits of the address that gos v change show prints, not {given}"
+                ))
+            })?;
+        point = Some(prefix.to_ascii_lowercase());
+    }
+    let point = point.ok_or_else(|| usage("change unlink needs point:PREFIX"))?;
+    Ok(Request::Unlink { repository, point })
 }
 
 /// Parse the arguments of `change hooks`.
@@ -1147,6 +1330,138 @@ fn done_text(key: &str, finished: &ChangeFinished) -> String {
     text
 }
 
+/// Write a point by hand in one transaction.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `request` - The parsed request: the change, the path and the members.
+/// # Returns
+/// What the write did.
+/// # Errors
+/// Gives the refusals of [`resolve_change`], [`full_task`] and the write.
+async fn link(
+    repository: PathBuf,
+    checkout: String,
+    request: &LinkArgs<'_>,
+) -> Result<PointWritten, IssueFailure> {
+    let (mut owner, view) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let entry = resolve_change(&mut owner, &view, request.change, request.path).await?;
+    let mut tasks = Vec::new();
+    for task in request.tasks {
+        tasks.push(full_task(&mut owner, task).await?);
+    }
+    let checkins: Vec<LinkCheckin<'_>> = request
+        .checkins
+        .iter()
+        .map(|(name, prefix)| LinkCheckin {
+            compartment: name.as_deref(),
+            prefix,
+        })
+        .collect();
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("change link")?;
+    let relation = crate::gest_model::primitives::Id::new().to_string();
+    owner
+        .link_change(
+            ChangeLink {
+                change: &entry.key,
+                checkins: &checkins,
+                versions: request.versions,
+                tasks: &tasks,
+                relation: &relation,
+                date: now.date,
+                user: &login,
+            },
+            crate::product::issue::limits(),
+        )
+        .await
+        .map_err(failure_of)
+}
+
+/// The members of `change link`, as the parser gives them.
+struct LinkArgs<'a> {
+    /// A change key or a prefix of one, or `task:ID`.
+    change: &'a str,
+    /// The path of the source, for `task:ID`.
+    path: Option<&'a Path>,
+    /// Each check-in: the name of its compartment, if given, and its hash or a prefix.
+    checkins: &'a [(Option<String>, String)],
+    /// Each version, by its Git commit or a prefix.
+    versions: &'a [String],
+    /// Each task, by its ID or a prefix.
+    tasks: &'a [String],
+}
+
+/// Withdraw a point in one transaction.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `point` - The prefix of the address.
+/// # Returns
+/// What the write did.
+/// # Errors
+/// Gives the refusals of the open and the write.
+async fn unlink(
+    repository: PathBuf,
+    checkout: String,
+    point: &str,
+) -> Result<PointWritten, IssueFailure> {
+    let (mut owner, _) = crate::vcs_open::admit_existing(repository, checkout)
+        .await
+        .map_err(boxed_failure)?;
+    let login = crate::product::issue::login()?;
+    let now = crate::product::issue::creation("change unlink")?;
+    owner
+        .unlink_point(
+            PointUnlink {
+                prefix: point,
+                date: now.date,
+                user: &login,
+            },
+            crate::product::issue::limits(),
+        )
+        .await
+        .map_err(failure_of)
+}
+
+/// Give the text of `change link`.
+/// # Arguments
+/// * `done` - What the write did.
+/// # Returns
+/// The first line, then the point with its members.
+fn linked_text(done: &PointWritten) -> String {
+    let first = if done.written {
+        format!("linked a point to the change {}, private\n", done.change)
+    } else {
+        format!(
+            "the change {} has a live point with these members; nothing to write\n",
+            done.change
+        )
+    };
+    format!("{first}{}", point_text(&done.point, ""))
+}
+
+/// Give the text of `change unlink`.
+/// # Arguments
+/// * `done` - What the write did.
+/// # Returns
+/// One line.
+fn unlinked_text(done: &PointWritten) -> String {
+    if done.written {
+        format!(
+            "withdrew {} of the change {}, private; the history keeps it\n",
+            done.point.address, done.change
+        )
+    } else {
+        format!(
+            "{} of the change {} is withdrawn already; nothing to write\n",
+            done.point.address, done.change
+        )
+    }
+}
+
 /// What `change bind` did, with the words of its output.
 struct Bound {
     /// What the write did, with the point.
@@ -1522,7 +1837,7 @@ async fn bind_target(
 /// transactions of its own, then writes the version and the point. A stop between the two
 /// leaves the check-ins C of the snapshot and no point, and the next `bind --head` of the
 /// same commit finds no change, records no check-in and writes the point. A commit that the
-/// change already has gets no snapshot, so a second bind writes nothing.
+/// change already has gets no snapshot, so a second bind writes no check-in.
 /// # Arguments
 /// * `repository` - The repository.
 /// * `checkout` - The checkout of the current folder.
@@ -1805,6 +2120,15 @@ fn at_text(found: PointsAt, at: &At) -> Result<String, IssueFailure> {
                 "no point names {words}; gos v change show CHANGE lists the points of a change"
             )));
         }
+        PointsAt::Withdrawn(withdrawn) => {
+            let mut text = format!(
+                "gossil: no live point names {words}; each point that names it is withdrawn:"
+            );
+            for (address, change) in withdrawn {
+                text.push_str(&format!("\n  {address} change {change}"));
+            }
+            return Err(IssueFailure::new(78, text));
+        }
         PointsAt::Many(many) => {
             let mut text = format!(
                 "gossil: {words} matches more than one Git commit or check-in that a point names; give one of:"
@@ -1889,17 +2213,32 @@ fn shown(entry: &ChangeEntry) -> String {
             text.push_str(&format!("  {line}\n"));
         }
     }
-    if entry.points.is_empty() {
+    let (withdrawn, live): (Vec<&PointEntry>, Vec<&PointEntry>) =
+        entry.points.iter().partition(|point| point.withdrawn);
+    if entry.versions.is_empty() && entry.points.is_empty() {
         text.push_str("points: none yet\n");
         return text;
     }
-    text.push_str("versions:\n");
-    for oid in &entry.versions {
-        text.push_str(&format!("  git {oid}\n"));
+    if !entry.versions.is_empty() {
+        text.push_str("versions:\n");
+        for oid in &entry.versions {
+            text.push_str(&format!("  git {oid}\n"));
+        }
     }
-    text.push_str("points:\n");
-    for point in &entry.points {
-        text.push_str(&point_text(point, "  "));
+    if live.is_empty() {
+        text.push_str("points: none live\n");
+    } else {
+        text.push_str("points:\n");
+        for point in live {
+            text.push_str(&point_text(point, "  "));
+        }
+    }
+    // Exact history keeps a withdrawn point, and current navigation leaves it out (CMP-T16).
+    if !withdrawn.is_empty() {
+        text.push_str("withdrawn points:\n");
+        for point in withdrawn {
+            text.push_str(&point_text(point, "  "));
+        }
     }
     text
 }
@@ -2156,6 +2495,38 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
             }
             Ok(bound_text(&done))
         }
+        Request::Link {
+            repository,
+            change,
+            path,
+            checkins,
+            versions,
+            tasks,
+        } => {
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let args = LinkArgs {
+                change: &change,
+                path: path.as_deref(),
+                checkins: &checkins,
+                versions: &versions,
+                tasks: &tasks,
+            };
+            let done = runtime.block_on(crate::vcs_open::retry_locked(
+                || link(repository.clone(), checkout.clone(), &args),
+                locked,
+            ))?;
+            Ok(linked_text(&done))
+        }
+        Request::Unlink { repository, point } => {
+            let (repository, checkout) =
+                crate::vcs_open::infer_selection(repository, None).map_err(boxed_failure)?;
+            let done = runtime.block_on(crate::vcs_open::retry_locked(
+                || unlink(repository.clone(), checkout.clone(), &point),
+                locked,
+            ))?;
+            Ok(unlinked_text(&done))
+        }
         Request::Hooks {
             repository,
             path,
@@ -2316,7 +2687,34 @@ mod tests {
             (vec!["hooks", "install", "--hook", "post-rewrite"], 69),
             (vec!["bind", "--commit", &"a".repeat(40), "--at", "x"], 64),
             (vec!["done"], 64),
-            (vec!["link"], 69),
+            (vec!["link"], 64),
+            (vec!["link", "kkk"], 64),
+            (vec!["link", "ABC", "--version", "abcd"], 64),
+            (vec!["link", "task:", "--version", "abcd"], 64),
+            (vec!["link", "kkk", "--version", "abc"], 64),
+            (vec!["link", "kkk", "--version", "xyzw"], 64),
+            (vec!["link", "kkk", "--version"], 64),
+            (vec!["link", "kkk", "--checkin", "agent:"], 64),
+            (vec!["link", "kkk", "--checkin", ":abcd"], 64),
+            (vec!["link", "kkk", "--checkin", &"a".repeat(65)], 64),
+            (vec!["link", "kkk", "--task", "ABC"], 64),
+            (vec!["link", "kkk", "lll", "--task", "kkk"], 64),
+            (vec!["link", "kkk", "--frob", "--task", "kkk"], 64),
+            (vec!["link", "kkk", "--path", "a", "--path", "b"], 64),
+            (
+                vec!["link", "kkk", "--repository", "a", "--repository=b"],
+                64,
+            ),
+            (vec!["link", "--task", "kkk"], 64),
+            (vec!["unlink"], 64),
+            (vec!["unlink", "abcdef0123"], 64),
+            (vec!["unlink", "point:abcdef012"], 64),
+            (vec!["unlink", "point:abcdef012g"], 64),
+            (vec!["unlink", &format!("point:{}", "a".repeat(65))], 64),
+            (vec!["unlink", "point:abcdef0123", "point:abcdef0124"], 64),
+            (vec!["unlink", "point:abcdef0123", "--frob"], 64),
+            (vec!["unlink", "--repository", "a", "--repository", "b"], 64),
+            (vec!["unlink", "--repository"], 64),
             (vec!["done", "kkk", "--version", "x"], 69),
             (vec!["new", "--issue", "x"], 69),
             (vec!["new", "--parent=x"], 69),
@@ -2357,6 +2755,101 @@ mod tests {
             let failure = request(&args(&bad)).unwrap_err();
             assert_eq!(failure.status, status, "{bad:?}");
         }
+    }
+
+    /// Link takes the change, each member and the options, in any order and with `=VALUE`,
+    /// and unlink takes one address.
+    #[test]
+    fn change_parses_link_and_unlink() {
+        let request = |values: &[&str]| request(&args(values)).unwrap();
+        assert_eq!(
+            request(&[
+                "link",
+                "--checkin",
+                "agent:ABCD",
+                "task:kkk",
+                "--checkin=a:b:abcdef",
+                "--version",
+                "0123",
+                "--task=kk",
+                "--path",
+                "web",
+                "--repository=r",
+                "--checkin",
+                "beef",
+            ]),
+            Request::Link {
+                repository: Some(PathBuf::from("r")),
+                change: "task:kkk".into(),
+                path: Some(PathBuf::from("web")),
+                checkins: vec![
+                    (Some("agent".into()), "abcd".into()),
+                    (Some("a:b".into()), "abcdef".into()),
+                    (None, "beef".into()),
+                ],
+                versions: vec!["0123".into()],
+                tasks: vec!["kk".into()],
+            }
+        );
+        assert_eq!(
+            request(&["unlink", "--repository", "r", "point:ABCDEF0123"]),
+            Request::Unlink {
+                repository: Some(PathBuf::from("r")),
+                point: "abcdef0123".into(),
+            }
+        );
+        assert_eq!(request(&["link", "--help"]), Request::Help);
+        assert_eq!(request(&["unlink", "-h"]), Request::Help);
+    }
+
+    /// Link and unlink refuse an argument that is not UTF-8, with status 64.
+    #[test]
+    fn link_and_unlink_refuse_bytes_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+        for verb in ["link", "unlink"] {
+            let failure =
+                request(&[OsString::from(verb), OsString::from_vec(vec![0xff, 0xfe])]).unwrap_err();
+            assert_eq!(failure.status, 64, "{verb}");
+        }
+    }
+
+    /// Link and unlink print what they wrote, or that they wrote nothing.
+    #[test]
+    fn link_and_unlink_print_what_they_did() {
+        let point = PointEntry {
+            withdrawn: false,
+            payload: "f4".repeat(32),
+            address: "point:f4f4f4f4f4".into(),
+            members: vec![PointMember::Checkin {
+                compartment: "main".into(),
+                checkin: "cd".into(),
+            }],
+        };
+        let mut done = PointWritten {
+            change: "kkk".into(),
+            written: true,
+            point,
+        };
+        assert!(
+            linked_text(&done)
+                .starts_with("linked a point to the change kkk, private\npoint:f4f4f4f4f4"),
+            "{}",
+            linked_text(&done)
+        );
+        assert_eq!(
+            unlinked_text(&done),
+            "withdrew point:f4f4f4f4f4 of the change kkk, private; the history keeps it\n"
+        );
+        done.written = false;
+        assert!(
+            linked_text(&done).starts_with(
+                "the change kkk has a live point with these members; nothing to write\n"
+            )
+        );
+        assert_eq!(
+            unlinked_text(&done),
+            "point:f4f4f4f4f4 of the change kkk is withdrawn already; nothing to write\n"
+        );
     }
 
     /// Show takes `--at` with each form of REF, and each option takes `=VALUE` too.
@@ -2411,6 +2904,7 @@ mod tests {
     #[test]
     fn at_text_prints_the_points_or_refuses() {
         let point = PointEntry {
+            withdrawn: false,
             payload: "f4".repeat(32),
             address: "point:f4f4f4f4f4".into(),
             members: vec![
@@ -2552,6 +3046,7 @@ mod tests {
     #[test]
     fn bound_text_names_the_point_and_its_members() {
         let point = PointEntry {
+            withdrawn: false,
             payload: "f4".repeat(32),
             address: "point:f4f4f4f4f4".into(),
             members: vec![

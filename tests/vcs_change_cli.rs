@@ -490,7 +490,7 @@ fn change_refuses_each_bad_request() {
         (
             vec!["v", "change"],
             64,
-            "start, new, describe, done, bind, show or hooks",
+            "start, new, describe, done, bind, link, unlink, show or hooks",
         ),
         (vec!["v", "change", "start", "kkk"], 64, "takes task:ID"),
         (
@@ -503,7 +503,7 @@ fn change_refuses_each_bad_request() {
             64,
             "--head is given twice",
         ),
-        (vec!["v", "change", "link"], 69, "not available"),
+        (vec!["v", "change", "link"], 64, "change link needs CHANGE"),
         (
             vec!["v", "change", "show", "kkk", "--at", "abcd"],
             64,
@@ -1422,7 +1422,9 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
 /// link, the title of its task, the version, the point, the Git commit or the check-in C
 /// that the point names. The same holds for a bind of `HEAD` and the check-in C of its
 /// snapshot, with an edit and a new working file of the compartment, and for a
-/// description, a done mark, its `implements` link and a change with no task.
+/// description, a done mark, its `implements` link and a change with no task. It holds
+/// for a point written by hand that names a public check-in of the code, and for the
+/// withdrawal of that point and of a point of a bind.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
@@ -1519,17 +1521,56 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         .find_map(|line| line.strip_prefix("current change: "))
         .unwrap()
         .to_owned();
+    // A point written by hand, with a check-in of the code, and the withdrawal of it and of
+    // the point of the first bind.
+    std::fs::write(home.join("root/zqcodexv.txt"), "zqcodebodyxv\n").unwrap();
+    gos(&home, &["v", "add", "--path", "zqcodexv.txt"]);
+    gos(&home, &["v", "commit", "-m", "zqcodecommentxv"]);
+    let code = fossil(
+        &home,
+        &[
+            "sql",
+            "-R",
+            repo.to_str().unwrap(),
+            "SELECT head FROM g_checkout WHERE checkout_id='work'",
+        ],
+    );
+    let linked = gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "change",
+            "link",
+            &git_key,
+            "--version",
+            &oid,
+            "--checkin",
+            code.trim(),
+            "--task",
+            &task,
+        ],
+    );
+    assert!(linked.starts_with("linked a point"), "{linked}");
+    for output in [&bound, &linked] {
+        let point = output
+            .lines()
+            .find(|line| line.starts_with("point:"))
+            .unwrap();
+        let withdrawn = gos_in(&home, &web, &["v", "change", "unlink", point]);
+        assert!(withdrawn.starts_with("withdrew "), "{withdrawn}");
+    }
     let rows = fossil(
         &home,
         &[
             "sql",
             "-R",
             repo.to_str().unwrap(),
-            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'; SELECT payload_hash FROM g_change_commit; SELECT DISTINCT payload_hash FROM g_change_point; SELECT member_ref FROM g_change_point WHERE member_kind='checkin'; SELECT payload_hash FROM g_change_done; SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname IN (SELECT 'tkt-'||ticket_uuid FROM g_change)",
+            "SELECT ticket_uuid||' '||json_extract(declaration_heads,'$[0]') FROM g_change; SELECT payload_hash FROM g_change_issue; SELECT carrier_hash FROM g_change_record WHERE record_kind<>'compartment'; SELECT payload_hash FROM g_change_commit; SELECT DISTINCT payload_hash FROM g_change_point; SELECT member_ref FROM g_change_point WHERE member_kind='checkin' AND member_ref NOT IN (SELECT uuid FROM blob WHERE rid NOT IN (SELECT rid FROM private)); SELECT payload_hash FROM g_change_done; SELECT successor FROM g_change_supersedes; SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid JOIN tag t ON t.tagid=x.tagid WHERE t.tagname IN (SELECT 'tkt-'||ticket_uuid FROM g_change)",
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 31, "{rows}");
+    assert_eq!(secrets.len(), 40, "{rows}");
     secrets.extend([
         key,
         git_key,
@@ -1549,22 +1590,34 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         "zqtaskxv parser".to_owned(),
         "zqplanxv".to_owned(),
         "zqcommentxv".to_owned(),
+        "change_point".to_owned(),
     ]);
     let checked = fossil(&home, &["test-integrity", "-R", repo.to_str().unwrap()]);
     assert!(checked.contains("0 errors"), "{checked}");
+    // The public check-in of the code and its working file are the only public artifacts
+    // beside the root, before and after a rebuild.
+    let public = |path: &Path| {
+        fossil(
+            &home,
+            &[
+                "sql",
+                "-R",
+                path.to_str().unwrap(),
+                "SELECT group_concat(uuid,' ') FROM (SELECT uuid FROM blob WHERE rid NOT IN (SELECT rid FROM private) AND rid<>1 ORDER BY uuid)",
+            ],
+        )
+    };
+    let before = public(&repo);
+    assert_eq!(before.split_whitespace().count(), 2, "{before}");
+    assert!(before.contains(code.trim()), "{before}");
     let rebuilt = home.join("rebuilt");
     std::fs::copy(&repo, &rebuilt).unwrap();
     fossil(&home, &["rebuild", rebuilt.to_str().unwrap()]);
-    let private = fossil(
-        &home,
-        &[
-            "sql",
-            "-R",
-            rebuilt.to_str().unwrap(),
-            "SELECT count(*) FROM blob WHERE rid NOT IN (SELECT rid FROM private) AND rid<>1",
-        ],
+    assert_eq!(
+        public(&rebuilt),
+        before,
+        "a rebuild made an artifact public"
     );
-    assert_eq!(private, "0\n", "a rebuild made an artifact public");
     let url = format!("file://{}", repo.display());
     for (source, clone) in [
         (repo.to_str().unwrap(), "clone-file"),

@@ -40,7 +40,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=20),
+ storage_version INTEGER NOT NULL CHECK(storage_version=21),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -362,6 +362,8 @@ CREATE TABLE g_change_done(
  versions TEXT NOT NULL,
  PRIMARY KEY(scope_key,payload_hash)
 ) WITHOUT ROWID;
+-- Catalog 21: find the done mark of one change without a scan of every mark.
+CREATE INDEX g_change_done_change ON g_change_done(scope_key,change_key);
 CREATE TABLE g_change_landing(
  scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
  payload_hash TEXT NOT NULL,

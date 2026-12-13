@@ -301,6 +301,17 @@ const CHANGE_POINT: &str = "INSERT INTO g_change_point(scope_key,payload_hash,ch
 /// Read every row of `g_change_commit`, in key order.
 const ALL_CHANGE_COMMITS: &str = "SELECT scope_key,backend,repository_id,algorithm,oid,payload_hash,change_key FROM g_change_commit ORDER BY scope_key,backend,repository_id,algorithm,oid,payload_hash";
 
+/// Write one row of `g_change_supersedes`: a withdrawal and the point that it withdraws.
+const CHANGE_SUPERSEDES: &str =
+    "INSERT INTO g_change_supersedes(scope_key,successor,predecessor) VALUES('combined',?1,?2)";
+
+/// Read every row of `g_change_supersedes`, in key order.
+const ALL_CHANGE_SUPERSEDES: &str = "SELECT scope_key,successor,predecessor FROM g_change_supersedes ORDER BY scope_key,successor,predecessor";
+
+/// Read the heads of the points of one relation ID: each point that no withdrawal names,
+/// with its active flag, its carrier and its K.
+const POINT_HEADS: &str = "SELECT DISTINCT p.payload_hash,p.active,r.carrier_hash,r.target_k FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' AND r.status='valid' WHERE p.scope_key='combined' AND p.relation_id=?1 AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.predecessor=p.payload_hash) ORDER BY 1";
+
 /// Read every row of `g_change_point`, in key order.
 const ALL_CHANGE_POINTS: &str = "SELECT scope_key,payload_hash,change_key,relation_id,active,member_kind,compartment_id,compartment_store,member_ref FROM g_change_point ORDER BY scope_key,payload_hash,member_kind,member_ref";
 
@@ -313,10 +324,17 @@ pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_chang
 
 /// The rule of the guard of the tables that stay empty for `g_change_point`.
 ///
-/// Each row must be of the combined scope, active and of a member kind of this build, and
-/// name a change and a stored point. The full proof replays each row, and this rule finds a
-/// row that names nothing.
-pub(super) const CHANGE_POINT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_point m WHERE m.scope_key<>'combined' OR m.active IS NOT 1 OR m.member_kind NOT IN('version','checkin','state') OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_point' AND r.change_key=m.change_key))";
+/// Each row must be of the combined scope and of a member kind of this build, and name a
+/// change and a stored point. A row of a withdrawal, which `g_change_supersedes` names as a
+/// successor, is not active, and each other row is active. The full proof replays each row,
+/// and this rule finds a row that names nothing.
+pub(super) const CHANGE_POINT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_point m WHERE m.scope_key<>'combined' OR m.active IS NOT (NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=m.payload_hash)) OR m.member_kind NOT IN('version','checkin','state') OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_point' AND r.change_key=m.change_key))";
+
+/// The rule of the guard of the tables that stay empty for `g_change_supersedes`.
+///
+/// Each row names a withdrawal of a point as its successor and an active point of the same
+/// change and relation ID as its predecessor. The full proof replays each row.
+pub(super) const CHANGE_SUPERSEDES_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key<>'combined' OR NOT EXISTS(SELECT 1 FROM g_change_point a JOIN g_change_point b ON b.scope_key='combined' AND b.payload_hash=s.predecessor AND b.change_key=a.change_key AND b.relation_id=a.relation_id AND b.active=1 WHERE a.scope_key='combined' AND a.payload_hash=s.successor AND a.active=0))";
 
 /// Find a row of `g_change_done` that names no done mark of its change, for the checks of
 /// each command. The full proof replays each row.
@@ -659,20 +677,18 @@ pub(super) struct PointFacts<'a> {
     pub(super) checkins: &'a BTreeMap<String, Option<CheckinFacts>>,
     /// The facts of each task, by its K.
     pub(super) tasks: &'a BTreeMap<String, TaskFacts>,
-    /// The Gest ID of each task that a `planned_for` link of the change stored before the
-    /// point names.
-    pub(super) linked: &'a BTreeSet<String>,
 }
 
 /// Refuse a `change_point` that this build does not write ("The point" of the compartment
 /// addressing amendment, CHANGE-06, decisions 10 and 11).
 ///
-/// The point names its own change, which has a declaration. It is active and replaces
-/// nothing. It has exactly one `version` member, a version of the same change stored before
-/// it. Each `checkin` member names a declared native compartment, at most once, and a
-/// private check-in on the branch of that compartment, stored before the point. The
-/// `state` members name exactly the tasks of the `planned_for` links of the change, each
-/// with the Gest ID of its project and an exact state of it.
+/// The point names its own change, which has a declaration. Each `version` member is a
+/// version of the same change stored before it. Each `checkin` member names a check-in
+/// stored before the point: a check-in of the code, on no branch of a compartment, with the
+/// project code of the host as its compartment, or a private check-in on the branch of a
+/// declared native compartment. A compartment may give several members (COMP-T01). Each
+/// `state` member names a task of the host once, with the Gest ID of its project and an
+/// exact state of it. [`check_successor`] holds the rules of `active` and `supersedes`.
 /// # Arguments
 /// * `point` - The point.
 /// * `ticket` - The facts of the ticket of the change.
@@ -696,16 +712,10 @@ pub(super) fn check_point(
     if !facts.declared {
         return refuse("comes before the declaration of its change".into());
     }
-    if !point.active || !point.supersedes.is_empty() {
-        return refuse("is withdrawn or replaces a point, which this build does not write".into());
-    }
-    let mut versions = 0;
-    let mut compartments = BTreeSet::new();
     let mut tasks = BTreeSet::new();
     for member in &point.members {
         match member {
             Member::Version(reference) => {
-                versions += 1;
                 if !facts.versions.contains(reference) {
                     return refuse(format!(
                         "names the version {}, which is no version of the change stored before it",
@@ -717,21 +727,29 @@ pub(super) fn check_point(
                 compartment,
                 checkin,
             } => {
-                if !facts.natives.contains(compartment) || !compartments.insert(compartment) {
-                    return refuse(format!(
-                        "names the compartment {compartment}, which is no declared native compartment, or names it twice"
-                    ));
-                }
-                let branch = super::compartment_branch::branch_name(compartment);
                 let held = facts.checkins.get(checkin).and_then(Option::as_ref);
-                let fits = held.is_some_and(|held| {
-                    held.private
-                        && held.branch.as_deref() == Some(branch.as_str())
-                        && ticket.before.is_none_or(|before| held.rid < before)
-                });
+                let stored =
+                    held.filter(|held| ticket.before.is_none_or(|before| held.rid < before));
+                let fits = if compartment == ticket.host {
+                    // A check-in of the code, public or private, on no compartment branch.
+                    stored.is_some_and(|held| {
+                        !held.branch.as_deref().is_some_and(|branch| {
+                            branch.starts_with(super::compartment_branch::PREFIX)
+                        })
+                    })
+                } else if facts.natives.contains(compartment) {
+                    let branch = super::compartment_branch::branch_name(compartment);
+                    stored.is_some_and(|held| {
+                        held.private && held.branch.as_deref() == Some(branch.as_str())
+                    })
+                } else {
+                    return refuse(format!(
+                        "names the compartment {compartment}, which is neither the code nor a declared native compartment"
+                    ));
+                };
                 if !fits {
                     return refuse(format!(
-                        "names {checkin}, which is no private check-in on {branch} stored before the point"
+                        "names {checkin}, which is no check-in of the compartment {compartment} stored before the point"
                     ));
                 }
             }
@@ -752,21 +770,106 @@ pub(super) fn check_point(
                         state.key
                     ));
                 }
+                if !tasks.insert(state.key.clone()) {
+                    return refuse(format!("names the state of the task {} twice", state.key));
+                }
                 check_state(state, &task.artifacts, ticket.before, "state member")?;
-                tasks.insert(state.key.clone());
             }
         }
     }
-    if versions != 1 {
+    Ok(())
+}
+
+/// The points of one relation ID, as the rules of a withdrawal need them.
+#[derive(Clone, Debug)]
+pub(super) struct PointFamily {
+    /// The K of the change of the points.
+    pub(super) change: String,
+    /// The members of the first point, which each later record keeps.
+    pub(super) members: Vec<Member>,
+    /// Each head, a record that no withdrawal names, with its active flag.
+    pub(super) heads: Vec<(RecordRef, bool)>,
+}
+
+/// Refuse a point whose `active` and `supersedes` this build does not write (CHANGE-06,
+/// decision 11).
+///
+/// A new point is active, replaces nothing, and starts a relation ID that no other record
+/// has. A withdrawal is not active, keeps the change and the members of its relation ID, and
+/// names exactly the heads of that relation ID, which are active. So a withdrawal of a
+/// withdrawn point, two withdrawals of one point and a cycle are refused.
+/// # Arguments
+/// * `point` - The point.
+/// * `k` - The K of the carrier of the point.
+/// * `key` - The key of the change, for the refusal.
+/// * `family` - The earlier records of the relation ID of the point, or `None` when it has
+///   none.
+/// # Returns
+/// Success when the point follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+pub(super) fn check_successor(
+    point: &ChangePoint,
+    k: &str,
+    key: &str,
+    family: Option<&PointFamily>,
+) -> Result<(), StorageError> {
+    let refuse = |why: String| {
+        Err(StorageError::state(format!(
+            "a change_point of the change {key} {why}"
+        )))
+    };
+    let Some(family) = family else {
+        if point.supersedes.is_empty() && point.active {
+            return Ok(());
+        }
         return refuse(format!(
-            "has {versions} version members, and this build writes one"
+            "with the relation ID {} replaces no stored point, or is not active, which this build does not write",
+            point.relation_id
+        ));
+    };
+    if point.supersedes.is_empty() {
+        return refuse(format!(
+            "has the relation ID {}, which another record has",
+            point.relation_id
         ));
     }
-    if tasks != *facts.linked {
+    if point.active {
         return refuse(
-            "does not name the state of each task that a planned_for link of the change names"
-                .into(),
+            "replaces a point and is active, and this build writes only a withdrawal".into(),
         );
+    }
+    let same_members = point.members.len() == family.members.len()
+        && point
+            .members
+            .iter()
+            .all(|member| family.members.contains(member));
+    if family.change != k || !same_members {
+        return refuse(
+            "withdraws a point of another change or with other members, and a withdrawal keeps the change and the members of the point (CHANGE-06)".into(),
+        );
+    }
+    let named: BTreeSet<(&str, &str)> = point
+        .supersedes
+        .iter()
+        .map(|head| (head.payload.as_str(), head.carrier.as_str()))
+        .collect();
+    let heads: BTreeSet<(&str, &str)> = family
+        .heads
+        .iter()
+        .map(|(head, _)| (head.payload.as_str(), head.carrier.as_str()))
+        .collect();
+    if named != heads || named.len() != point.supersedes.len() {
+        return refuse(format!(
+            "does not name exactly the heads of the relation ID {}, so it names a point that is withdrawn already, or leaves a head out (CHANGE-06)",
+            point.relation_id
+        ));
+    }
+    if family.heads.iter().any(|(_, active)| !active) {
+        return refuse(format!(
+            "withdraws the relation ID {}, which is withdrawn already",
+            point.relation_id
+        ));
     }
     Ok(())
 }
@@ -1759,6 +1862,9 @@ impl WriteTransaction<'_> {
         let mut linked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut commits: Vec<Vec<Value>> = Vec::new();
         let mut points: Vec<Vec<Value>> = Vec::new();
+        // The points of each relation ID, and the expected rows of `g_change_supersedes`.
+        let mut families: BTreeMap<String, PointFamily> = BTreeMap::new();
+        let mut supersedes: Vec<Vec<Value>> = Vec::new();
         // The finished versions of the done mark of each change by K, the tasks of its
         // `implements` links, and the expected rows of `g_change_done`.
         let mut dones: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
@@ -1958,7 +2064,6 @@ impl WriteTransaction<'_> {
                 } else if let Record::ChangePoint(point) = record {
                     let (_, natives) = entry_facts(compartments.values());
                     let checkins = self.member_checkins(&point, width, work).await?;
-                    let none = BTreeSet::new();
                     check_point(
                         &point,
                         &ticket,
@@ -1968,10 +2073,39 @@ impl WriteTransaction<'_> {
                             natives: &natives,
                             checkins: &checkins,
                             tasks,
-                            linked: linked.get(&carrier.target).unwrap_or(&none),
                         },
                     )?;
-                    unique_relation(&mut relations, &point.relation_id)?;
+                    check_successor(
+                        &point,
+                        &carrier.target,
+                        &entity.gest_id,
+                        families.get(&point.relation_id),
+                    )?;
+                    let reference = RecordRef {
+                        carrier: hash.clone(),
+                        payload: carrier.payload_hash.clone(),
+                    };
+                    if let Some(family) = families.get_mut(&point.relation_id) {
+                        // A withdrawal replaces each head of its relation ID.
+                        family.heads = vec![(reference, point.active)];
+                        for head in &point.supersedes {
+                            supersedes.push(vec![
+                                Value::Text("combined".into()),
+                                Value::Text(carrier.payload_hash.clone()),
+                                Value::Text(head.payload.clone()),
+                            ]);
+                        }
+                    } else {
+                        unique_relation(&mut relations, &point.relation_id)?;
+                        families.insert(
+                            point.relation_id.clone(),
+                            PointFamily {
+                                change: carrier.target.clone(),
+                                members: point.members.clone(),
+                                heads: vec![(reference, point.active)],
+                            },
+                        );
+                    }
                     points.extend(point_rows(&point, &carrier.payload_hash, &entity.gest_id));
                 } else if let Record::ChangeDone(done) = record {
                     check_done(
@@ -2111,6 +2245,7 @@ impl WriteTransaction<'_> {
             (commits, ALL_CHANGE_COMMITS, &[0, 1, 2, 3, 4, 5][..]),
             (points, ALL_CHANGE_POINTS, &[0, 1, 5, 8][..]),
             (done_rows, ALL_CHANGE_DONES, &[0, 1][..]),
+            (supersedes, ALL_CHANGE_SUPERSEDES, &[0, 1, 2][..]),
         ];
         for (mut expected, sql, columns) in tables {
             expected.sort_by_key(|row| row_key(row, columns));
@@ -2383,6 +2518,54 @@ impl WriteTransaction<'_> {
             found.insert(checkin.clone(), facts);
         }
         Ok(found)
+    }
+
+    /// Read the stored points of one relation ID, for the rules of a withdrawal.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `relation` - The relation ID.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The change, the members and the heads of the relation ID, or `None` when no point
+    /// has it.
+    /// # Errors
+    /// Refuses a head that is no valid point with [`DIFFERS`], exhausted ceilings and SQL
+    /// failures.
+    pub(super) async fn point_family(
+        &mut self,
+        principal: &Principal,
+        relation: &str,
+        work: &mut Budget,
+    ) -> Result<Option<PointFamily>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            POINT_HEADS,
+            vec![Value::Text(relation.into())],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        let Some(first) = rows.first() else {
+            return Ok(None);
+        };
+        let payload = text(first.first())?;
+        let point = valid_point(self, principal, &payload, work).await?;
+        let mut heads = Vec::new();
+        for row in &rows {
+            heads.push((
+                RecordRef {
+                    carrier: text(row.get(2))?,
+                    payload: text(row.first())?,
+                },
+                row.get(1) == Some(&Value::Integer(1)),
+            ));
+        }
+        Ok(Some(PointFamily {
+            change: text(first.get(3))?,
+            members: point.members,
+            heads,
+        }))
     }
 
     /// Read the change of a stored K, with its source.
@@ -2700,6 +2883,32 @@ pub(super) fn next_carrier_date(
 /// The refusal.
 pub(super) fn carrier_refusal(error: crate::change_record::CarrierError) -> StorageError {
     StorageError::state(error.0)
+}
+
+/// Read a stored point by its payload hash.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `principal` - The authenticated owner.
+/// * `payload` - The payload hash of the point.
+/// * `work` - The operation's content ledger.
+/// # Returns
+/// The point.
+/// # Errors
+/// Refuses a payload that is no valid point with [`DIFFERS`], exhausted ceilings and SQL
+/// failures.
+pub(super) async fn valid_point(
+    tx: &mut WriteTransaction<'_>,
+    principal: &Principal,
+    payload: &str,
+    work: &mut Budget,
+) -> Result<ChangePoint, StorageError> {
+    let (_, _, bytes) = tx.recorded_content(principal, payload, work).await?;
+    // `g_change_point` names only point payloads, so the record is always a point.
+    match valid_record(&bytes, payload)? {
+        Record::ChangePoint(point) => Some(point),
+        _ => None,
+    }
+    .ok_or(StorageError::state(DIFFERS))
 }
 
 /// Read the RID and the native name of each artifact of one ticket, the creation first.
@@ -3101,16 +3310,6 @@ impl WriteTransaction<'_> {
                             tasks.insert(state.ticket_uuid.clone(), facts);
                         }
                     }
-                    let linked = bounded_rows(
-                        tx,
-                        LINKED_TO,
-                        vec![Value::Text(key.clone())],
-                        usize::MAX,
-                        256,
-                        budget,
-                    )
-                    .await?;
-                    let linked: BTreeSet<String> = texts(&linked)?.into_iter().collect();
                     check_point(
                         point,
                         &ticket,
@@ -3120,15 +3319,27 @@ impl WriteTransaction<'_> {
                             natives: &natives,
                             checkins: &checkins,
                             tasks: &tasks,
-                            linked: &linked,
                         },
                     )?;
-                    tx.fresh_relation(&mut relations, &point.relation_id, budget)
+                    let family = tx
+                        .point_family(principal, &point.relation_id, budget)
                         .await?;
-                    point_rows(point, &hash, &key)
+                    check_successor(point, &k, &key, family.as_ref())?;
+                    if family.is_none() {
+                        tx.fresh_relation(&mut relations, &point.relation_id, budget)
+                            .await?;
+                    }
+                    let mut rows: Vec<(&str, Vec<Value>)> = point_rows(point, &hash, &key)
                         .into_iter()
                         .map(|row| (CHANGE_POINT, row))
-                        .collect()
+                        .collect();
+                    for head in &point.supersedes {
+                        rows.push((
+                            CHANGE_SUPERSEDES,
+                            vec![Value::Text(hash.clone()), Value::Text(head.payload.clone())],
+                        ));
+                    }
+                    rows
                 }
             };
             let held = bounded_rows(

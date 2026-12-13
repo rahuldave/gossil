@@ -337,6 +337,29 @@ const CASES: &[Case] = &[
         status: 78,
         edit: false,
     },
+    case(
+        &[
+            "v",
+            "change",
+            "link",
+            "task:{task}",
+            "--path",
+            "{source}",
+            "--version",
+            "{commit}",
+            "--task",
+            "{task}",
+        ],
+        Kind::Write,
+    ),
+    // No point has this address, so unlink refuses with 74 after the wipe.
+    Case {
+        args: &["v", "change", "unlink", "point:0000000000"],
+        dir: "root",
+        kind: Kind::Write,
+        status: 74,
+        edit: false,
+    },
     // Done comes after each other case that names the change of the task.
     case(&["v", "change", "done", "task:{task}"], Kind::Write),
     Case {

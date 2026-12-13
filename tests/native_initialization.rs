@@ -129,7 +129,7 @@ async fn initialize_has_real_native_root_settings_identity_and_no_checkout() {
         )
         .await,
         vec![vec![
-            Value::Integer(20),
+            Value::Integer(21),
             Value::Integer(1),
             Value::Integer(0)
         ]]
@@ -487,7 +487,7 @@ async fn wrong_schema_owner_and_unsupported_catalogs_are_refused() {
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=17",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=18",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=19",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=21",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=22",
         "UPDATE g_storage SET checkout_count=1",
     ] {
         // Open checks the schema, the owner, the marker and the counter itself.

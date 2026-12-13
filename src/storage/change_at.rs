@@ -18,7 +18,7 @@
 //! ## Recommendations
 //! Keep each lookup on the derived rows of `g_change_point` and `g_change_commit`, which the
 //! full proof compares with the records.
-use super::change_bind::PointEntry;
+use super::change_bind::{ALL_POINTS, PointEntry};
 use super::change_store::{text, texts};
 use super::recorded_history::bounded_rows;
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, StorageError};
@@ -34,17 +34,19 @@ const CHECKIN_PREFIX: &str = "SELECT DISTINCT member_ref FROM g_change_point WHE
 /// Find each point that names a member, with its change, in the order of its carrier. A
 /// version member names the payload of the version, so a Git commit finds its versions
 /// first.
-const POINTS_NAMING: &str = "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)";
+const POINTS_NAMING: &str = "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)";
 
-/// Read the payload of every point.
-const ALL_POINTS: &str =
-    "SELECT DISTINCT payload_hash FROM g_change_point WHERE scope_key='combined' ORDER BY 1";
+/// Find the points, but no withdrawal, whose payload hash starts with a prefix, and say for
+/// each whether a withdrawal names it.
+const POINT_PREFIX: &str = "SELECT DISTINCT payload_hash,EXISTS(SELECT 1 FROM g_change_supersedes w WHERE w.scope_key='combined' AND w.predecessor=p.payload_hash) FROM g_change_point p WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) ORDER BY 1 LIMIT 2";
 
-/// Find the points whose payload hash starts with a prefix.
-const POINT_PREFIX: &str = "SELECT DISTINCT payload_hash FROM g_change_point WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 ORDER BY 1 LIMIT 2";
+/// Read the check-in members of one point that are check-ins C of a native compartment,
+/// with the name of each compartment, by name. The row `main` of `g_compartment`, which
+/// has no declaration, names the code.
+const CHECKIN_MEMBERS: &str = "SELECT p.member_ref,coalesce(p.compartment_id,''),coalesce((SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id ORDER BY g.scope_key LIMIT 1),p.compartment_id,'') FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 3,1";
 
-/// Read the check-in members of one point, with the name of each compartment, by name.
-const CHECKIN_MEMBERS: &str = "SELECT p.member_ref,coalesce(p.compartment_id,''),coalesce((SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id ORDER BY g.scope_key LIMIT 1),p.compartment_id,'') FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' ORDER BY 3,1";
+/// Read the check-in members of one point that are check-ins of the code.
+const CODE_MEMBERS: &str = "SELECT p.member_ref FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 1";
 
 /// Read the Git commit of the version of one point.
 const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_commit c ON c.scope_key='combined' AND c.payload_hash=p.member_ref WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='version' ORDER BY 1 LIMIT 1";
@@ -89,6 +91,9 @@ pub enum PointsAt {
     },
     /// No point names a member that REF gives.
     NoMatch,
+    /// Only withdrawn points name the member that REF gives. The variant holds the address and
+    /// the change of each, in the order of its carrier.
+    Withdrawn(Vec<(String, String)>),
     /// REF matches two or more members, each in its prefixed form, up to eight of each
     /// kind.
     Many(Vec<String>),
@@ -112,8 +117,12 @@ pub(super) struct PointVersion {
     pub(super) address: String,
     /// The Git commit of the version of the point, if any.
     pub(super) oid: Option<String>,
-    /// Each check-in C, by the name of its compartment.
+    /// Each check-in C, by the name of its compartment. A point written by hand may name
+    /// two or more of one compartment.
     pub(super) checkins: Vec<PointCheckin>,
+    /// The hash of each check-in of the code that a point written by hand names. A version
+    /// name `point:PREFIX` reads none of them.
+    pub(super) code: Vec<String>,
 }
 
 impl PointVersion {
@@ -124,21 +133,68 @@ impl PointVersion {
         if self.checkins.is_empty() {
             return "none".to_owned();
         }
-        self.checkins
+        let mut names: Vec<&str> = self
+            .checkins
             .iter()
             .map(|member| member.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
+            .collect();
+        names.dedup();
+        names.join(", ")
     }
 
     /// Give the words of the code of the point, for a refusal.
     /// # Returns
     /// The words that name the Git commit of the version.
     pub(super) fn code_words(&self) -> String {
-        self.oid.as_ref().map_or_else(
+        let mut words = self.oid.as_ref().map_or_else(
             || "the point names no version of the code".to_owned(),
             |oid| format!("its code is the Git commit {oid}, which Git holds"),
-        )
+        );
+        for hash in &self.code {
+            words.push_str(&format!(
+                "; it names the check-in {hash} of the code, which -r {hash} reads"
+            ));
+        }
+        words
+    }
+
+    /// Give the words that say why a version name reads no check-in of the code.
+    /// # Returns
+    /// The words after `the point`.
+    pub(super) fn no_code(&self) -> &'static str {
+        if self.code.is_empty() {
+            "names no check-in of the code"
+        } else {
+            "gives no check-in of the code as a version name"
+        }
+    }
+
+    /// Refuse the selection of a compartment of which the point names two or more check-ins.
+    /// # Arguments
+    /// * `id` - The registry ID of the compartment.
+    /// # Returns
+    /// Success when the point names at most one check-in of the compartment.
+    /// # Errors
+    /// Refuses two or more, and names each hash.
+    pub(super) fn one_of(&self, id: &str) -> Result<(), StorageError> {
+        let held: Vec<&PointCheckin> = self
+            .checkins
+            .iter()
+            .filter(|member| member.compartment == id)
+            .collect();
+        match held.as_slice() {
+            [first, _, ..] => Err(StorageError::state(format!(
+                "{} names {} check-ins of the compartment {}, so it names no one version of it; give -r HASH with one of: {}",
+                self.address,
+                held.len(),
+                first.name,
+                held.iter()
+                    .map(|member| member.hash.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -166,8 +222,15 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        let payload = match texts(&found)?.as_slice() {
-            [one] => one.clone(),
+        let payload = match found.as_slice() {
+            [one] => {
+                if one.get(1) == Some(&Value::Integer(1)) {
+                    return Err(StorageError::state(format!(
+                        "{address} is withdrawn, so it names no version; gos v change show --at REF lists the live points"
+                    )));
+                }
+                text(one.first())?
+            }
             [] => {
                 return Err(StorageError::state(format!(
                     "no point has the address {address}; gos v change show --at REF lists the points that name a Git commit, a check-in or a task"
@@ -184,6 +247,15 @@ impl WriteTransaction<'_> {
             POINT_COMMIT,
             vec![Value::Text(payload.clone())],
             1,
+            256,
+            work,
+        )
+        .await?;
+        let code = bounded_rows(
+            self,
+            CODE_MEMBERS,
+            vec![Value::Text(payload.clone())],
+            usize::MAX,
             256,
             work,
         )
@@ -209,6 +281,7 @@ impl WriteTransaction<'_> {
             address,
             oid: texts(&oid)?.into_iter().next(),
             checkins,
+            code: texts(&code)?,
         })
     }
 
@@ -351,8 +424,14 @@ async fn read_points_at(
     let all = bounded_rows(tx, ALL_POINTS, vec![], usize::MAX, 256, work).await?;
     let all = texts(&all)?;
     let mut points = Vec::new();
+    let mut withdrawn = Vec::new();
     for row in &rows {
         let point = tx.point_entry(&text(row.first())?, &all, work).await?;
+        // Current navigation leaves a withdrawn point out (CMP-T16).
+        if point.withdrawn {
+            withdrawn.push((point.address, text(row.get(1))?));
+            continue;
+        }
         let mut unavailable = Vec::new();
         for member in &point.members {
             if let super::PointMember::Checkin { checkin, .. } = member {
@@ -369,6 +448,9 @@ async fn read_points_at(
             point,
             unavailable,
         });
+    }
+    if points.is_empty() {
+        return Ok(PointsAt::Withdrawn(withdrawn));
     }
     Ok(PointsAt::Found { name, points })
 }

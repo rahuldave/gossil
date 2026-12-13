@@ -1176,8 +1176,8 @@ points:
 ```
 
 The point and the version are private, so no clone holds them or the hash of the check-in of
-`agent`. A second bind of the same commit writes nothing, and prints the point that it already has. The
-output shows the point as `point:` and the first 10 digits of its hash. The
+`agent`. A second bind of the same commit with the same members writes nothing and prints the point
+that it already has. The output shows the point as `point:` and the first 10 digits of its hash. The
 [command reference](cli.md#bind-a-git-commit-to-a-change) gives the rules and the refusals.
 
 ## Bind each commit with a Git hook
@@ -1259,6 +1259,33 @@ $ gos v cat -r task:nsuztslk --path .agents/fix.log  # exit status 1
 The [command reference](cli.md#read-the-work-at-a-point) gives the forms of the names, and the rules
 of `update` and `checkout` at a point.
 
+## Link a point by hand and withdraw it
+
+`gos v change link` writes a point by hand. Its members can be check-ins of the code or of a
+compartment, versions of the change and the state of a task. Give each check-in as the name of its
+compartment, a colon and a prefix of its hash:
+
+```text
+$ gos v change link task:nsuztslk --checkin agent:7b3e91c0d5 --task nsuztslk
+linked a point to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
+point:a91c3e5d7f
+  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+```
+
+`gos v change unlink` withdraws a point. It writes a private record that marks the point withdrawn, so
+the history keeps the point. `change show` then lists it under `withdrawn points:`. `show --at` and
+the version name `point:a91c3e5d7f` leave it out:
+
+```text
+$ gos v change unlink point:a91c3e5d7f
+withdrew point:a91c3e5d7f of the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private; the history keeps it
+$ gos v cat -r point:a91c3e5d7f --path .agents/fix.log  # exit status 1
+point:a91c3e5d7f is withdrawn, so it names no version; gos v change show --at REF lists the live points
+```
+
+The [command reference](cli.md#link-a-point-by-hand) gives the rules of `link` and `unlink`.
+
 ## Describe a change and mark it done
 
 `gos v change describe` sets the title and the description of a change. `--title TEXT` sets the title,
@@ -1301,6 +1328,10 @@ points:
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
   point:e4a7c2f9b1
     version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
+    checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+    task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+withdrawn points:
+  point:a91c3e5d7f
     checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 ```
@@ -1737,7 +1768,7 @@ The features below are planned, and this build does not have them. Look for them
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It has no
-  `change link`, and no `commit --change` for a change of the native history.
+  `commit --change` for a change of the native history, and no `gos v land`.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.
