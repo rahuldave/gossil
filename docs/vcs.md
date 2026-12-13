@@ -578,6 +578,26 @@ writes an `implements` link to each task of the change. It closes no task. It cl
 change, and `task:ID` then names no change. The [command reference](cli.md#mark-a-change-done) gives
 the rules.
 
+## Tie a commit to its change
+
+In a working copy without Git, Gossil holds the code. There `gos v change start task:ID` names a change
+whose source is the working copy itself, and makes it the current change. Each `gos v commit` of that
+working copy then writes a private version and a private point of the change, in the transaction of its
+check-ins:
+
+```sh
+gos v change start task:ID
+gos v commit -m "Greet the names"
+gos v change show task:ID
+```
+
+The version names the check-in of the code that the commit wrote. The point names the version, that
+check-in, the check-in of each compartment that the working copy shows, and the state of each task of
+the change. `--change CHANGE` or `--change task:ID` names another change. A clone gets the check-in, and
+nothing of the change. `gos v change show --at checkin:HASH` leads back from the check-in to the point,
+and `point:PREFIX` reads the code of the point. The
+[command reference](cli.md#commit-the-code-with-its-change) gives the rules.
+
 ## Work on a branch
 
 A branch is a chain of commits with a name. Gossil has two kinds. A private branch keeps work in

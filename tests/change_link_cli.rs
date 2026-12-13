@@ -428,29 +428,31 @@ fn link_writes_a_point_and_unlink_withdraws_it() {
             f.key, f.task
         )
     );
-    // `point:PREFIX` reads the C of the compartment, and names the check-in of the code,
-    // which only `-r HASH` reads.
+    // `point:PREFIX` reads the C of the compartment, and the one check-in of the code that
+    // the point names, also with `--compartment main`.
     assert_eq!(
         f.gos(&["v", "cat", "-r", &point, "--path", ".agents/plan.md"]),
         "plan one\n"
     );
-    let (status, stderr) = f.refused(&[
-        "v",
-        "cat",
-        "-r",
-        &point,
-        "--compartment",
-        "main",
-        "--path",
-        "code.txt",
-    ]);
-    assert_eq!(status, Some(1), "{stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "a point gives no check-in of the code as a version name; its code is the Git commit {oid}, which Git holds; it names the check-in {s} of the code, which -r {s} reads"
-        )),
-        "{stderr}"
-    );
+    for cwd in [f.web.clone(), f.home.join("root")] {
+        assert_eq!(
+            gos_in(
+                &f.home,
+                &cwd,
+                &[
+                    "v",
+                    "cat",
+                    "-r",
+                    &point,
+                    "--compartment",
+                    "main",
+                    "--path",
+                    "code.txt",
+                ]
+            ),
+            "code.txt\n"
+        );
+    }
     assert_eq!(
         gos_in(
             &f.home,

@@ -1350,6 +1350,63 @@ current change: ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk
 
 The [command reference](cli.md#describe-a-change) gives the rules of `new`, `describe` and `done`.
 
+## Commit the code with its change
+
+In a working copy with no Git repository, Gossil holds the code, and the commit ties the code to the
+change. Open another working copy in a new folder, and start the change of the task there. The source
+of the change is that working copy:
+
+```text
+$ mkdir ~/demo/native
+$ cd ~/demo/native
+$ gos v open --repository ~/demo/hello.gossil --checkout native --root ~/demo/native
+Opened checkout native at ~/demo/native (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4)
+ADD .agents/fix.log
+ADD .agents/session.log
+ADD README.md
+ADD agent-notes/plan.md
+ADD hello.py
+-------------------------------------------------------------------------------
+updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
+changes:      5 files modified.
+compartment:  agent at 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1
+$ gos v change start task:nsuztslk
+made the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source native, private
+current change: kkxkqkmqmpllzwksnoolmwzqkvmvnqms
+```
+
+Each `gos v commit` of a working copy with a current change records its check-ins, and in the same
+transaction a version of the change and a point. The version names the check-in of the code. The point
+names the version, that check-in, the check-in of each compartment that the working copy shows, and the
+state of each task of the change:
+
+```text
+$ printf 'print("Hello, names!")\n' > hello.py
+$ gos v commit --branch names --comment "Greet the names"
+Recorded private check-in: ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
+Wrote point:4b6aa9d669 of the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms, private:
+  version native ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
+  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  checkin main ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
+  task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
+User: me (from USER)
+```
+
+The version and the point are private, even when the check-in is public. `--change CHANGE` or
+`--change task:ID` names another change of the native history. The address of the point is a version
+name, so `gos v cat` reads the code of the point:
+
+```text
+$ gos v cat -r point:4b6aa9d669 --path hello.py
+print("Hello, names!")
+$ gos v close
+Closed checkout native; its files stay in ~/demo/native
+$ cd ~/demo/hello
+```
+
+The [command reference](cli.md#commit-the-code-with-its-change) gives the rules.
+
 ## Verify the repository
 
 Each command above checks only what it reads and writes. `gos v verify` checks the whole repository. It
@@ -1358,7 +1415,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 19 check-ins, 3 issues, 15 tables compared
+verified: 20 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
@@ -1460,7 +1517,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 19 check-ins, 3 issues, 15 tables compared
+verified: 20 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1787,7 +1844,7 @@ The features below are planned, and this build does not have them. Look for them
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It has no
-  `commit --change` for a change of the native history, and no `gos v land`.
+  `gos v land`, and it shares or publishes no change.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

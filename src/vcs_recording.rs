@@ -7,9 +7,11 @@
 //! `--branch NAME` starts a private branch, and
 //! `--branch NAME --scope shared` starts a shared branch. Any other `--scope` is
 //! refused with status 69. `--close` closes the branch of the new check-in.
-//! `-n`/`--dry-run` runs the commit and rolls it
-//! back. A positional FILE and each flag of `fossil commit` that this build lacks
-//! exit 69 and name what is refused, also when the flag has the form `--name=value`.
+//! `--change CHANGE|task:ID`, or a current change of the working copy, makes the commit
+//! also write a private native version of its check-in of the code and one private point
+//! of that change, in the same transaction, and print the point. `-n`/`--dry-run` runs the
+//! commit and rolls it back. A positional FILE and each flag of `fossil commit` that this
+//! build lacks exit 69 and name what is refused, also when the flag has the form `--name=value`.
 //!
 //! The date is the time of the clock in UTC without `--date-override`, or with `now`,
 //! or one millisecond after the newest check-in or control artifact when the clock does
@@ -130,6 +132,9 @@ struct Options {
     tags: Vec<String>,
     /// `--compartment NAME`: record only that part, `main` for the code.
     compartment: Option<String>,
+    /// `--change CHANGE|task:ID`: write a version and a point of that change. Without
+    /// it, the commit writes them for the current change of the working copy, if any.
+    change: Option<String>,
 }
 /// Parse exact explicit command grammar before any repository observation.
 /// # Arguments
@@ -165,6 +170,7 @@ fn options(
     let mut close = false;
     let mut tags: Vec<String> = Vec::new();
     let mut compartment = None;
+    let mut change: Option<String> = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         // Fossil also takes a flag as `--name=value`, so refuse that form by its name.
@@ -189,6 +195,12 @@ fn options(
             crate::vcs_open::compartment_option("commit", arg, &mut args, compartment.is_some())
         {
             compartment = Some(name?);
+            continue;
+        }
+        if change.is_none()
+            && let Some(name) = arg.to_str().and_then(|text| text.strip_prefix("--change="))
+        {
+            change = Some(change_value(name)?);
             continue;
         }
         // Fossil also takes --branch=NAME.
@@ -250,6 +262,7 @@ fn options(
                     | "--date-override"
                     | "--branch"
                     | "--tag"
+                    | "--change"
             )
         ) {
             return Err(unknown_option(arg).into());
@@ -306,6 +319,8 @@ fn options(
             }
             comment = Some(Arc::new(text.to_owned()));
             comment_flag = Some(arg);
+        } else if arg == "--change" && change.is_none() {
+            change = Some(change_value(text)?);
         } else if arg == "--branch" && branch.is_none() {
             // The storage checks the rules of a new name.
             branch = Some(text.to_owned());
@@ -358,7 +373,25 @@ fn options(
         close,
         tags,
         compartment,
+        change,
     })
+}
+
+/// Check the value of `--change`.
+/// # Arguments
+/// * `text` - The value.
+/// # Returns
+/// The value.
+/// # Errors
+/// Refuses an empty value, and a value of more than 256 bytes, which names no change.
+fn change_value(text: &str) -> Result<String, Error> {
+    if text.is_empty() || text == "task:" || text.len() > 256 {
+        return Err(format!(
+            "commit --change takes a change key, a prefix of one or task:ID, not {text:?}\n{COMMIT_USAGE}"
+        )
+        .into());
+    }
+    Ok(text.to_owned())
 }
 /// Refuse an option that commit does not take, or that it gives twice.
 /// # Arguments
@@ -373,7 +406,7 @@ fn unknown_option(arg: &OsStr) -> String {
 }
 
 /// The usage line of commit.
-const COMMIT_USAGE: &str = "Usage: gos v commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync] [--compartment NAME]";
+const COMMIT_USAGE: &str = "Usage: gos v commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync] [--compartment NAME] [--change CHANGE|task:ID]";
 
 /// The refusal of more `--tag` options than one commit takes.
 const TOO_MANY_TAGS: &str = "commit takes at most 255 --tag options";
@@ -580,6 +613,49 @@ pub(crate) fn stopped_warning(reason: &str) -> String {
     )
 }
 
+/// Give the lines of the point that a commit wrote, or that a dry run would write.
+/// # Arguments
+/// * `point` - The point, or `None` when the commit wrote none.
+/// * `dry_run` - Whether the commit was a dry run, which wrote nothing.
+/// # Returns
+/// One line that names the point and its change, then one line for each member. A dry run
+/// names no address, because the point that a later commit writes has another relation ID
+/// and so another hash.
+fn point_lines(point: Option<&crate::storage::CommittedPoint>, dry_run: bool) -> Vec<String> {
+    let Some(point) = point else {
+        return Vec::new();
+    };
+    let mut lines = vec![if dry_run {
+        format!(
+            "Dry run: the commit would write a private point of the change {} that names:",
+            point.change
+        )
+    } else {
+        format!(
+            "Wrote {} of the change {}, private:",
+            point.point.address, point.change
+        )
+    }];
+    lines.extend(
+        point
+            .point
+            .members
+            .iter()
+            .map(|member| format!("  {}", crate::vcs_change::member_words(member))),
+    );
+    lines
+}
+
+/// Read the clock for the D cards of the carriers of a point.
+/// # Returns
+/// The instant. A clock before 1970 reads as 1970, as `date_option::clock` gives it.
+/// # Errors
+/// Refuses a clock after the year 9999.
+fn clock_instant() -> Result<crate::native_date::NativeDate, Error> {
+    let date = crate::native_date::NativeDate::from_epoch_nanos(crate::date_option::clock());
+    Ok(date.ok().ok_or("commit: the clock is out of range")?)
+}
+
 /// The refusal of a commit that has nothing to record, which exits 1.
 const NO_CHANGE: &str =
     "No changes: no tracked file of the commit has changed, so it records nothing";
@@ -655,57 +731,52 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                 date: date.as_bytes(),
             };
             let tags: Vec<&str> = options.tags.iter().map(String::as_str).collect();
-            let outcome = if options.branch.is_some()
-                || options.close
-                || !tags.is_empty()
-                || options.compartment.is_some()
-            {
-                let commit = crate::storage::CommitOptions {
-                    branch: options.branch.as_deref(),
-                    shared: options.shared,
-                    close: options.close,
-                    tags: &tags,
-                    dry_run: options.dry_run,
-                    compartment: options.compartment.as_deref(),
-                    compartments_only: false,
-                };
-                owner
-                    .commit_with_options(
-                        &view.checkout_id,
-                        request,
-                        commit,
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?
-            } else if options.dry_run {
-                owner
-                    .dry_run_tracked_files(
-                        &view.checkout_id,
-                        request,
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?
-            } else {
-                owner
-                    .commit_private_tracked_files(
-                        &view.checkout_id,
-                        request,
-                        crate::vcs_open::limits(),
-                        limits(),
-                    )
-                    .await?
+            // The change of --change, found before the commit writes. Without it the
+            // commit takes the current change of the working copy in its transaction.
+            let named = match options.change.as_deref() {
+                Some(name) => {
+                    Some(crate::vcs_change::commit_change(&mut owner, &view, name).await?)
+                }
+                None => None,
             };
+            let relation = crate::gest_model::primitives::Id::new().to_string();
+            let change = crate::storage::CommitChange {
+                named: named
+                    .as_ref()
+                    .map(|(key, live)| crate::storage::NamedChange { key, live: *live }),
+                relation: &relation,
+                date: clock_instant()?,
+            };
+            let commit = crate::storage::CommitOptions {
+                branch: options.branch.as_deref(),
+                shared: options.shared,
+                close: options.close,
+                tags: &tags,
+                dry_run: options.dry_run,
+                compartment: options.compartment.as_deref(),
+                compartments_only: false,
+                change: Some(change),
+            };
+            let outcome = owner
+                .commit_with_options(
+                    &view.checkout_id,
+                    request,
+                    commit,
+                    crate::vcs_open::limits(),
+                    limits(),
+                )
+                .await?;
             let (mut message, warnings) = match outcome {
                 PrivateRecordingOutcome::Compartments {
                     compartments,
                     taken,
                     stopped,
+                    point,
                     ..
                 } => {
                     let mut lines = compartment_lines(&compartments, options.dry_run);
                     lines.extend(taken_lines(&taken, options.dry_run));
+                    lines.extend(point_lines(point.as_ref(), options.dry_run));
                     (
                         lines.join("\n"),
                         stopped
@@ -722,10 +793,12 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     compartments,
                     taken,
                     stopped,
+                    point,
                     ..
                 } => {
                     let mut lines = compartment_lines(&compartments, options.dry_run);
                     lines.extend(taken_lines(&taken, options.dry_run));
+                    lines.extend(point_lines(point.as_ref(), options.dry_run));
                     let stopped: Vec<String> = stopped
                         .as_deref()
                         .map(stopped_warning)

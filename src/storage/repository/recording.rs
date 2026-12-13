@@ -118,6 +118,8 @@ pub enum PrivateRecordingOutcome {
         /// Why the writes of the working files that the commit took in stopped, after
         /// the commit was recorded. The next write command finishes them.
         stopped: Option<String>,
+        /// The point of the change of the commit, when the commit wrote one.
+        point: Option<super::change_commit::CommittedPoint>,
     },
     /// The check-in C of each private compartment whose working files changed, when the
     /// working files of the code did not change. The head of the working copy stays.
@@ -131,6 +133,8 @@ pub enum PrivateRecordingOutcome {
         /// Why the writes of the working files that the commit took in stopped, after
         /// the commit was recorded. The next write command finishes them.
         stopped: Option<String>,
+        /// The point of the change of the commit, when the commit wrote one.
+        point: Option<super::change_commit::CommittedPoint>,
     },
 }
 
@@ -362,7 +366,13 @@ impl LocalOwnerRepository {
             dry_run,
             compartment,
             compartments_only,
+            change,
         } = options;
+        if compartments_only && change.is_some() {
+            return Err(StorageError::state(
+                "the snapshot of change bind --head writes no point of its own",
+            ));
+        }
         if shared_start && new_branch.is_none() {
             return Err(StorageError::state(
                 "a commit starts a shared branch only with a name; give --branch NAME",
@@ -476,6 +486,12 @@ impl LocalOwnerRepository {
             // `--compartment` limits the commit to one part, the code or one compartment (D1
             // of the compartment addressing amendment). Each other part keeps its changes.
             let scope = tx.read_scope("commit", compartment, &mut work).await?;
+            // The change of `--change`, or the current change of the working copy, before
+            // any write, so that a change of a Git source refuses the commit at once.
+            let chosen_change = match &change {
+                Some(request) => tx.commit_change(&self.principal, checkout, request, &mut work).await?,
+                None => None,
+            };
             // The snapshot of `bind --head` records every compartment and not the code.
             let covers = |owner: Option<&str>| scope.covers(owner) && !(compartments_only && owner.is_none());
             let code_in = covers(None);
@@ -574,6 +590,9 @@ impl LocalOwnerRepository {
             // the branch of the compartment. A commit of one part records, and takes in,
             // only the compartments of that part.
             let mut shown = tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
+            // What the working copy shows of every compartment before the commit, for the
+            // members of a point, the compartments that the commit does not cover included.
+            let every: Vec<(String, Option<String>)> = shown.iter().map(|compartment| (compartment.id.clone(), compartment.shown.as_ref().map(|commit| commit.hash.clone()))).collect();
             shown.retain(|compartment| covers(Some(&compartment.id)));
             // The commit of one part reads only its working files, and stores a new racy
             // stamp. So no row of another part may keep a time that the new stamp would
@@ -1134,6 +1153,22 @@ impl LocalOwnerRepository {
                 journal = Some(takes.iter().flat_map(|take| take.hints.clone()).collect());
             }
             recording_boundary(RecordingPhase::Fingerprint)?;
+            // The version and the point of the change, in the transaction of the check-ins
+            // (COMP-T17). The point names what the working copy shows after the commit.
+            let mut point = None;
+            if let (Some(asked), Some((key, ticket))) = (&change, &chosen_change) {
+                let after: Vec<(String, String)> = every.iter().filter_map(|(id, before)| {
+                    let recorded = compartments.iter().find(|checkin| checkin.compartment == *id).map(|checkin| checkin.native_name.clone());
+                    let taken = takes.iter().find(|take| take.id == *id).map(|take| take.tip.hash.clone());
+                    recorded.or(taken).or_else(|| before.clone()).map(|hash| (id.clone(), hash))
+                }).collect();
+                let written = code_name.as_ref().map(|(_, name)| (name.as_str(), primary.hash.as_str()));
+                let head = (written.is_none() && before.head != shared_root.hash).then_some(before.head.as_str());
+                let user = std::str::from_utf8(request.actor).map_err(|e| StorageError::caused("recording actor UTF-8", e))?;
+                let parts = super::change_commit::CommitParts { written, head, compartments: &after, user };
+                point = Some(tx.write_commit_point(&self.principal, (key, ticket), asked, &parts, limits, (&mut work, &mut parse)).await?);
+            }
+            recording_boundary(RecordingPhase::Point)?;
             let pass = capture::Pass::guarded(&root, &protected, &guard)?;
             for ((path,(_,seen,_)),prepared) in paths.iter().zip(&observed).zip(&from_preparation) {
                 if let Err(error) = pass.recheck(path,seen) { stale |= *prepared; return Err(error); }
@@ -1148,8 +1183,8 @@ impl LocalOwnerRepository {
             taken.extend(held);
             taken.sort_by(|a, b| a.compartment.cmp(&b.compartment));
             Ok(match code_name {
-                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments,taken,stopped:None},
-                None => PrivateRecordingOutcome::Compartments{view,compartments,taken,stopped:None},
+                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments,taken,stopped:None,point},
+                None => PrivateRecordingOutcome::Compartments{view,compartments,taken,stopped:None,point},
             })
         }.await;
             let result = tx.record(result);
@@ -1839,6 +1874,10 @@ pub struct CommitOptions<'a> {
     /// refuses nothing. With `compartment` it records that one compartment, and it refuses the
     /// options of the code branch.
     pub compartments_only: bool,
+    /// Write the native version of the check-in of the code, and a point of a change, in the
+    /// same transaction, for `gos v commit`, through `write_commit_point`. `None` writes no point.
+    /// A commit of the snapshot of `bind --head` refuses it.
+    pub change: Option<super::change_commit::CommitChange<'a>>,
 }
 
 /// What a shared commit on a shared branch other than `trunk` builds on.
@@ -2052,6 +2091,8 @@ pub(super) enum RecordingPhase {
     Poststate = 128,
     /// The old versions are deltas of the new ones, and each reads back.
     Deltas = 256,
+    /// The version and the point of the change of the commit are stored.
+    Point = 512,
 }
 
 /// The phases of the check-in of a commit: stored, projected, deltified.
@@ -2150,6 +2191,32 @@ thread_local! {
     /// A step that a source control runs after the preparation and before the write
     /// transaction.
     static AFTER_PREPARE:std::cell::Cell<Option<Box<dyn FnOnce()>>>=const{std::cell::Cell::new(None)};
+}
+
+/// `FailAt` makes each commit on this thread fail at one phase until it is dropped, even
+/// when a test panics.
+#[cfg(test)]
+pub(super) struct FailAt;
+
+#[cfg(test)]
+impl FailAt {
+    /// Make each commit on this thread fail at a phase.
+    /// # Arguments
+    /// * `phase` - The phase.
+    /// # Returns
+    /// The guard, which clears the phase when dropped.
+    pub(super) fn new(phase: RecordingPhase) -> Self {
+        RECORDING_FAILURE.with(|slot| slot.set(Some(phase)));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for FailAt {
+    /// Clear the phase.
+    fn drop(&mut self) {
+        RECORDING_FAILURE.with(|slot| slot.set(None));
+    }
 }
 
 /// `Unprepared` turns the preparation of commits off on this thread until it is
@@ -4794,7 +4861,7 @@ mod rollback_controls {
         tiny.content.max_total_decoded_bytes = 1;
         let (success, phases, _) = budget_trial(&repo, &image, &view, tiny).await;
         assert!(success);
-        assert_eq!(phases, 511);
+        assert_eq!(phases, 1023);
         // Find the smallest parser input ceiling that admits every artifact.
         let set = |amount: usize| {
             let mut candidate = b;
@@ -4873,6 +4940,7 @@ mod take_in_state_tests {
             compartments: Vec::new(),
             taken: Vec::new(),
             stopped: None,
+            point: None,
         };
         some.note_take_in(Some("stop".into()), None);
         assert!(

@@ -10,6 +10,9 @@
 //! A commit that the change already holds as a version, with a point that names it, writes
 //! nothing, and the call gives that point.
 //!
+//! `gos v commit` writes the version of a check-in of the native history and its point in
+//! the transaction of the commit, through `write_commit_point` of `change_commit.rs`.
+//!
 //! The rules of the version and the point are `check_version` and `check_point` of
 //! `change_store.rs`, which the writer and the full proof share.
 //!
@@ -45,9 +48,10 @@ const WITHDRAWN: &str =
 
 /// Read the members of one point: the version first, then each check-in by the name of its
 /// compartment, then each task.
-const POINT_MEMBERS: &str = "SELECT p.member_kind,p.member_ref,(SELECT c.oid FROM g_change_commit c WHERE c.scope_key='combined' AND c.payload_hash=p.member_ref),(SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id) FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 ORDER BY CASE p.member_kind WHEN 'version' THEN 0 WHEN 'checkin' THEN 1 ELSE 2 END,4,p.member_ref";
+const POINT_MEMBERS: &str = "SELECT p.member_kind,p.member_ref,(SELECT c.oid FROM g_change_commit c WHERE c.scope_key='combined' AND c.payload_hash=p.member_ref),(SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id),(SELECT c.backend FROM g_change_commit c WHERE c.scope_key='combined' AND c.payload_hash=p.member_ref) FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 ORDER BY CASE p.member_kind WHEN 'version' THEN 0 WHEN 'checkin' THEN 1 ELSE 2 END,4,p.member_ref";
 
-/// Read the Git commit of each version of one change, in the order of its carrier.
+/// Read the commit of each version of one change, a Git commit or a check-in of the native
+/// history, in the order of its carrier.
 const VERSIONS_OF: &str = "SELECT c.oid FROM g_change_commit c JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=c.payload_hash AND r.record_kind='change_version' JOIN blob b ON b.uuid=r.carrier_hash WHERE c.scope_key='combined' AND c.change_key=?1 ORDER BY b.rid";
 
 /// Read the payload of every point, withdrawn points included, and no withdrawal.
@@ -111,9 +115,11 @@ pub struct ChangeBind<'a> {
 /// One member of a point, as `gos v change show` and `bind` print it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointMember {
-    /// The version of a Git commit.
+    /// A version: a Git commit, or a check-in of the code of the native history.
     Version {
-        /// The full ID of the commit.
+        /// The backend of the source of the version, `git` or `native`.
+        backend: String,
+        /// The full ID of the Git commit, or the full hash of the check-in.
         oid: String,
     },
     /// The check-in C of a native compartment.
@@ -220,6 +226,11 @@ impl WriteTransaction<'_> {
             members.push(
                 match row.first().and_then(Value::as_text).map(String::as_str) {
                     Some("version") => PointMember::Version {
+                        backend: row
+                            .get(4)
+                            .and_then(Value::as_text)
+                            .cloned()
+                            .unwrap_or_default(),
                         oid: row
                             .get(2)
                             .and_then(Value::as_text)
@@ -253,7 +264,8 @@ impl WriteTransaction<'_> {
     /// * `key` - The key of the change.
     /// * `work` - The operation's content ledger.
     /// # Returns
-    /// The Git commit of each version, and each point.
+    /// The commit of each version, a Git commit or a check-in of the native history, and
+    /// each point.
     /// # Errors
     /// Refuses exhausted ceilings and SQL failures.
     pub(super) async fn change_points(

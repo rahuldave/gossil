@@ -1450,7 +1450,9 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
 /// snapshot, with an edit and a new working file of the compartment, and for a
 /// description, a done mark, its `implements` link and a change with no task. It holds
 /// for a point written by hand that names a public check-in of the code, and for the
-/// withdrawal of that point and of a point of a bind.
+/// withdrawal of that point and of a point of a bind. It holds for the native version and
+/// the point that a public commit writes of the current change: a clone gets the check-in,
+/// and nothing of the change.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
@@ -1564,7 +1566,15 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
     // the point of the first bind.
     std::fs::write(home.join("root/zqcodexv.txt"), "zqcodebodyxv\n").unwrap();
     gos(&home, &["v", "add", "--path", "zqcodexv.txt"]);
-    gos(&home, &["v", "commit", "-m", "zqcodecommentxv"]);
+    // The working copy has the change with no task as its current change, so the public
+    // commit also writes a private native version and a point of that change.
+    let committed = gos(&home, &["v", "commit", "-m", "zqcodecommentxv"]);
+    assert!(
+        committed.contains(&format!(
+            "of the change {new_key}, private:\n  version native "
+        )),
+        "{committed}"
+    );
     let code = fossil(
         &home,
         &[
@@ -1609,7 +1619,7 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 40, "{rows}");
+    assert_eq!(secrets.len(), 45, "{rows}");
     secrets.extend([
         key,
         git_key,
@@ -1630,6 +1640,7 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         "zqplanxv".to_owned(),
         "zqcommentxv".to_owned(),
         "change_point".to_owned(),
+        "change_version".to_owned(),
     ]);
     let checked = fossil(&home, &["test-integrity", "-R", repo.to_str().unwrap()]);
     assert!(checked.contains("0 errors"), "{checked}");
