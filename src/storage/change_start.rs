@@ -70,8 +70,9 @@ pub(super) const CURRENT_CHANGE: &str =
 const DESCRIPTION: &str =
     "SELECT title,body FROM g_gest_artifacts WHERE scope_key='combined' AND id=?1";
 
-/// Read the Git commit of each finished version of the done mark of one change, in the order
-/// of their carriers as in the versions of `show`, and the versions JSON of the mark.
+/// Read the versions JSON of the done mark of one change, and the commit of each finished
+/// version. A commit is a Git commit or a check-in of the native history, in the order of the
+/// carriers, as in the versions of `show`.
 const DONE_OF: &str = "SELECT d.versions,(SELECT group_concat(oid,' ') FROM (SELECT c.oid FROM g_change_commit c JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=c.payload_hash AND r.record_kind='change_version' JOIN blob b ON b.uuid=r.carrier_hash WHERE c.scope_key='combined' AND c.change_key=d.change_key AND EXISTS(SELECT 1 FROM json_each(d.versions) v WHERE v.value=c.payload_hash) ORDER BY b.rid)) FROM g_change_done d WHERE d.scope_key='combined' AND d.change_key=?1 ORDER BY d.payload_hash LIMIT 1";
 
 /// Read the label of a registry entry.
@@ -170,10 +171,11 @@ pub struct ChangeEntry {
     pub body: String,
     /// The Gest ID of each task that an active `planned_for` link names.
     pub tasks: Vec<String>,
-    /// The full ID of the Git commit of each finished version of the done mark, in ID
-    /// order, or `None` when the change has no done mark.
+    /// The full ID of the commit of each finished version of the done mark, a Git commit or a
+    /// check-in of the native history, in ID order, or `None` when the change has no done mark.
     pub done: Option<Vec<String>>,
-    /// The full ID of the Git commit of each version, in the order of its carrier.
+    /// The full ID of the commit of each version, a Git commit or a check-in of the native
+    /// history, in the order of its carrier. The backend of the source tells them apart.
     pub versions: Vec<String>,
     /// Each point, in the order of its carrier.
     pub points: Vec<super::PointEntry>,

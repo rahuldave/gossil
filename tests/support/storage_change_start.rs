@@ -881,7 +881,10 @@ async fn bind_writes_a_version_and_a_point_then_finds_them() {
     assert_eq!(
         bound.point.members,
         vec![
-            PointMember::Version { oid: oid.clone() },
+            PointMember::Version {
+                backend: "git".into(),
+                oid: oid.clone()
+            },
             PointMember::State { task: task() }
         ]
     );
@@ -1255,7 +1258,7 @@ fn the_rules_of_a_version_refuse_each_fault() {
         supersedes: Vec::new(),
     };
     let formats = BTreeMap::from([(entry(), ObjectFormat::Sha256)]);
-    check_version(&good, &ticket, Some(&source), &formats).unwrap();
+    check_version(&good, &ticket, Some(&source), &formats, None).unwrap();
     let reference = RecordRef {
         carrier: "1".repeat(64),
         payload: "2".repeat(64),
@@ -1277,15 +1280,114 @@ fn the_rules_of_a_version_refuse_each_fault() {
         (&good, None, "comes before the declaration"),
         (&resolved, Some(&source), "has a resolution"),
         (&replaces, Some(&source), "has a resolution"),
-        (&good, Some(&native), "no declared Git entry"),
+        (&good, Some(&native), "another source than its change"),
         (&parent, Some(&source), "another source or object format"),
     ] {
-        let refused = check_version(version, &ticket, source, &formats).unwrap_err();
+        let refused = check_version(version, &ticket, source, &formats, None).unwrap_err();
         assert!(
             refused.to_string().contains(expected),
             "{expected}: {refused}"
         );
     }
+    let mut undeclared = good.clone();
+    undeclared.commit.source_repository.repository_id = "z".repeat(32);
+    let elsewhere = Source {
+        backend: Backend::Git,
+        repository_id: "z".repeat(32),
+    };
+    let refused = check_version(&undeclared, &ticket, Some(&elsewhere), &formats, None)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("no declared Git entry"), "{refused}");
+}
+
+/// The rules of a native version admit a check-in of the code with its one parent, stored
+/// before the version, and refuse each other check-in.
+#[test]
+fn the_rules_of_a_native_version_refuse_each_fault() {
+    use super::super::change_store::{NativeCommit, TicketFacts, check_version};
+    use crate::change_record::{ChangeVersion, CommitAlgorithm, CommitRef, Source};
+    let key = "q".repeat(32);
+    let ticket = TicketFacts {
+        key: &key,
+        ticket: "00000000000000000000000000000000000000c1",
+        host: HOST,
+        artifacts: &[],
+        before: Some(100),
+    };
+    let native = Source {
+        backend: Backend::Native,
+        repository_id: HOST.into(),
+    };
+    let commit = |source: &Source, oid: &str| CommitRef {
+        algorithm: if oid.len() == 40 {
+            CommitAlgorithm::Sha1
+        } else {
+            CommitAlgorithm::Sha3_256
+        },
+        oid: oid.into(),
+        source_repository: source.clone(),
+    };
+    let good = ChangeVersion {
+        change_id: EntityId {
+            key: key.clone(),
+            repository_id: HOST.into(),
+            ticket_uuid: ticket.ticket.into(),
+        },
+        resolution: None,
+        commit: commit(&native, &"a".repeat(64)),
+        actual_parents: vec![commit(&native, &"b".repeat(64))],
+        supersedes: Vec::new(),
+    };
+    let facts = NativeCommit {
+        rid: 50,
+        branch: Some("trunk".into()),
+        parents: vec!["b".repeat(64)],
+    };
+    let formats = BTreeMap::new();
+    check_version(&good, &ticket, Some(&native), &formats, Some(&facts)).unwrap();
+    let git = Source {
+        backend: Backend::Git,
+        repository_id: entry(),
+    };
+    let mut foreign = good.clone();
+    foreign.actual_parents = vec![commit(&git, &"b".repeat(64))];
+    let mut other_host = good.clone();
+    other_host.commit.source_repository.repository_id = "z".repeat(32);
+    let late = NativeCommit {
+        rid: 100,
+        ..facts.clone()
+    };
+    let compartment = NativeCommit {
+        branch: Some("gossil-compartment/abc".into()),
+        ..facts.clone()
+    };
+    let merge = NativeCommit {
+        parents: vec!["b".repeat(64), "c".repeat(64)],
+        ..facts.clone()
+    };
+    let mut orphan = good.clone();
+    orphan.actual_parents.clear();
+    for (version, held, expected) in [
+        (&foreign, Some(&facts), "another source than its change"),
+        (&other_host, Some(&facts), "another source than its change"),
+        (&good, None, "no check-in stored before the version"),
+        (&good, Some(&late), "no check-in stored before the version"),
+        (&good, Some(&compartment), "a check-in C of a compartment"),
+        (&good, Some(&merge), "more than one parent"),
+        (&orphan, Some(&facts), "with the actual parents []"),
+    ] {
+        let refused = check_version(version, &ticket, Some(&native), &formats, held)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains(expected), "{expected}: {refused}");
+    }
+    // A version not yet stored has no carrier, so each stored check-in comes before it.
+    let unstored = TicketFacts {
+        before: None,
+        ..ticket
+    };
+    check_version(&good, &unstored, Some(&native), &formats, Some(&late)).unwrap();
 }
 
 /// The rules of a point refuse each fault that the writer never writes.

@@ -1,6 +1,6 @@
 //! Check the catalog line through fresh processes.
 //!
-//! The tests check the creation at catalog 22, its fingerprint, the refusal of older
+//! The tests check the creation at catalog 23, its fingerprint, the refusal of older
 //! catalogs and of unknown markers, and the native `ticket-table` setting.
 //!
 //! ## Recommendations
@@ -11,14 +11,36 @@ use std::{
     process::{Command, Output},
 };
 
-/// The registered raw schema fingerprint of catalog 22, as `src/storage/schema.rs` holds it.
+/// The registered raw schema fingerprint of catalog 23, as `src/storage/schema.rs` holds it.
+const CATALOG23_FINGERPRINT: &str =
+    "c4d2ae139ef46abb9598e3ef3eb5d9b085cf3904d4598069e8f29e6f4e53e25a";
+
+/// The fingerprint of catalog 23 with the lock against stock Fossil, as
+/// `src/storage/schema.rs` holds it.
+const CATALOG23_LOCKED_FINGERPRINT: &str =
+    "efd4c33a55167afc3df6d4fe2d91a1aa598e5fcc0fc9ed794b4020b8326a7918";
+
+/// The fingerprint of catalog 22, of Gossil 0.78.0 and 0.78.1, which every command now
+/// refuses.
 const CATALOG22_FINGERPRINT: &str =
     "29422cda73c56824a4f3d6a993317ca332f3cd25f42fe1eb5bb55677cf71937f";
 
-/// The fingerprint of catalog 22 with the lock against stock Fossil, as
-/// `src/storage/schema.rs` holds it.
+/// The fingerprint of catalog 22 with the lock against stock Fossil.
 const CATALOG22_LOCKED_FINGERPRINT: &str =
     "6e76fc28c73f3da75a1f3441a198314b79378aff4dae7f9686e5dbc3f5616930";
+
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 22.
+/// It drops the two indexes of catalog 23, names catalog 22 in the check of the marker, and
+/// keeps the marker.
+const CATALOG22_FROM_23: &str = include_str!("fixtures/catalog22-from-23.sql");
+
+/// SQL that writes the marker of catalog 22, as a repository of 0.78 holds it.
+const CATALOG22_MARKER: &str =
+    "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=22";
+
+/// The markers that `supported_catalog_from_rows` of Gossil 0.78.1 admits: catalog 1 and
+/// catalog 22. It refuses each other marker.
+const MARKERS_OF_0_78: [i64; 2] = [1, 22];
 
 /// The fingerprint of catalog 21, of Gossil 0.77.0, which every command now refuses.
 const CATALOG21_FINGERPRINT: &str =
@@ -28,9 +50,17 @@ const CATALOG21_FINGERPRINT: &str =
 const CATALOG21_LOCKED_FINGERPRINT: &str =
     "fa7f4e0b6a0e53cf7e8495374085a8f103cda26344e3b5dea0f0e794e582f030";
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 21.
-/// It names catalog 21 in the check of the marker, and keeps the marker.
+/// SQL that turns the schema of a catalog 22 repository into the schema of catalog 21.
+/// It names catalog 21 in the check of the marker, and keeps the marker. Apply it after
+/// [`CATALOG22_FROM_23`], as [`catalog21`] does.
 const CATALOG21_FROM_22: &str = include_str!("fixtures/catalog21-from-22.sql");
+
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 21.
+/// # Returns
+/// [`CATALOG22_FROM_23`] and then [`CATALOG21_FROM_22`].
+fn catalog21() -> String {
+    format!("{CATALOG22_FROM_23}\n{CATALOG21_FROM_22}")
+}
 
 /// SQL that writes the marker of catalog 21, as a repository of 0.77 holds it.
 const CATALOG21_MARKER: &str =
@@ -50,14 +80,14 @@ const CATALOG20_LOCKED_FINGERPRINT: &str =
 
 /// SQL that turns the schema of a catalog 21 repository into the schema of catalog 20.
 /// It drops the index of catalog 21, names catalog 20 in the check of the marker, and
-/// keeps the marker. Apply it after [`CATALOG21_FROM_22`], as [`catalog20`] does.
+/// keeps the marker. Apply it after [`catalog21`], as [`catalog20`] does.
 const CATALOG20_FROM_21: &str = include_str!("fixtures/catalog20-from-21.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 20.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 20.
 /// # Returns
-/// [`CATALOG21_FROM_22`] and then [`CATALOG20_FROM_21`].
+/// [`catalog21`] and then [`CATALOG20_FROM_21`].
 fn catalog20() -> String {
-    format!("{CATALOG21_FROM_22}\n{CATALOG20_FROM_21}")
+    format!("{}\n{CATALOG20_FROM_21}", catalog21())
 }
 
 /// SQL that writes the marker of catalog 20, as a repository of 0.76 holds it.
@@ -82,7 +112,7 @@ const CATALOG19_LOCKED_FINGERPRINT: &str =
 /// [`catalog20`], as [`catalog19`] does.
 const CATALOG19_FROM_20: &str = include_str!("fixtures/catalog19-from-20.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 19.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 19.
 /// # Returns
 /// [`catalog20`] and then [`CATALOG19_FROM_20`].
 fn catalog19() -> String {
@@ -111,7 +141,7 @@ const CATALOG18_LOCKED_FINGERPRINT: &str =
 /// [`catalog19`], as [`catalog18`] does.
 const CATALOG18_FROM_19: &str = include_str!("fixtures/catalog18-from-19.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 18.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 18.
 /// # Returns
 /// [`catalog19`] and then [`CATALOG18_FROM_19`].
 fn catalog18() -> String {
@@ -140,7 +170,7 @@ const CATALOG17_LOCKED_FINGERPRINT: &str =
 /// [`catalog18`], as [`catalog17`] does.
 const CATALOG17_FROM_18: &str = include_str!("fixtures/catalog17-from-18.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 17.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 17.
 /// # Returns
 /// [`catalog18`] and then [`CATALOG17_FROM_18`].
 fn catalog17() -> String {
@@ -169,7 +199,7 @@ const CATALOG16_LOCKED_FINGERPRINT: &str =
 /// [`catalog17`], as [`catalog16`] does.
 const CATALOG16_FROM_17: &str = include_str!("fixtures/catalog16-from-17.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 16.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 16.
 /// # Returns
 /// [`catalog17`] and then [`CATALOG16_FROM_17`].
 fn catalog16() -> String {
@@ -198,7 +228,7 @@ const CATALOG15_LOCKED_FINGERPRINT: &str =
 /// [`catalog15`] does.
 const CATALOG15_FROM_16: &str = include_str!("fixtures/catalog15-from-16.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 15.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 15.
 /// # Returns
 /// [`catalog16`] and then [`CATALOG15_FROM_16`].
 fn catalog15() -> String {
@@ -226,7 +256,7 @@ const CATALOG14_LOCKED_FINGERPRINT: &str =
 /// [`catalog15`], as [`catalog14`] does.
 const CATALOG14_FROM_15: &str = include_str!("fixtures/catalog14-from-15.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 14.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 14.
 /// # Returns
 /// [`catalog15`] and then [`CATALOG14_FROM_15`].
 fn catalog14() -> String {
@@ -255,7 +285,7 @@ const CATALOG13_LOCKED_FINGERPRINT: &str =
 /// Apply it after [`catalog14`], as [`catalog13`] does.
 const CATALOG13_FROM_14: &str = include_str!("fixtures/catalog13-from-14.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 13.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 13.
 /// # Returns
 /// [`catalog14`] and then [`CATALOG13_FROM_14`].
 fn catalog13() -> String {
@@ -279,7 +309,7 @@ const CATALOG12_LOCKED_FINGERPRINT: &str =
 /// keeps the marker. Apply it after [`catalog13`], as [`catalog12`] does.
 const CATALOG12_FROM_13: &str = include_str!("fixtures/catalog12-from-13.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 12.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 12.
 /// # Returns
 /// [`catalog13`] and then [`CATALOG12_FROM_13`].
 fn catalog12() -> String {
@@ -303,7 +333,7 @@ const CATALOG11_LOCKED_FINGERPRINT: &str =
 /// and keeps the marker. Apply it after [`CATALOG12_FROM_13`], as [`catalog11`] does.
 const CATALOG11_FROM_12: &str = include_str!("fixtures/catalog11-from-12.sql");
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 11.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 11.
 /// # Returns
 /// [`catalog12`] and then [`CATALOG11_FROM_12`].
 fn catalog11() -> String {
@@ -350,14 +380,14 @@ const CATALOG9_FINGERPRINT: &str =
 /// after [`catalog10`], as [`catalog9`] does.
 const CATALOG9_FROM_10: &str = "PRAGMA writable_schema=ON; DELETE FROM sqlite_schema WHERE name IN('g_source_location','g_current_change','g_checkout_compartment','g_checkout_agentic','g_purged','g_compartment','g_change','g_change_record','g_change_record_change','g_change_supersedes','g_change_supersedes_reverse','g_change_edge','g_change_resolution','g_change_lineage','g_change_issue','g_change_issue_issue','g_change_commit','g_change_commit_record','g_change_point','g_change_point_member','g_change_done','g_change_landing') OR name GLOB 'sqlite_autoindex_g_source_location_*' OR name GLOB 'sqlite_autoindex_g_purged_*'; UPDATE sqlite_schema SET sql=replace(sql,', \"gossil_declaration\" TEXT','') WHERE name IN('ticket','ticketchng'); UPDATE sqlite_schema SET sql=replace(sql,' -- The compartment of the path: NULL for main, else the ID of an added native compartment.'||char(10)||' compartment TEXT CHECK(compartment IS NULL OR (length(compartment)=32 AND compartment NOT GLOB ''*[^k-z]*'')),'||char(10),'') WHERE name='g_path_scope'; UPDATE sqlite_schema SET sql=replace(sql,'storage_version=10','storage_version=9') WHERE name='g_storage'";
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 10.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 10.
 /// # Returns
 /// [`catalog11`] and then [`CATALOG10_FROM_11`].
 fn catalog10() -> String {
     format!("{}; {CATALOG10_FROM_11}", catalog11())
 }
 
-/// SQL that turns the schema of a new catalog 22 repository into the schema of catalog 9.
+/// SQL that turns the schema of a new catalog 23 repository into the schema of catalog 9.
 /// # Returns
 /// [`catalog10`] and then [`CATALOG9_FROM_10`].
 fn catalog9() -> String {
@@ -498,7 +528,7 @@ fn create(binary: &str, verb: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-/// `gos v lock` gives the registered fingerprint of a locked catalog 22, and `gos v unlock`
+/// `gos v lock` gives the registered fingerprint of a locked catalog 23, and `gos v unlock`
 /// gives back the fingerprint of a new repository.
 fn lock_and_unlock_give_the_two_registered_fingerprints() {
     let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
@@ -510,9 +540,9 @@ fn lock_and_unlock_give_the_two_registered_fingerprints() {
         });
     };
     set("lock");
-    assert_eq!(fingerprint(&repo), CATALOG22_LOCKED_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG23_LOCKED_FINGERPRINT);
     set("unlock");
-    assert_eq!(fingerprint(&repo), CATALOG22_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG23_FINGERPRINT);
 }
 
 /// Run one fixture statement and keep its error.
@@ -538,7 +568,7 @@ fn try_write(path: &Path, sql: &str) -> Option<String> {
 }
 
 #[test]
-/// The check of `g_purged.artifact_hash` of a new catalog 22 repository refuses every
+/// The check of `g_purged.artifact_hash` of a new catalog 23 repository refuses every
 /// value but lowercase hex text of 40 or 64 bytes, a BLOB and a text with a NUL included.
 fn purged_hash_check_admits_only_lowercase_hex_text_of_40_or_64_bytes() {
     let (_temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
@@ -594,7 +624,7 @@ fn purged_hash_check_admits_only_lowercase_hex_text_of_40_or_64_bytes() {
 }
 
 #[test]
-/// The key of `g_purged` of a new catalog 22 repository is the hash and the path, so one
+/// The key of `g_purged` of a new catalog 23 repository is the hash and the path, so one
 /// hash has a row for each of several paths, and a repeated hash and path is refused.
 fn purged_rows_are_keyed_by_the_hash_and_the_path() {
     let (_temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
@@ -726,7 +756,7 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
         ),
         vec![vec![libsql::Value::Integer(1)]]
     );
-    assert_eq!(fingerprint(&repo), CATALOG22_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG23_FINGERPRINT);
     let output = invoke(binary, temp.path(), &root, &repo, &["status"]);
     assert!(
         output.status.success(),
@@ -740,14 +770,14 @@ fn a_repository_with_sqlite_statistics_is_admitted() {
             value
         });
     }
-    assert_eq!(fingerprint(&repo), CATALOG22_FINGERPRINT);
+    assert_eq!(fingerprint(&repo), CATALOG23_FINGERPRINT);
 }
 
 #[test]
-/// CAT-T01 and CAT-T02: every creating command makes catalog 22 with the registered
+/// CAT-T01 and CAT-T02: every creating command makes catalog 23 with the registered
 /// fingerprint, the three empty audit tables, the empty private ledger and the
 /// `ticket-table` setting.
-fn init_and_new_create_catalog22_with_the_registered_fingerprint() {
+fn init_and_new_create_catalog23_with_the_registered_fingerprint() {
     for binary in [env!("CARGO_BIN_EXE_gos"), env!("CARGO_BIN_EXE_gossil")] {
         for verb in ["init", "new"] {
             let (_temp, repo) = create(binary, verb);
@@ -756,9 +786,9 @@ fn init_and_new_create_catalog22_with_the_registered_fingerprint() {
                     &repo,
                     "SELECT storage_version,checkout_count FROM g_storage"
                 ),
-                vec![vec![libsql::Value::Integer(22), libsql::Value::Integer(0)]]
+                vec![vec![libsql::Value::Integer(23), libsql::Value::Integer(0)]]
             );
-            assert_eq!(fingerprint(&repo), CATALOG22_FINGERPRINT);
+            assert_eq!(fingerprint(&repo), CATALOG23_FINGERPRINT);
             for table in [
                 "transactions",
                 "transaction_events",
@@ -779,7 +809,7 @@ fn init_and_new_create_catalog22_with_the_registered_fingerprint() {
                 storage[0][0]
                     .as_text()
                     .unwrap()
-                    .contains("CHECK(storage_version=22)")
+                    .contains("CHECK(storage_version=23)")
             );
             // CMP-T01: a new repository holds the compartment `main` only.
             assert_eq!(
@@ -1023,7 +1053,7 @@ fn refuse_families(
 }
 
 /// The three lines of CAT-07, with REPO in place of the repository path.
-const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 22.\n\
+const OLDER: &str = "gossil: repository REPO is at catalog CATALOG, and this build needs catalog 23.\n\
 Gossil has no upgrade path before its first real release.\n\
 Create a new repository with gos v init.\n";
 
@@ -1096,7 +1126,7 @@ fn the_catalog_8_of_an_earlier_release_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Check CAT-T03 at catalog 22 with the schema of catalog 9, of Gossil 0.46.0 to 0.55.0.
+/// Check CAT-T03 at catalog 23 with the schema of catalog 9, of Gossil 0.46.0 to 0.55.0.
 /// That schema has none of the tables of the compartment addressing amendment. Every
 /// command family refuses it before any effect, with exit 78 and the message of CAT-07.
 fn the_catalog_9_of_an_earlier_release_is_refused_with_exit_78() {
@@ -1142,7 +1172,7 @@ fn the_catalog_11_fixture_has_the_fingerprints_of_catalog_11() {
 /// A repository of catalog 11, which Gossil 0.57.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the receipt of its root, with and without the lock of
-/// `gos v lock`, and by its schema fingerprint alone when its marker names catalog 22.
+/// `gos v lock`, and by its schema fingerprint alone when its marker names catalog 23.
 fn the_catalog_11_of_0_57_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, rows, marker) in [
@@ -1225,7 +1255,7 @@ fn the_catalog_16_fixture_has_the_fingerprints_of_catalog_16() {
 /// A repository of catalog 16, which Gossil 0.64.0 to 0.67.0 wrote, is refused by every
 /// command family, reads and writes, before any effect, with exit 78 and the message of
 /// CAT-07. It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_16_of_0_67_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1267,10 +1297,10 @@ fn the_catalog_16_of_0_67_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.67.0 refuses a catalog 22 SQLite file, so it never claims a path by a pattern
+/// Gossil 0.67.0 refuses a catalog 23 SQLite file, so it never claims a path by a pattern
 /// list that a private ticket change replaced, and never adds such a path as code. Its open
 /// admits only the markers [`MARKERS_OF_0_67`], and only the fingerprints of catalog 16. A
-/// new catalog 22 SQLite file, locked or not, has neither, and the check of its marker
+/// new catalog 23 SQLite file, locked or not, has neither, and the check of its marker
 /// refuses a write of marker 16.
 fn gossil_0_67_refuses_a_catalog_18_file_by_its_marker_and_fingerprint() {
     for lock in [false, true] {
@@ -1303,6 +1333,109 @@ fn gossil_0_67_refuses_a_catalog_18_file_by_its_marker_and_fingerprint() {
 }
 
 #[test]
+/// The SQL of the catalog 22 refusal gives exactly the registered fingerprints of catalog
+/// 22, without and with the lock of `gos v lock`.
+fn the_catalog_22_fixture_has_the_fingerprints_of_catalog_22() {
+    for (lock, expected) in [
+        (false, CATALOG22_FINGERPRINT),
+        (true, CATALOG22_LOCKED_FINGERPRINT),
+    ] {
+        let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+        if lock {
+            succeed({
+                let mut value = command(env!("CARGO_BIN_EXE_gos"), temp.path());
+                value.args(["v", "lock", "--repository"]).arg(&repo);
+                value
+            });
+        }
+        write(&repo, CATALOG22_FROM_23);
+        assert_eq!(fingerprint(&repo), expected, "lock {lock}");
+    }
+}
+
+#[test]
+/// A repository of catalog 22, which Gossil 0.78.0 and 0.78.1 wrote, is refused by every
+/// command family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
+/// It is refused with and without the lock of `gos v lock`, and by its schema fingerprint
+/// alone when its marker names catalog 23.
+fn the_catalog_22_of_0_78_is_refused_with_exit_78() {
+    let binary = env!("CARGO_BIN_EXE_gos");
+    for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (temp, root, second, repo) = registered_with(binary, "SELECT 1");
+        if lock {
+            succeed({
+                let mut value = command(binary, temp.path());
+                value.args(["v", "lock", "--repository"]).arg(&repo);
+                value
+            });
+        }
+        write(&repo, CATALOG22_FROM_23);
+        if marker {
+            write(&repo, CATALOG22_MARKER);
+        }
+        let expected = if lock {
+            CATALOG22_LOCKED_FINGERPRINT
+        } else {
+            CATALOG22_FINGERPRINT
+        };
+        assert_eq!(fingerprint(&repo), expected, "{lock} {marker}");
+        refuse_families(
+            binary,
+            (temp.path(), &root, &second, &repo),
+            78,
+            &OLDER.replace("CATALOG", "22"),
+            true,
+        );
+        // `verify` takes the repository alone, and refuses it in the same words.
+        let before = bytes(&repo);
+        let output = command(binary, temp.path())
+            .args(["v", "verify", "--repository"])
+            .arg(&repo)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(78), "{lock} {marker}");
+        assert_eq!(bytes(&repo), before);
+    }
+}
+
+#[test]
+/// Gossil 0.78 refuses a catalog 23 SQLite file, so its `change show` never prints a
+/// version of the native history as a Git commit, and its `show --at git:PREFIX` never
+/// finds one. Its open admits only the
+/// markers [`MARKERS_OF_0_78`], and only the fingerprints of catalog 22. A new catalog 23
+/// SQLite file, locked or not, has neither, and the check of its marker refuses a write
+/// of marker 22.
+fn gossil_0_78_refuses_a_catalog_23_file_by_its_marker_and_fingerprint() {
+    for lock in [false, true] {
+        let (temp, repo) = create(env!("CARGO_BIN_EXE_gos"), "init");
+        if lock {
+            succeed({
+                let mut value = command(env!("CARGO_BIN_EXE_gos"), temp.path());
+                value.args(["v", "lock", "--repository"]).arg(&repo);
+                value
+            });
+        }
+        let markers = rows(&repo, "SELECT storage_version FROM g_storage");
+        let [row] = markers.as_slice() else {
+            panic!("one marker: {markers:?}")
+        };
+        let [libsql::Value::Integer(marker)] = row.as_slice() else {
+            panic!("an integer marker: {row:?}")
+        };
+        assert!(!MARKERS_OF_0_78.contains(marker), "lock {lock}: {marker}");
+        let found = fingerprint(&repo);
+        assert!(
+            ![CATALOG22_FINGERPRINT, CATALOG22_LOCKED_FINGERPRINT].contains(&found.as_str()),
+            "lock {lock}"
+        );
+        assert!(
+            try_write(&repo, "UPDATE g_storage SET storage_version=22").is_some(),
+            "lock {lock}"
+        );
+    }
+}
+
+#[test]
 /// The SQL of the catalog 21 refusal gives exactly the registered fingerprints of catalog
 /// 21, without and with the lock of `gos v lock`.
 fn the_catalog_21_fixture_has_the_fingerprints_of_catalog_21() {
@@ -1318,7 +1451,7 @@ fn the_catalog_21_fixture_has_the_fingerprints_of_catalog_21() {
                 value
             });
         }
-        write(&repo, CATALOG21_FROM_22);
+        write(&repo, &catalog21());
         assert_eq!(fingerprint(&repo), expected, "lock {lock}");
     }
 }
@@ -1327,7 +1460,7 @@ fn the_catalog_21_fixture_has_the_fingerprints_of_catalog_21() {
 /// A repository of catalog 21, which Gossil 0.77.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the lock of `gos v lock`, and by its schema fingerprint
-/// alone when its marker names catalog 22.
+/// alone when its marker names catalog 23.
 fn the_catalog_21_of_0_77_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1339,7 +1472,7 @@ fn the_catalog_21_of_0_77_is_refused_with_exit_78() {
                 value
             });
         }
-        write(&repo, CATALOG21_FROM_22);
+        write(&repo, &catalog21());
         if marker {
             write(&repo, CATALOG21_MARKER);
         }
@@ -1369,9 +1502,9 @@ fn the_catalog_21_of_0_77_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.77 refuses a catalog 22 SQLite file, so it never writes a public check-in while
+/// Gossil 0.77 refuses a catalog 23 SQLite file, so it never writes a public check-in while
 /// the restore guard stands, a guard that it does not read. Its open admits only the
-/// markers [`MARKERS_OF_0_77`], and only the fingerprints of catalog 21. A new catalog 22
+/// markers [`MARKERS_OF_0_77`], and only the fingerprints of catalog 21. A new catalog 23
 /// SQLite file, locked or not, has neither, and the check of its marker refuses a write
 /// of marker 21.
 fn gossil_0_77_refuses_a_catalog_22_file_by_its_marker_and_fingerprint() {
@@ -1429,7 +1562,7 @@ fn the_catalog_20_fixture_has_the_fingerprints_of_catalog_20() {
 /// A repository of catalog 20, which Gossil 0.76.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the lock of `gos v lock`, and by its schema fingerprint
-/// alone when its marker names catalog 22.
+/// alone when its marker names catalog 23.
 fn the_catalog_20_of_0_76_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1471,7 +1604,7 @@ fn the_catalog_20_of_0_76_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.76 refuses a catalog 22 SQLite file, so its `change show` never shows a
+/// Gossil 0.76 refuses a catalog 23 SQLite file, so its `change show` never shows a
 /// withdrawn point as live, and its `point:PREFIX` never reads one. Its open admits only
 /// the markers [`MARKERS_OF_0_76`], and only the fingerprints of catalog 20. A new catalog
 /// 22 SQLite file, locked or not, has neither, and the check of its marker refuses a write
@@ -1531,7 +1664,7 @@ fn the_catalog_19_fixture_has_the_fingerprints_of_catalog_19() {
 /// A repository of catalog 19, which Gossil 0.73.0 to 0.75.0 wrote, is refused by every
 /// command family, reads and writes, before any effect, with exit 78 and the message of
 /// CAT-07. It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_19_of_0_75_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1573,9 +1706,9 @@ fn the_catalog_19_of_0_75_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.75 refuses a catalog 22 SQLite file, so its `change show` never reads a done
+/// Gossil 0.75 refuses a catalog 23 SQLite file, so its `change show` never reads a done
 /// change as a change that is not done. Its open admits only the markers
-/// [`MARKERS_OF_0_75`], and only the fingerprints of catalog 19. A new catalog 22 SQLite
+/// [`MARKERS_OF_0_75`], and only the fingerprints of catalog 19. A new catalog 23 SQLite
 /// file, locked or not, has neither, and the check of its marker refuses a write of
 /// marker 19.
 fn gossil_0_75_refuses_a_catalog_20_file_by_its_marker_and_fingerprint() {
@@ -1633,7 +1766,7 @@ fn the_catalog_18_fixture_has_the_fingerprints_of_catalog_18() {
 /// A repository of catalog 18, which Gossil 0.72.0 and 0.72.1 wrote, is refused by every
 /// command family, reads and writes, before any effect, with exit 78 and the message of
 /// CAT-07. It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_18_of_0_72_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1675,9 +1808,9 @@ fn the_catalog_18_of_0_72_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.72 refuses a catalog 22 SQLite file, so its `change show` never reads a change
+/// Gossil 0.72 refuses a catalog 23 SQLite file, so its `change show` never reads a change
 /// with points as a change with none. Its open admits only the markers [`MARKERS_OF_0_72`],
-/// and only the fingerprints of catalog 18. A new catalog 22 SQLite file, locked or not,
+/// and only the fingerprints of catalog 18. A new catalog 23 SQLite file, locked or not,
 /// has neither, and the check of its marker refuses a write of marker 18.
 fn gossil_0_72_refuses_a_catalog_20_file_by_its_marker_and_fingerprint() {
     for lock in [false, true] {
@@ -1734,7 +1867,7 @@ fn the_catalog_17_fixture_has_the_fingerprints_of_catalog_17() {
 /// A repository of catalog 17, which Gossil 0.68.0 to 0.71.0 wrote, is refused by every
 /// command family, reads and writes, before any effect, with exit 78 and the message of
 /// CAT-07. It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_17_of_0_71_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1776,9 +1909,9 @@ fn the_catalog_17_of_0_71_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.71.0 refuses a catalog 22 SQLite file, so it never opens, closes or writes a
+/// Gossil 0.71.0 refuses a catalog 23 SQLite file, so it never opens, closes or writes a
 /// SQLite file that holds a change. Its open admits only the markers [`MARKERS_OF_0_71`],
-/// and only the fingerprints of catalog 17. A new catalog 22 SQLite file, locked or not,
+/// and only the fingerprints of catalog 17. A new catalog 23 SQLite file, locked or not,
 /// has neither, and the check of its marker refuses a write of marker 17.
 fn gossil_0_71_refuses_a_catalog_18_file_by_its_marker_and_fingerprint() {
     for lock in [false, true] {
@@ -1835,7 +1968,7 @@ fn the_catalog_15_fixture_has_the_fingerprints_of_catalog_15() {
 /// A repository of catalog 15, which Gossil 0.63.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_15_of_0_63_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1877,10 +2010,10 @@ fn the_catalog_15_of_0_63_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.63.0 refuses a catalog 22 SQLite file, so it never reads a working file of a
+/// Gossil 0.63.0 refuses a catalog 23 SQLite file, so it never reads a working file of a
 /// compartment as a working file of the code and records it on a code branch. Its open
 /// admits only the markers [`MARKERS_OF_0_63`], and only the fingerprints of catalog 15.
-/// A new catalog 22 SQLite file, locked or not, has neither, and the check of its marker
+/// A new catalog 23 SQLite file, locked or not, has neither, and the check of its marker
 /// refuses a write of marker 15.
 fn gossil_0_63_refuses_a_catalog_17_file_by_its_marker_and_fingerprint() {
     for lock in [false, true] {
@@ -1937,7 +2070,7 @@ fn the_catalog_14_fixture_has_the_fingerprints_of_catalog_14() {
 /// A repository of catalog 14, which Gossil 0.62.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_14_of_0_62_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1979,10 +2112,10 @@ fn the_catalog_14_of_0_62_is_refused_with_exit_78() {
 }
 
 #[test]
-/// Gossil 0.62.0 refuses a catalog 22 SQLite file, so it never takes the agentic paths
+/// Gossil 0.62.0 refuses a catalog 23 SQLite file, so it never takes the agentic paths
 /// from its config row `gossil-agentic-glob` and records a path that a compartment
 /// claims. Its open admits only the markers [`MARKERS_OF_0_62`], and only the
-/// fingerprints of catalog 14. A new catalog 22 SQLite file, locked or not, has neither,
+/// fingerprints of catalog 14. A new catalog 23 SQLite file, locked or not, has neither,
 /// and the check of its marker refuses a write of marker 14.
 fn gossil_0_62_refuses_a_catalog_17_file_by_its_marker_and_fingerprint() {
     for lock in [false, true] {
@@ -2039,7 +2172,7 @@ fn the_catalog_13_fixture_has_the_fingerprints_of_catalog_13() {
 /// A repository of catalog 13, which Gossil 0.59.0 to 0.61.1 wrote, is refused by every
 /// command family, reads and writes, before any effect, with exit 78 and the message of
 /// CAT-07. It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_13_of_0_61_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -2105,7 +2238,7 @@ fn the_catalog_12_fixture_has_the_fingerprints_of_catalog_12() {
 /// A repository of catalog 12, which Gossil 0.58.0 wrote, is refused by every command
 /// family, reads and writes, before any effect, with exit 78 and the message of CAT-07.
 /// It is refused with and without the lock of `gos v lock`, and by its schema
-/// fingerprint alone when its marker names catalog 22.
+/// fingerprint alone when its marker names catalog 23.
 fn the_catalog_12_of_0_58_is_refused_with_exit_78() {
     let binary = env!("CARGO_BIN_EXE_gos");
     for (lock, marker) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -2236,7 +2369,7 @@ fn the_catalog_10_of_0_56_is_refused_with_exit_78() {
 fn unknown_higher_and_absent_markers_are_refused_with_every_byte_kept() {
     for marker in [
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=3",
-        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=23",
+        "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=24",
         "PRAGMA ignore_check_constraints=ON; UPDATE g_storage SET storage_version=x'36'",
         "DELETE FROM g_storage",
     ] {
@@ -2488,7 +2621,7 @@ fn audit_table_rows_are_refused_with_and_without_a_registration() {
     }
 }
 
-/// The tables of catalog 22 that this build does not write yet. `gos v purge` writes
+/// The tables of catalog 23 that this build does not write yet. `gos v purge` writes
 /// `g_purged`, whose rules `a_purge_record_without_its_shun_row_is_refused` checks.
 const UNWRITTEN_TABLES: [&str; 12] = [
     "g_change",
@@ -2542,7 +2675,7 @@ fn insert_unwritten_row(repo: &Path, table: &str) {
 }
 
 #[test]
-/// `gos v verify` and a write refuse a row in each table of catalog 22 that this build
+/// `gos v verify` and a write refuse a row in each table of catalog 23 that this build
 /// does not write yet, and each refusal keeps every byte.
 fn rows_of_unwritten_catalog17_tables_are_refused() {
     let binary = env!("CARGO_BIN_EXE_gos");

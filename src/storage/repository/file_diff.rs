@@ -615,9 +615,7 @@ impl LocalOwnerRepository {
                 let all = std::iter::once(None).chain(shown.iter().map(Some));
                 for part in all.filter(|part| {
                     scope.covers(part.map(|c| c.id.as_str()))
-                        && named
-                            .as_ref()
-                            .is_none_or(|ids| part.is_some_and(|c| ids.contains(&c.id)))
+                        && named.as_ref().is_none_or(|parts| parts.names(*part))
                 }) {
                     let current = part_at(&mut tx, &line, part, None, &mut read).await?;
                     let old = match &from {

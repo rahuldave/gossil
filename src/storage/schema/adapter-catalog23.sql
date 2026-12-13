@@ -40,7 +40,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=22),
+ storage_version INTEGER NOT NULL CHECK(storage_version=23),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -355,6 +355,10 @@ CREATE TABLE g_change_point(
  PRIMARY KEY(scope_key,payload_hash,member_kind,member_ref)
 ) WITHOUT ROWID;
 CREATE INDEX g_change_point_member ON g_change_point(scope_key,member_kind,member_ref);
+-- Catalog 23: find the points of one relation and of one change without a scan of every
+-- point.
+CREATE INDEX g_change_point_relation ON g_change_point(scope_key,relation_id);
+CREATE INDEX g_change_point_change ON g_change_point(scope_key,change_key);
 CREATE TABLE g_change_done(
  scope_key TEXT NOT NULL CHECK(scope_key IN('shared','combined')),
  payload_hash TEXT NOT NULL,

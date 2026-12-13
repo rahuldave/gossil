@@ -959,7 +959,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 22 that this build does not write yet, and the rules of
+            // The tables of catalog 23 that this build does not write yet, and the rules of
             // the seven that `gos v change start`, `bind`, `done`, `link` and `unlink`
             // write: a change, its links to tasks, the current change, a version, a point,
             // a withdrawal of a point and a done mark. The full proof replays each row;

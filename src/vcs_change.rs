@@ -40,6 +40,9 @@
 //! [`crate::storage::LocalOwnerRepository::link_change`] and
 //! [`crate::storage::LocalOwnerRepository::unlink_point`].
 //!
+//! `gos v commit --change CHANGE|task:ID` resolves its change through `commit_change`, and
+//! prints the members of its point through `member_words`, as `change show` does.
+//!
 //! `change hooks show` prints the post-commit hook, which runs `bind --head`.
 //! `change hooks install --hook post-commit` writes the hook into the common Git directory.
 //! Both go through the private module `hooks`.
@@ -955,6 +958,115 @@ async fn full_task(
         crate::storage::IssueMatch::Many(count) => Err(refused(format!(
             "{count} tasks have an ID that starts with {prefix}; give more of the ID"
         ))),
+    }
+}
+
+/// Find the change of `gos v commit --change CHANGE|task:ID`.
+///
+/// CHANGE is a change key or a prefix of one, and `task:ID` the live change of a task in
+/// the native history, as `change show` resolves them. The change must have the native
+/// history of this repository as its source, since a commit records that history. Every
+/// refusal comes before the commit writes.
+/// # Arguments
+/// * `owner` - The open repository.
+/// * `view` - The working copy of the commit.
+/// * `name` - CHANGE as given.
+/// # Returns
+/// The key of the change, and whether `task:ID` named it.
+/// # Errors
+/// Refuses no change, two or more changes and a change of a Git source, and gives the
+/// refusals of the reads, whose errors keep their chain for the retry of a locked SQLite
+/// file.
+pub(crate) async fn commit_change(
+    owner: &mut crate::storage::LocalOwnerRepository,
+    view: &crate::storage::CheckoutView,
+    name: &str,
+) -> Result<(String, bool), Box<dyn std::error::Error>> {
+    let limits = crate::vcs_open::limits();
+    let (found, task) = match name.strip_prefix(TASK) {
+        None => (
+            owner.find_changes(ChangeQuery::Key(name), limits).await?,
+            None,
+        ),
+        Some(prefix) => {
+            let task = match owner.find_task(prefix, limits).await? {
+                crate::storage::IssueMatch::One(id) => id,
+                crate::storage::IssueMatch::None => {
+                    return Err(format!(
+                        "commit --change: no task has the ID {prefix}; nothing was recorded"
+                    )
+                    .into());
+                }
+                crate::storage::IssueMatch::Many(count) => {
+                    return Err(format!(
+                        "commit --change: {count} tasks have an ID that starts with {prefix}; give more of the ID. Nothing was recorded"
+                    )
+                    .into());
+                }
+            };
+            let source = ChangeSource::Native {
+                checkout_id: view.checkout_id.clone(),
+            };
+            let changes = owner
+                .find_changes(
+                    ChangeQuery::Task {
+                        task: &task,
+                        source: &source,
+                    },
+                    limits,
+                )
+                .await?;
+            (changes, Some(task))
+        }
+    };
+    let entry = match (found.as_slice(), task) {
+        ([one], _) => one.clone(),
+        ([], Some(task)) => {
+            return Err(format!(
+                "commit --change: the task {task} has no live change in the native history; gos v change start task:{task} starts one. Nothing was recorded"
+            )
+            .into());
+        }
+        ([], None) => {
+            return Err(format!(
+                "commit --change: no change has a key that starts with {name}; nothing was recorded"
+            )
+            .into());
+        }
+        (many, _) => {
+            let keys: Vec<&str> = many.iter().map(|entry| entry.key.as_str()).collect();
+            return Err(format!(
+                "commit --change: {name} names {} changes; give one change key: {}. Nothing was recorded",
+                keys.len(),
+                keys.join(", ")
+            )
+            .into());
+        }
+    };
+    if entry.backend != "native" {
+        return Err(format!(
+            "commit --change: the change {} has the source {}, and a commit records the native history of this repository; gos v change bind binds its Git commits. Nothing was recorded",
+            entry.key,
+            source_words(&entry)
+        )
+        .into());
+    }
+    Ok((entry.key, name.starts_with(TASK)))
+}
+
+/// Give the words of one member of a point, as `change show` prints them.
+/// # Arguments
+/// * `member` - The member.
+/// # Returns
+/// Such as `version native HASH`, `checkin main HASH` or `task ID`.
+pub(crate) fn member_words(member: &PointMember) -> String {
+    match member {
+        PointMember::Version { backend, oid } => format!("version {backend} {oid}"),
+        PointMember::Checkin {
+            compartment,
+            checkin,
+        } => format!("checkin {compartment} {checkin}"),
+        PointMember::State { task } => format!("task {task}"),
     }
 }
 
@@ -1876,7 +1988,7 @@ async fn bind(
     ) = (&found.source, &found.root)
     else {
         return Err(refused(format!(
-            "{} is in the working copy, not in a registered Git worktree; change bind binds a Git commit, and a version of the native history comes with commit --change, which this build does not have",
+            "{} is in the working copy, not in a registered Git worktree; change bind binds a Git commit, and gos v commit --change writes a version of the native history",
             found.path.display()
         )));
     };
@@ -2203,7 +2315,7 @@ fn shown(entry: &ChangeEntry) -> String {
         Some(finished) => {
             text.push_str("done: yes, with the versions\n");
             for oid in finished {
-                text.push_str(&format!("  git {oid}\n"));
+                text.push_str(&format!("  {} {oid}\n", entry.backend));
             }
         }
     }
@@ -2222,7 +2334,7 @@ fn shown(entry: &ChangeEntry) -> String {
     if !entry.versions.is_empty() {
         text.push_str("versions:\n");
         for oid in &entry.versions {
-            text.push_str(&format!("  git {oid}\n"));
+            text.push_str(&format!("  {} {oid}\n", entry.backend));
         }
     }
     if live.is_empty() {
@@ -2252,15 +2364,7 @@ fn shown(entry: &ChangeEntry) -> String {
 fn point_text(point: &PointEntry, indent: &str) -> String {
     let mut text = format!("{indent}{}\n", point.address);
     for member in &point.members {
-        let words = match member {
-            PointMember::Version { oid } => format!("version git {oid}"),
-            PointMember::Checkin {
-                compartment,
-                checkin,
-            } => format!("checkin {compartment} {checkin}"),
-            PointMember::State { task } => format!("task {task}"),
-        };
-        text.push_str(&format!("{indent}  {words}\n"));
+        text.push_str(&format!("{indent}  {}\n", member_words(member)));
     }
     text
 }
@@ -2908,7 +3012,10 @@ mod tests {
             payload: "f4".repeat(32),
             address: "point:f4f4f4f4f4".into(),
             members: vec![
-                PointMember::Version { oid: "ab".into() },
+                PointMember::Version {
+                    backend: "git".into(),
+                    oid: "ab".into(),
+                },
                 PointMember::Checkin {
                     compartment: "my agent".into(),
                     checkin: "cd".into(),
@@ -3050,7 +3157,10 @@ mod tests {
             payload: "f4".repeat(32),
             address: "point:f4f4f4f4f4".into(),
             members: vec![
-                PointMember::Version { oid: "ab".into() },
+                PointMember::Version {
+                    backend: "git".into(),
+                    oid: "ab".into(),
+                },
                 PointMember::Checkin {
                     compartment: "agent".into(),
                     checkin: "cd".into(),

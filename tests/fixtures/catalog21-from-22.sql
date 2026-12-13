@@ -1,4 +1,4 @@
--- Turn the schema of a new catalog 22 repository into the schema of catalog 21, of
+-- Turn the schema of a catalog 22 repository into the schema of catalog 21, of
 -- Gossil 0.77.0, so that a test can check that every command refuses it. Catalog 22 only
 -- names catalog 22 in the check of the marker of g_storage. The marker of g_storage stays
 -- 22, so that the fingerprint alone names the catalog. The test of the fixture checks that

@@ -544,18 +544,19 @@ fn planned_name(
 
 /// Choose the member of a point that `update` or `checkout` moves to.
 ///
-/// A point names no check-in of the code, so `--compartment main` refuses it. With
-/// `--compartment NAME`, the move takes the C of NAME. With no option, the point must have
-/// one check-in member, which the move takes.
+/// With `--compartment main`, the move takes the one check-in of the code that the point
+/// names, such as the check-in that `gos v commit --change` wrote. With `--compartment
+/// NAME`, it takes the C of NAME. With no option, the point must have one check-in member,
+/// of the code or of a compartment, which the move takes.
 /// # Arguments
 /// * `command` - The command, for the refusals.
 /// * `scope` - The scope that `--compartment` names.
 /// * `point` - The members of the point.
 /// # Returns
-/// The scope of the one compartment, and the hash of its C.
+/// The scope of the one part, and the hash of its check-in.
 /// # Errors
-/// Refuses the scopes above, and a point with no check-in or with two or more and no
-/// option.
+/// Refuses the scopes above, a point with no check-in of the part, and a point with two or
+/// more check-ins and no option.
 fn point_member(
     command: &str,
     scope: ReadScope,
@@ -569,11 +570,14 @@ fn point_member(
     };
     let member = match &scope {
         ReadScope::Code => {
-            return Err(refused(format!(
-                "--compartment main moves the code, and the point {}; {}",
-                point.no_code(),
-                point.code_words()
-            )));
+            return match point.code.as_slice() {
+                [hash] => Ok((ReadScope::Code, hash.clone())),
+                _ => Err(refused(format!(
+                    "--compartment main moves the code, and the point {}; {}",
+                    point.no_code(),
+                    point.code_words()
+                ))),
+            };
         }
         ReadScope::One { id, name } => {
             point.one_of(id).map_err(|why| refused(why.to_string()))?;
@@ -588,18 +592,24 @@ fn point_member(
                 ))
             })?
         }
-        ReadScope::Every => match point.checkins.as_slice() {
-            [one] => one,
-            [] => {
+        ReadScope::Every => match (point.checkins.as_slice(), point.code.as_slice()) {
+            ([one], []) => one,
+            ([], [hash]) => return Ok((ReadScope::Code, hash.clone())),
+            ([], []) => {
                 return Err(refused(format!(
-                    "the point names no check-in of a compartment, and {} moves only a check-in of a compartment to a point; {}",
-                    command,
+                    "the point names no check-in of a compartment and none of the code, so {command} has no version to move to; {}",
                     point.code_words()
+                )));
+            }
+            (_, []) => {
+                return Err(refused(format!(
+                    "the point names a check-in of each of {}; give --compartment NAME to move one of them",
+                    point.names()
                 )));
             }
             _ => {
                 return Err(refused(format!(
-                    "the point names a check-in of each of {}; give --compartment NAME to move one of them",
+                    "the point names a check-in of the code and of each of {}; give --compartment NAME to move one of them, main for the code",
                     point.names()
                 )));
             }
@@ -2700,12 +2710,33 @@ mod tests {
         point.oid = None;
         let error = point_member("update", ReadScope::Every, &point).unwrap_err();
         assert!(
-            error.to_string().contains("no check-in of a compartment")
+            error
+                .to_string()
+                .contains("names no check-in of a compartment and none of the code")
                 && error
                     .to_string()
                     .contains("the point names no version of the code"),
             "{error}"
         );
+        // One check-in of the code, as a point of `gos v commit` names, moves the code with
+        // no option and with `--compartment main`.
+        point.code.push("codehash".into());
+        for scope in [ReadScope::Every, ReadScope::Code] {
+            assert_eq!(
+                point_member("update", scope, &point).unwrap(),
+                (ReadScope::Code, "codehash".into())
+            );
+        }
+        point.checkins.push(member("a", "agent"));
+        let error = point_member("update", ReadScope::Every, &point).unwrap_err();
+        assert!(
+            error.to_string().contains(
+                "a check-in of the code and of each of agent; give --compartment NAME to move one of them, main for the code"
+            ),
+            "{error}"
+        );
+        point.checkins.clear();
+        point.code.clear();
         assert_eq!(point.names(), "none");
         // Two check-ins of one compartment name no one version of it, and a check-in of the
         // code is named in the refusal of main.
@@ -2718,11 +2749,11 @@ mod tests {
             ),
             "{error}"
         );
-        point.code.push("codehash".into());
+        point.code = vec!["codehash".into(), "otherhash".into()];
         let error = point_member("update", ReadScope::Code, &point).unwrap_err();
         assert!(
             error.to_string().contains(
-                "the point gives no check-in of the code as a version name; the point names no version of the code; it names the check-in codehash of the code"
+                "the point names two or more check-ins of the code, so it gives no one version of the code; the point names no version of the code; it names the check-in codehash of the code"
             ),
             "{error}"
         );

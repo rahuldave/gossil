@@ -313,9 +313,26 @@ pub(super) struct PointRead {
     /// The check-in C of each member, in the order of the members, or the words that say
     /// why it is unavailable.
     pub(super) commits: Vec<Result<RecordedCommit, String>>,
+    /// The one check-in of the code that the point names, or the words that say why it is
+    /// unavailable, or `None` when the point names no check-in of the code.
+    pub(super) code: Option<Result<RecordedCommit, String>>,
 }
 
 impl PointRead {
+    /// Give the commit of the code at the point.
+    /// # Returns
+    /// The one check-in of the code that the point names, or `None` when it names none.
+    /// # Errors
+    /// Refuses a check-in that the SQLite file no longer holds, and a point that names two
+    /// or more check-ins of the code.
+    fn code_member(&self) -> Result<Option<RecordedCommit>, StorageError> {
+        self.version.one_code()?;
+        match &self.code {
+            Some(commit) => commit.clone().map(Some).map_err(StorageError::state),
+            None => Ok(None),
+        }
+    }
+
     /// Give the commit of one compartment at the point.
     /// # Arguments
     /// * `id` - The registry ID of the compartment.
@@ -339,27 +356,48 @@ impl PointRead {
     }
 }
 
-/// Give the compartments that the points among the versions of a read command name.
+/// The parts that the points among the versions of a read command name.
+#[derive(Debug)]
+pub(super) struct PointParts {
+    /// Whether a point names a check-in of the code.
+    pub(super) code: bool,
+    /// The registry ID of each compartment that a point names.
+    pub(super) ids: BTreeSet<String>,
+}
+
+impl PointParts {
+    /// Say whether the points name a part.
+    /// # Arguments
+    /// * `part` - The compartment, or `None` for the code.
+    /// # Returns
+    /// True when a point names a check-in of the part.
+    pub(super) fn names(&self, part: Option<&ShownCompartment>) -> bool {
+        part.map_or(self.code, |compartment| self.ids.contains(&compartment.id))
+    }
+}
+
+/// Give the parts that the points among the versions of a read command name.
 ///
-/// A point names no check-in of the code, so `--compartment main` refuses it, and
-/// `--compartment NAME` refuses a point with no member of NAME. A read of every part
-/// covers only the compartments of the points (open question j).
+/// `--compartment main` refuses when no point names a check-in of the code, which a point
+/// of `gos v commit` names and a point of a Git commit does not. `--compartment NAME`
+/// refuses a point with no member of NAME. A read of every part covers only the parts of
+/// the points (open question j).
 /// # Arguments
 /// * `command` - The command, for the refusals.
 /// * `scope` - The scope of the read.
 /// * `note` - The note of a read that leaves the compartments out, if any.
 /// * `versions` - The versions of the command.
 /// # Returns
-/// The registry IDs of the compartments of the points, or `None` when no version is a
-/// point.
+/// The parts of the points, or `None` when no version is a point.
 /// # Errors
-/// Refuses the scopes above, and a point when the read leaves the compartments out.
+/// Refuses the scopes above, and a point that names a check-in of a compartment when the
+/// read leaves the compartments out.
 pub(super) fn point_parts(
     command: &str,
     scope: &ReadScope,
     note: Option<&str>,
     versions: &[Option<&ReadVersion>],
-) -> Result<Option<BTreeSet<String>>, StorageError> {
+) -> Result<Option<PointParts>, StorageError> {
     let points: Vec<&PointVersion> = versions
         .iter()
         .flatten()
@@ -369,21 +407,24 @@ pub(super) fn point_parts(
     let Some(first) = points.first() else {
         return Ok(None);
     };
-    if let Some(note) = note {
+    if let Some(note) = note
+        && let Some(point) = points.iter().find(|point| !point.checkins.is_empty())
+    {
         return Err(StorageError::state(format!(
             "{command} cannot read {}, which names check-ins of compartments: {note}",
-            first.address
+            point.address
         )));
     }
     let parts: BTreeSet<String> = points
         .iter()
         .flat_map(|point| point.checkins.iter().map(|m| m.compartment.clone()))
         .collect();
+    let code = points.iter().any(|point| !point.code.is_empty());
     let named =
         |point: &&PointVersion| format!("{} names a check-in of: {}", point.address, point.names());
     let words = || points.iter().map(named).collect::<Vec<_>>().join("; ");
     match scope {
-        ReadScope::Code => {
+        ReadScope::Code if !code => {
             return Err(StorageError::state(format!(
                 "{command} --compartment main: a point {}; {}. {}",
                 first.no_code(),
@@ -401,8 +442,7 @@ pub(super) fn point_parts(
         }
         _ => {}
     }
-    let parts = Some(parts);
-    Ok(parts)
+    Ok(Some(PointParts { code, ids: parts }))
 }
 
 /// The ceilings and ledgers of one read.
@@ -551,16 +591,35 @@ async fn read_point(
             ))
         });
     }
+    // The one check-in of the code that the point names. Two or more are refused when a
+    // read takes the code.
+    let code = match version.code.as_slice() {
+        [hash] => Some(if tx.holds_checkin(hash, read.work).await? {
+            Ok(tx
+                .recorded_version(read.principal, hash, read.limits, read.work, read.parse)
+                .await?)
+        } else {
+            Err(format!(
+                "the check-in {hash} of the code, which {} names, is unavailable: the SQLite file no longer holds it",
+                version.address
+            ))
+        }),
+        _ => None,
+    };
     let first = version
         .checkins
         .iter()
         .zip(&commits)
         .find_map(|(member, commit)| {
-            Some((member.compartment.clone(), commit.as_ref().ok()?.clone()))
-        });
+            Some((
+                Some(member.compartment.clone()),
+                commit.as_ref().ok()?.clone(),
+            ))
+        })
+        .or_else(|| Some((None, code.as_ref()?.as_ref().ok()?.clone())));
     let Some((owner, commit)) = first else {
         return Err(StorageError::state(
-            match commits.into_iter().find_map(Result::err) {
+            match commits.into_iter().chain(code).find_map(Result::err) {
                 Some(words) => words,
                 None => format!(
                     "{} names no check-in of a compartment, because no working copy held the bound path; {}",
@@ -572,8 +631,12 @@ async fn read_point(
     };
     Ok(ReadVersion {
         commit,
-        owner: Some(owner),
-        point: Some(PointRead { version, commits }),
+        owner,
+        point: Some(PointRead {
+            version,
+            commits,
+            code,
+        }),
     })
 }
 
@@ -750,9 +813,13 @@ pub(super) async fn part_at(
             Some(compartment) => Ok(compartment.whole()),
         };
     };
-    // A point gives each compartment its member, and no check-in of the code.
+    // A point gives each part its member: the code its one check-in of the code, and each
+    // compartment its check-in C.
     if let Some(point) = &version.point {
-        return owner.map_or(Ok(None), |id| point.member(id));
+        return match owner {
+            Some(id) => point.member(id),
+            None => point.code_member(),
+        };
     }
     if version.owner.as_deref() == owner {
         return Ok(Some(version.commit.clone()));
@@ -1055,8 +1122,8 @@ mod tests {
         });
     }
 
-    /// A point covers the compartments that it names, refuses `--compartment main` and a
-    /// compartment that it does not name, and refuses a read that leaves the compartments
+    /// A point covers the parts that it names, refuses `--compartment main` with no check-in
+    /// of the code and a compartment that it does not name, and refuses a read that leaves the compartments
     /// out. A member that the SQLite file no longer holds refuses its part only.
     #[test]
     fn a_point_covers_its_compartments() {
@@ -1086,6 +1153,7 @@ mod tests {
                     code: Vec::new(),
                 },
                 commits: vec![Ok(commit("ahash")), Err("gone".into())],
+                code: None,
             }),
         };
         let plain = ReadVersion {
@@ -1093,9 +1161,10 @@ mod tests {
             owner: None,
             point: None,
         };
-        assert_eq!(
-            point_parts("cat", &ReadScope::Every, None, &[Some(&plain), None]).unwrap(),
-            None
+        assert!(
+            point_parts("cat", &ReadScope::Every, None, &[Some(&plain), None])
+                .unwrap()
+                .is_none()
         );
         let parts = point_parts(
             "diff",
@@ -1105,7 +1174,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(parts.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(parts.ids.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert!(!parts.code);
         let error = point_parts("cat", &ReadScope::Code, None, &[Some(&version)]).unwrap_err();
         assert!(
             error
@@ -1136,6 +1206,7 @@ mod tests {
                     code: Vec::new(),
                 },
                 commits: vec![Ok(commit("ahash"))],
+                code: None,
             }),
         };
         let notes = ReadScope::One {
@@ -1145,7 +1216,7 @@ mod tests {
         let parts = point_parts("diff", &notes, None, &[Some(&agent_only), Some(&version)])
             .unwrap()
             .unwrap();
-        assert_eq!(parts.into_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(parts.ids.into_iter().collect::<Vec<_>>(), ["a", "b"]);
         let error = point_parts(
             "diff",
             &notes,
@@ -1166,11 +1237,14 @@ mod tests {
         assert_eq!(point.member("a").unwrap().unwrap().hash, "ahash");
         assert_eq!(point.member("b").err().unwrap().to_string(), "gone");
         assert!(point.member("c").unwrap().is_none());
-        // A point written by hand may name two check-ins of one compartment, and a check-in
-        // of the code, which a version name reads neither of.
+        // A point with no check-in of the code reads no code.
+        assert!(point.code_member().unwrap().is_none());
+        // A point written by hand may name two check-ins of one compartment, which a version
+        // name does not read.
         let mut twice = PointRead {
             version: point.version.clone(),
             commits: vec![Ok(commit("ahash")), Ok(commit("ahash"))],
+            code: None,
         };
         twice.version.checkins[1] = member("a", "agent");
         twice.version.checkins[1].hash = "otherhash".into();
@@ -1179,21 +1253,42 @@ mod tests {
             error,
             "point:abcdef0123 names 2 check-ins of the compartment agent, so it names no one version of it; give -r HASH with one of: ahash, otherhash"
         );
+        // One check-in of the code, as `gos v commit --change` writes, is the code of the
+        // point. Two or more name no one version of the code.
         twice.version.code.push("codehash".into());
+        twice.code = Some(Ok(commit("codehash")));
+        assert_eq!(twice.code_member().unwrap().unwrap().hash, "codehash");
         let coded = ReadVersion {
             commit: commit("ahash"),
             owner: Some("a".into()),
             point: Some(twice),
         };
-        let error = point_parts("cat", &ReadScope::Code, None, &[Some(&coded)])
+        let parts = point_parts("cat", &ReadScope::Code, None, &[Some(&coded)])
+            .unwrap()
+            .unwrap();
+        assert!(parts.code && parts.names(None));
+        let mut twice = coded.point.unwrap();
+        twice.code = Some(Err("the code is gone".into()));
+        assert_eq!(
+            twice.code_member().err().unwrap().to_string(),
+            "the code is gone"
+        );
+        twice.version.code.push("otherhash".into());
+        let error = twice.code_member().err().unwrap().to_string();
+        assert_eq!(
+            error,
+            "point:abcdef0123 names 2 check-ins of the code, so it names no one version of it; give -r HASH with one of: codehash, otherhash"
+        );
+        twice.code = None;
+        let coded = ReadVersion {
+            commit: commit("ahash"),
+            owner: Some("a".into()),
+            point: Some(twice),
+        };
+        let error = point_parts("cat", &ReadScope::Every, Some("NOTE"), &[Some(&coded)])
             .unwrap_err()
             .to_string();
-        assert!(
-            error.contains(
-                "a point gives no check-in of the code as a version name; its code is the Git commit 09a6, which Git holds; it names the check-in codehash of the code, which -r codehash reads"
-            ),
-            "{error}"
-        );
+        assert!(error.ends_with(": NOTE"), "{error}");
     }
 
     /// Each scope covers its parts.

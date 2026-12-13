@@ -2484,6 +2484,7 @@ included, and so later than the root date. These examples assume a repository ma
 | `-n` or `--dry-run` | Run the whole commit, print what it would record, and roll it back |
 | `--nosync` | Changes nothing, because Gossil does not sync |
 | `--compartment NAME` | Record one part only: `main` for the code, or the name of a private compartment. The section [Write one part](#write-one-part) gives the rules |
+| `--change CHANGE` or `--change task:ID` | Write a version and a point of that change, in place of the current change of the working copy. The section [commit the code with its change](#commit-the-code-with-its-change) gives the rules |
 
 `-m` and `-M` are the short names that Fossil uses. A dry run writes nothing, not even
 the times of the files that it read. If an update was interrupted, a dry run does not
@@ -4121,7 +4122,7 @@ source. The command reads the commit through the Git reader of Gossil, and write
 With no CHANGE, the command binds the current change of the worktree. `change start` or `change new`
 sets the current change, and `change done` clears it. CHANGE names a change as in `change show`, and its
 source must be the Git repository of PATH. A change of the native history gets its versions from
-`commit --change`, which this build does not have. So `bind` refuses a PATH of a working copy.
+[`gos v commit`](#commit-the-code-with-its-change). So `bind` refuses a PATH of a working copy.
 
 In one transaction the command writes two private records on the change:
 
@@ -4380,6 +4381,60 @@ Fossil sees the artifacts of each record as private, so a clone and a push carry
 | 74 | A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in whose working file `gos v purge` removed, or whose bytes the SQLite file lacks. A Git commit of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write. |
 | 78 | A CHANGE or a task that names nothing, or two or more. |
 
+## Commit the code with its change
+
+```sh
+gos v commit -m TEXT [--change CHANGE|task:ID] [OPTIONS OF COMMIT]
+```
+
+A commit of a working copy that has a current change writes a version of the change and a point, in
+the transaction of its check-ins. `gos v change start task:ID` and `gos v change new` set the current
+change of a working copy, and `gos v change done` clears it. `--change CHANGE` names another change by
+its key or a prefix of one, and `--change task:ID` names the live change of a task. The option also
+takes the form `--change=VALUE`. With no current change and no option, the commit writes no version
+and no point.
+
+The change must have the native history of this repository as its source. A change of a Git
+repository gets its versions from [`change bind`](#bind-a-git-commit-to-a-change).
+
+The commit writes two private records on the change:
+
+- **A version** names the check-in of the code that the commit wrote, with its one parent. A commit
+  that writes no check-in of the code, such as `--compartment NAME` or a commit of the working files of
+  compartments only, writes no version.
+- **A point** names the version and the check-in of the code. It names each check-in C that the commit
+  wrote or took in, and the C that the working copy shows of each other compartment. It names the state
+  of each task that the change is planned for. With no version, the point names the check-in of the code that the
+  working copy is at, unless it is the empty check-in of `gos v init`.
+
+The version and the point are private, even when the check-in is public, so a clone gets the check-in
+and nothing of the change. After the lines of the check-ins, the commit prints the point and its
+members:
+
+```text
+$ gos v commit -m "Greet the names"
+Recorded shared check-in: 8531472b17ab25d3d8100e37bf76dd478d45eec79ea62dce47b3cd79c92694c9
+Wrote point:3ffa728e5b of the change omwwprtsqswxzsurnkrzqoxrwmmypmqp, private:
+  version native 8531472b17ab25d3d8100e37bf76dd478d45eec79ea62dce47b3cd79c92694c9
+  checkin main 8531472b17ab25d3d8100e37bf76dd478d45eec79ea62dce47b3cd79c92694c9
+  task zwukmlqvqvxxktswnkzmwzuusslxspxl
+```
+
+`--branch`, `--scope shared`, `--tag` and `--close` apply to the check-in of the code only. When
+`--change` names a change with a done mark by its key, the change takes a new point, as with
+`change bind`. `task:ID` names no done change. `-n` or `--dry-run` writes nothing, and prints each
+member that the point would hold. A commit with nothing to record exits 1 and writes no point.
+
+`change show` prints a version of the native history as `native HASH`. `point:PREFIX` reads the code of the point, as the
+section [read the work at a point](#read-the-work-at-a-point) says.
+
+The commit refuses these with status 1, before any write:
+
+- `--change` with no value, given twice, of no change, of two or more changes, or of a task with no
+  live change in the native history
+- a change of a Git repository
+- `task:ID` of a change that `change done` marked in the meantime
+
 ## Read the work at a point
 
 ```sh
@@ -4392,19 +4447,22 @@ gos v checkout point:PREFIX [--compartment NAME]
 
 A point that [`change bind`](#bind-a-git-commit-to-a-change) writes names one Git commit, the check-in C
 of each compartment that the working copy showed, and the state of each task. A point that
+[`gos v commit`](#commit-the-code-with-its-change) writes names the check-in of the code that the commit
+wrote, its version, and the check-in C of each compartment. A point that
 [`change link`](#link-a-point-by-hand) writes may name any number of versions and check-ins, including
 check-ins of the code. The commands of this section lead from one member of a point to the others. They
-read the working files of the compartments at the check-ins C of the point.
+read the working files of the code and of the compartments at the check-ins of the point.
 
 `change show --at REF` prints each point that names REF, with every member. REF is one of these:
 
 - `git:OID`, a Git commit, by its full ID or a prefix of 4 to 64 hex digits
 - `checkin:HASH`, a check-in, by its full hash or a prefix of 4 to 64 hex digits. It is a check-in C,
-  or a check-in of the code that `change link` wrote into a point
+  or a check-in of the code that `gos v commit` or `change link` wrote into a point
 - `task:ID`, a task, by its ID or a prefix of it that names one task
 - a bare prefix of 4 to 64 hex digits, of a Git commit or of a check-in
 
-A prefix must name one Git commit or one check-in that a point names. `change show` refuses a bare prefix
+A prefix must name one Git commit or one check-in that a point names. `git:` finds only a version of a
+Git repository, and not a version of the native history. `change show` refuses a bare prefix
 that matches both a Git commit and a check-in, and its message gives both prefixed forms. The first
 line of the output is `at:` and REF in full. The points follow, in the order of their writes, each with
 its change:
@@ -4425,24 +4483,29 @@ the SQLite file alone gives the same output. `--at` takes no CHANGE and no `--pa
 
 The version name `point:PREFIX` names one point. PREFIX is 10 to 64 hex digits of its address, as
 `change show` prints it. The digits may be in either letter case, and the word `point:` is in lower
-case. A command with the version name `point:PREFIX` reads no check-in of the code, because the
-version of a point names the Git commit. So `cat` and `diff` with a point read only the compartments of
-the point, each at its check-in C:
+case.
+
+`cat` and `diff` with a point read each part that the point names. They read the code at the one
+check-in of the code of the point, and each compartment at its check-in C. A point of `change bind`
+names no check-in of the code, because its version is a Git commit. So with such a point they read only
+its compartments:
 
 ```text
 $ gos v cat -r point:06cbbd6dd4 --path .agents/plan.md
 plan one
 ```
 
-To read a check-in of the code that `change link` wrote into a point, give `-r HASH`.
+A point that names two or more check-ins of the code names no one version of the code. To read one of
+them, give `-r HASH`.
 
-`--compartment NAME` selects one compartment of the point. A diff of two versions covers the
+`--compartment NAME` selects one compartment of the point, and `--compartment main` the code. A diff of two versions covers the
 compartments of each point. A compartment that one point does not name reads as no check-in on that
 side. A captured path, below `.gossil/capture/`, reads as it was at the bind.
 
-`update` and `checkout` with a point move one compartment to its check-in C, as `--compartment NAME
-HASH` does. They leave the code and the other compartments as they are. A point with one check-in needs
-no option. A point with two or more needs `--compartment NAME`. An edit of a working file that the move
+`update` and `checkout` with a point move one part to its check-in, as `--compartment NAME HASH` does.
+With `--compartment main`, they move the code to the check-in of the code of the point. They leave the
+other parts as they are. A point with one check-in, of the code or of a compartment, needs no option. A
+point with two or more needs `--compartment NAME`, and `main` names the code. An edit of a working file that the move
 changes stops the move, as the section [write one part](#write-one-part) says, and `gos v undo` takes an
 `update` back.
 
@@ -4453,11 +4516,13 @@ the working copy.
 The commands with a point refuse these with status 1, and write nothing:
 
 - a PREFIX of fewer than 10 or more than 64 hex digits, of no point, or of two points
-- `--compartment main`, or a compartment that no point of the command names. The message names each
-  check-in of the code of the point, to give with `-r HASH`.
+- `--compartment main` when no point of the command names exactly one check-in of the code, or a
+  compartment that no point of the command names. The message names each check-in of the code of the
+  point, to give with `-r HASH`.
 - a compartment of which the point names two or more check-ins. The message names each of them.
 - a withdrawn point
 - a point with no check-in, which a bind writes when no working copy held the bound path
+- a point with two or more check-ins of the code, when the command reads the code
 - for `update` and `checkout`, a point with two or more check-ins and no `--compartment`
 - a check-in that the SQLite file no longer holds
 

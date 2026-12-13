@@ -317,10 +317,11 @@ const ALL_CHANGE_POINTS: &str = "SELECT scope_key,payload_hash,change_key,relati
 
 /// The rule of the guard of the tables that stay empty for `g_change_commit`.
 ///
-/// Each row must be of the combined scope and of a Git commit, and name a change and a
-/// stored version. The full proof replays each row, and this rule finds a row that names
+/// Each row must be of the combined scope, and of a Git commit of a declared Git entry or
+/// of a check-in of the native history of this repository, and name a change and a stored
+/// version. The full proof replays each row, and this rule finds a row that names
 /// nothing.
-pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_commit m WHERE m.scope_key<>'combined' OR m.backend<>'git' OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_version' AND r.change_key=m.change_key))";
+pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_commit m WHERE m.scope_key<>'combined' OR NOT ((m.backend='git' AND EXISTS(SELECT 1 FROM g_compartment g WHERE g.scope_key='combined' AND g.compartment_id=m.repository_id AND g.backend='git')) OR (m.backend='native' AND m.repository_id=(SELECT value FROM config WHERE name='project-code'))) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_version' AND r.change_key=m.change_key))";
 
 /// The rule of the guard of the tables that stay empty for `g_change_point`.
 ///
@@ -346,6 +347,9 @@ pub(super) const CHANGE_ISSUE_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change
 
 /// Read the RID and the private flag of a check-in by its hash.
 const CHECKIN_ROW: &str = "SELECT b.rid,EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=?1";
+
+/// Read the hash of each parent of a check-in, the primary parent first.
+const PARENTS_OF: &str = "SELECT b.uuid FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 ORDER BY p.isprim DESC,b.uuid";
 
 /// Read the reference of each version of one change by its K.
 const STORED_VERSIONS: &str = "SELECT carrier_hash,payload_hash FROM g_change_record WHERE scope_key='combined' AND record_kind='change_version' AND target_k=?1 AND status='valid' ORDER BY carrier_hash";
@@ -599,16 +603,95 @@ fn check_change_id(
     Ok(())
 }
 
+/// The facts of the check-in that a native `change_version` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NativeCommit {
+    /// The RID of the check-in.
+    pub(super) rid: i64,
+    /// The branch of the check-in, or `None` when it has none.
+    pub(super) branch: Option<String>,
+    /// The hash of each parent of the check-in in `plink`, the primary parent first.
+    pub(super) parents: Vec<String>,
+}
+
+/// Refuse a native `change_version` that this build does not write (CHANGE-06, COMP-02,
+/// COMP-T17).
+///
+/// `gos v commit --change` writes it for the check-in of the code that the commit records.
+/// So the commit names a check-in of the code, public or private, on no branch of a
+/// compartment, stored before the version. The check-in has at most one parent, and the
+/// actual parents are exactly that parent.
+/// # Arguments
+/// * `version` - The version, whose source is the native history of the host.
+/// * `key` - The key of the change, for the refusal.
+/// * `before` - The RID of the carrier of the version, or `None` for a version not yet
+///   stored.
+/// * `native` - The facts of the check-in of the commit, or `None` when no check-in has its
+///   hash.
+/// # Returns
+/// Success when the version follows each rule.
+/// # Errors
+/// Refuses the first broken rule.
+fn check_native_version(
+    version: &ChangeVersion,
+    key: &str,
+    before: Option<i64>,
+    native: Option<&NativeCommit>,
+) -> Result<(), StorageError> {
+    let oid = &version.commit.oid;
+    let refuse = |why: String| {
+        Err(StorageError::state(format!(
+            "a change_version of the change {key} names the check-in {oid}, {why}"
+        )))
+    };
+    let Some(facts) = native.filter(|facts| before.is_none_or(|before| facts.rid < before)) else {
+        return refuse("which is no check-in stored before the version".into());
+    };
+    if facts
+        .branch
+        .as_deref()
+        .is_some_and(|branch| branch.starts_with(super::compartment_branch::PREFIX))
+    {
+        return refuse(
+            "which is a check-in C of a compartment, and a native version names a check-in of the code"
+                .into(),
+        );
+    }
+    if facts.parents.len() > 1 {
+        return refuse(
+            "which has more than one parent, and this build writes a native version only of a check-in with one parent"
+                .into(),
+        );
+    }
+    let named: Vec<&str> = version
+        .actual_parents
+        .iter()
+        .map(|parent| parent.oid.as_str())
+        .collect();
+    if named != facts.parents {
+        return refuse(format!(
+            "with the actual parents [{}], but the check-in has the parents [{}]",
+            named.join(", "),
+            facts.parents.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse a `change_version` that this build does not write (CHANGE-06, SRC-08, COMP-08).
 ///
-/// The version names its own change, which has a declaration with a Git source. Its commit
-/// and each actual parent name that source, with the algorithm of the object format of
-/// its registry entry. It has no resolution, and it replaces nothing.
+/// The version names its own change, which has a declaration with a source. A version of a
+/// Git source names a commit and actual parents of that source, with the algorithm of the
+/// object format of its registry entry. A version of the native history names a check-in
+/// of the code, by the rules of [`check_native_version`]. It has no resolution, and it
+/// replaces nothing.
 /// # Arguments
 /// * `version` - The version.
 /// * `ticket` - The facts of the ticket of the change.
 /// * `change` - The declaration and the source of the change, or `None` when it has none.
 /// * `formats` - The object format of each declared Git entry, by its registry ID.
+/// * `native` - For a version of the native history, the facts of the check-in of its
+///   commit, or `None` when no check-in has its hash.
 /// # Returns
 /// Success when the version follows each rule.
 /// # Errors
@@ -618,6 +701,7 @@ pub(super) fn check_version(
     ticket: &TicketFacts<'_>,
     change: Option<&Source>,
     formats: &BTreeMap<String, ObjectFormat>,
+    native: Option<&NativeCommit>,
 ) -> Result<(), StorageError> {
     check_change_id(&version.change_id, ticket, "change_version")?;
     let Some(source) = change else {
@@ -631,6 +715,18 @@ pub(super) fn check_version(
             "a change_version of the change {} has a resolution or replaces a version, which this build does not write",
             ticket.key
         )));
+    }
+    if source.backend == Backend::Native {
+        // The form of a native commit reference ties its algorithm to the length of its
+        // hash, so the source is the one fact left to compare.
+        let fits = |commit: &CommitRef| commit.source_repository == *source;
+        if !fits(&version.commit) || !version.actual_parents.iter().all(fits) {
+            return Err(StorageError::state(format!(
+                "a change_version of the change {} names a commit of another source than its change (SRC-08)",
+                ticket.key
+            )));
+        }
+        return check_native_version(version, ticket.key, ticket.before, native);
     }
     let algorithm = match formats.get(&source.repository_id) {
         Some(ObjectFormat::Sha1) if source.backend == Backend::Git => CommitAlgorithm::Sha1,
@@ -2052,7 +2148,8 @@ impl WriteTransaction<'_> {
                 } else if let Record::ChangeVersion(version) = record {
                     let (formats, _) = entry_facts(compartments.values());
                     let source = changes.get(&carrier.target).map(|(_, _, source)| source);
-                    check_version(&version, &ticket, source, &formats)?;
+                    let native = self.native_commit(&version, width, work).await?;
+                    check_version(&version, &ticket, source, &formats, native.as_ref())?;
                     commits.push(commit_row(&version, &carrier.payload_hash, &entity.gest_id));
                     versions
                         .entry(carrier.target.clone())
@@ -2518,6 +2615,54 @@ impl WriteTransaction<'_> {
             found.insert(checkin.clone(), facts);
         }
         Ok(found)
+    }
+
+    /// Read the facts of the check-in that a native version names.
+    /// # Arguments
+    /// * `version` - The version.
+    /// * `width` - The ceiling of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// The facts, or `None` for a version of a Git source and for a hash that names no
+    /// check-in.
+    /// # Errors
+    /// Refuses exhausted ceilings and SQL failures.
+    pub(super) async fn native_commit(
+        &mut self,
+        version: &ChangeVersion,
+        width: usize,
+        work: &mut Budget,
+    ) -> Result<Option<NativeCommit>, StorageError> {
+        if version.commit.source_repository.backend != Backend::Native {
+            return Ok(None);
+        }
+        let rows = bounded_rows(
+            self,
+            CHECKIN_ROW,
+            vec![Value::Text(version.commit.oid.clone())],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let rid = integer(row.first())?;
+        let parents = bounded_rows(
+            self,
+            PARENTS_OF,
+            vec![Value::Integer(rid)],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        Ok(Some(NativeCommit {
+            rid,
+            branch: self.checkin_branch(rid, width, work).await?,
+            parents: texts(&parents)?,
+        }))
     }
 
     /// Read the stored points of one relation ID, for the rules of a withdrawal.
@@ -3283,7 +3428,8 @@ impl WriteTransaction<'_> {
                 }
                 Record::ChangeVersion(version) => {
                     let source = stored.as_ref().map(|(_, source)| source);
-                    check_version(version, &ticket, source, &formats)?;
+                    let native = tx.native_commit(version, width, budget).await?;
+                    check_version(version, &ticket, source, &formats, native.as_ref())?;
                     vec![(CHANGE_COMMIT, commit_row(version, &hash, &key))]
                 }
                 Record::ChangePoint(point) => {

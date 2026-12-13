@@ -26,7 +26,7 @@ use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
 
 /// Find the Git commits that a point names whose ID starts with a prefix.
-const GIT_PREFIX: &str = "SELECT DISTINCT c.oid FROM g_change_commit c JOIN g_change_point p ON p.scope_key='combined' AND p.member_kind='version' AND p.member_ref=c.payload_hash WHERE c.scope_key='combined' AND substr(c.oid,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
+const GIT_PREFIX: &str = "SELECT DISTINCT c.oid FROM g_change_commit c JOIN g_change_point p ON p.scope_key='combined' AND p.member_kind='version' AND p.member_ref=c.payload_hash WHERE c.scope_key='combined' AND c.backend='git' AND substr(c.oid,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
 
 /// Find the check-ins that a point names whose hash starts with a prefix.
 const CHECKIN_PREFIX: &str = "SELECT DISTINCT member_ref FROM g_change_point WHERE scope_key='combined' AND member_kind='checkin' AND substr(member_ref,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
@@ -34,7 +34,7 @@ const CHECKIN_PREFIX: &str = "SELECT DISTINCT member_ref FROM g_change_point WHE
 /// Find each point that names a member, with its change, in the order of its carrier. A
 /// version member names the payload of the version, so a Git commit finds its versions
 /// first.
-const POINTS_NAMING: &str = "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)";
+const POINTS_NAMING: &str = "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.backend='git' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)";
 
 /// Find the points, but no withdrawal, whose payload hash starts with a prefix, and say for
 /// each whether a withdrawal names it.
@@ -49,7 +49,7 @@ const CHECKIN_MEMBERS: &str = "SELECT p.member_ref,coalesce(p.compartment_id,'')
 const CODE_MEMBERS: &str = "SELECT p.member_ref FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 1";
 
 /// Read the Git commit of the version of one point.
-const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_commit c ON c.scope_key='combined' AND c.payload_hash=p.member_ref WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='version' ORDER BY 1 LIMIT 1";
+const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_commit c ON c.scope_key='combined' AND c.backend='git' AND c.payload_hash=p.member_ref WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='version' ORDER BY 1 LIMIT 1";
 
 /// Say whether the SQLite file holds the bytes of an artifact.
 const HELD: &str = "SELECT count(*) FROM blob WHERE uuid=?1 AND size>=0";
@@ -120,8 +120,9 @@ pub(super) struct PointVersion {
     /// Each check-in C, by the name of its compartment. A point written by hand may name
     /// two or more of one compartment.
     pub(super) checkins: Vec<PointCheckin>,
-    /// The hash of each check-in of the code that a point written by hand names. A version
-    /// name `point:PREFIX` reads none of them.
+    /// The hash of each check-in of the code that the point names. A version name
+    /// `point:PREFIX` reads the code of a point that names exactly one, such as a point of
+    /// `gos v commit --change`.
     pub(super) code: Vec<String>,
 }
 
@@ -165,8 +166,26 @@ impl PointVersion {
         if self.code.is_empty() {
             "names no check-in of the code"
         } else {
-            "gives no check-in of the code as a version name"
+            "names two or more check-ins of the code, so it gives no one version of the code"
         }
+    }
+
+    /// Refuse a point that names two or more check-ins of the code, when a read takes the
+    /// code.
+    /// # Returns
+    /// Success when the point names at most one.
+    /// # Errors
+    /// Refuses two or more, and names each hash.
+    pub(super) fn one_code(&self) -> Result<(), StorageError> {
+        if self.code.len() < 2 {
+            return Ok(());
+        }
+        Err(StorageError::state(format!(
+            "{} names {} check-ins of the code, so it names no one version of it; give -r HASH with one of: {}",
+            self.address,
+            self.code.len(),
+            self.code.join(", ")
+        )))
     }
 
     /// Refuse the selection of a compartment of which the point names two or more check-ins.

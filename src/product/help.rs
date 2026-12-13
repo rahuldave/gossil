@@ -85,8 +85,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["commit"],
-        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync] [--compartment NAME]",
-        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID, after the commit takes in the check-ins that other working copies recorded there; --compartment NAME records one part only, and main names the code",
+        usage: "Usage: gossil vcs commit [--repository REPO] [--checkout ID] [--all-tracked] [--user ACTOR] -m|--comment TEXT|-M|--message-file FILE [--date-override DATE] [--allow-future] [-b|--branch NAME [--scope shared]] [--tag NAME ...] [--close] [--hash] [-n|--dry-run] [--nosync] [--compartment NAME] [--change CHANGE|task:ID]",
+        summary: "Record every tracked file on the branch of the working copy: public on a shared branch, private on a private branch; --branch NAME starts a private branch, and --branch NAME --scope shared a shared one; the working files of each private compartment go in a private check-in on its branch gossil-compartment/ID, after the commit takes in the check-ins that other working copies recorded there; --compartment NAME records one part only, and main names the code; with a current change, or --change CHANGE|task:ID, it also writes a private version and point of that change",
         own_help: false,
     },
     VcsCommand {
@@ -188,7 +188,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["change"],
         usage: crate::vcs_change::USAGE,
-        summary: "Start the private change of a task for the source of a path and make it the current change, make a change with no task with new, set its title and description with describe, mark it done with a final done mark and an implements link to each of its tasks, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, link a private point by hand to check-ins, versions and task states, withdraw a point with unlink, show a change with its description, done mark, versions, live points and withdrawn points, show each point that names a Git commit, a check-in or a task with show --at, or print or install the post-commit hook",
+        summary: "Start the private change of a task for the source of a path and make it the current change, make a change with no task with new, set its title and description with describe, mark it done with a final done mark and an implements link to each of its tasks, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point (a commit binds its own check-in), link a private point by hand to check-ins, versions and task states, withdraw a point with unlink, show a change with its description, done mark, versions, live points and withdrawn points, show each point that names a Git commit, a check-in or a task with show --at, or print or install the post-commit hook",
         own_help: false,
     },
     VcsCommand {
