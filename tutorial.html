@@ -1098,7 +1098,8 @@ file. With a folder as the target, the backup gets the name of the repository fi
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
 Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
-The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+The backup holds a restore guard: a repository restored or copied from it writes nothing public until gos v backup --restore-done --yes clears the guard.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Keep the backup private. It holds every private file, check-in and task, as the repository does. So do
 not push it, serve it or put it in a shared folder.</p>
 <p>Before each stock Fossil command that writes to the file, such as a push back from a clone, make a
@@ -1111,8 +1112,22 @@ file beside it:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
 Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
 The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
-Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/hello.gossil to prove the history
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !
+The restore went back to the path patterns of the backup, which can be older than the ones you had. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. So the restored repository holds a restore guard: Gossil writes nothing public until you check. Run gos v backup --repository &#x27;~/demo/hello.gossil&#x27; --restore-done to list the working files that no pattern claims now, keep each private one private, then run it again with --yes to clear the guard
+Run gos v verify --repository ~/demo/hello.gossil to prove the history
 $ rm ~/demo/hello.gossil.before-restore-*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The restore wrote a restore guard. Until you clear it, Gossil writes no public check-in, branch or tag.
+List the working files that no path pattern claims now, then clear the guard:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore-done
+This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
+Working copy work at &#x27;~/demo/hello&#x27;: Git holds its code, so gos v add there takes only the paths of the compartments, and gos v commit records no code
+Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
+The guard stands. When each working file above is right, run gos v backup --repository &#x27;~/demo/hello.gossil&#x27; --restore-done --yes to clear it
+$ gos v backup --repository ~/demo/hello.gossil --restore-done --yes
+This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
+Working copy work at &#x27;~/demo/hello&#x27;: Git holds its code, so gos v add there takes only the paths of the compartments, and gos v commit records no code
+Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
+Cleared the restore guard. Gossil writes public check-ins, branches and tags again</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The restore writes through SQLite, so it is safe while another process has the repository open. Do not
 copy a backup over the repository with <code>cp</code>. The write-ahead log of the old repository, a file beside
 it, would then corrupt the new file. The <a href="cli.html#back-up-and-restore-a-repository">command reference</a>
@@ -1123,7 +1138,7 @@ says what a restore does to each checkout.</p>
 <p>On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
 file. No stock command that opens it as a repository can show your private data, serve it or destroy
 the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb67"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
 locked ~/demo/hello.gossil against stock Fossil
 Stock Fossil now refuses to open this file as a repository, with &quot;not a valid repository&quot;.
 These stop working on this file:
