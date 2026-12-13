@@ -51,7 +51,10 @@ checkout. The later issue commands then use the project of the checkout:</p>
   ✓  initialized project  szxwzssq
 
   root  ~/demo/work</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The short ID <code>szxwzssq</code> is the first 8 letters of the project ID.</p>
+<p>The short ID <code>szxwzssq</code> is the first 8 letters of the project ID. <code>gos i init</code> also
+makes the private compartment <code>agent</code>, which holds the working files of agents. The
+section <a href="vcs.html#keep-the-files-of-agents-private">Keep the files of agents private</a> of
+the VCS guide explains it.</p>
 </section>
 <section id="create-tasks" class="level2">
 <h2 class="anchored" data-anchor-id="create-tasks">Create tasks</h2>
@@ -207,14 +210,16 @@ check-in of <code>gos v init</code>. The 4 issues are the project and the three 
 <h2 class="anchored" data-anchor-id="read-the-repository-with-stock-fossil">Read the repository with stock Fossil</h2>
 <p>Stock Fossil reads the same repository file. <a href="fossil.html">Use Gossil with stock Fossil</a>
 says which stock commands are safe on it. <code>fossil test-integrity</code> checks
-every stored artifact. It finds the 3 check-ins and 4 tickets, which are the
-project and the three tasks:</p>
+every stored artifact. It finds the 3 check-ins, 5 tickets and 1 attachment. The
+tickets are the project, the three tasks and the private record of the compartment
+<code>agent</code>. The attachment belongs to that record:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil test-integrity --parse -R ~/demo/demo.gossil
-all 9 blobs checked: 0 errors
+all 12 blobs checked: 0 errors
 0 control artifacts failed to parse
-7 total control artifacts
+9 total control artifacts
   3 manifests
-  4 tickets
+  5 tickets
+  1 attachments
 low-level database integrity-check: ok</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>fossil timeline</code> shows the check-ins and the tickets in one list:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil timeline -R ~/demo/demo.gossil
@@ -224,11 +229,14 @@ low-level database integrity-check: ok</code></pre></div><button title="Copy to 
 12:21:52 [72f1dbc799] *UNPUBLISHED* New ticket [9dfb5cf383] &quot;Check stock Fossil&quot;. (user: me)
 12:21:51 [675b687bb4] *UNPUBLISHED* New ticket [e3faa7a638] &quot;Fix the parser&quot;. (user: me)
 12:21:50 [55d2174fdd] *UNPUBLISHED* New ticket [09303112e3] &quot;Write the guide&quot;. (user: me)
+12:21:50 [fcb1a5df44] *UNPUBLISHED* Add attachment gossil-compartment-4e04f6cbd7b4f05cc691067c961b1a1e366adf8880872623a12b5c90bcd7508c.json to ticket [63b8931dd9] (user: me)
+12:21:50 [0536cde9c6] *UNPUBLISHED* New ticket [63b8931dd9] &quot;agent&quot;. (user: me)
 12:21:50 [e2239de3dd] *UNPUBLISHED* New ticket [12f8ca15f2] . (user: me)
 12:21:48 [ea969fa75e] initial empty check-in (user: me tags: trunk)
-+++ no more data (7) +++</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
++++ no more data (9) +++</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>*UNPUBLISHED*</code> marks private content. Both check-ins are on the private branch
-<code>demo</code>, and each has one parent. The ticket without a title is the project.</p>
+<code>demo</code>, and each has one parent. The ticket without a title is the project. The
+ticket <code>agent</code> and its attachment are the record of the compartment <code>agent</code>.</p>
 <p><code>fossil ticket show</code> prints the ticket fields of each task, one row for each
 task and one column for each field. The command below keeps four of the
 columns. The <code>--user</code> value must be a user of the repository, such as the
@@ -240,10 +248,11 @@ tkt_uuid	status	priority	title
 e3faa7a638bcd39e3b0cb02489be6026b357236b	&quot;done&quot;	1	&quot;Fix the parser&quot;
 9dfb5cf38352b84a4d505c81f4b41b05da412200	&quot;open&quot;	null	&quot;Check stock Fossil&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Each value is the JSON value that Gest stores, so a text value is in quotes.</p>
-<p>A stock <code>fossil push</code> to a clone sends no private check-in and no task, because
-both are private. The push also empties the list of artifacts to send. Every <code>gos</code>
-command and <code>gos v verify</code> still pass after that push, and after a <code>fossil sync</code>
-or <code>fossil pull</code> that receives nothing. A pull or sync that receives a public artifact
+<p>A stock <code>fossil push</code> to a clone sends no private check-in, no task and no record
+of the compartment <code>agent</code>, because all of them are private. The push also
+empties the list of artifacts to send. Every <code>gos</code> command and <code>gos v verify</code>
+still pass after that push, and after a <code>fossil sync</code> or <code>fossil pull</code> that
+receives nothing. A pull or sync that receives a public artifact
 from the clone is not supported, and <code>gos v verify</code> then refuses the repository.
 By default, a commit in a checkout of the clone has the same effect, because Fossil
 autosync pushes the commit back into the Gossil file. Turn off <code>autosync</code> in the
