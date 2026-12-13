@@ -52,6 +52,17 @@ Read and follow @.agents/instructions/prose.md
   that they do not fill stays
   required-empty. `just record-oracle` checks an
   entry with stock Fossil.
+- Source locations: `gos v source locate REG_ID --path PATH [--default] [--replace LOC]` and
+  `gos v source forget REG_ID --path PATH`, in `src/vcs_source.rs` and
+  `src/storage/source_location.rs`, add, move and remove a location of a Git entry. A location
+  is a row of `g_source_location`, and all rows of one entry hold one common Git directory.
+  `locate_checks` refuses a worktree with no anchor commit of the entry, a root of another
+  entry and another clone, before any write. `forget` removes the row, its current change and
+  a default that names its root, and keeps the entry, the records and the post-commit hook.
+  `SOURCE_LOCATION_RULE` and `GIT_CHECKOUT_RULE` of `change_store.rs` are fixed-cost guards of
+  each write, and `admit_locations` replays the rows in the full proof. `find_source` of
+  `src/vcs_change.rs` takes the deepest location that holds the current folder, so each
+  location has its own current change. `tests/source_locate_cli.rs` holds the cases.
 - Compartments: `gos v compartment new NAME`, `edit NAME`, `list` and `show NAME [--paths]`,
   in `src/vcs_compartment.rs`, build slices 1 and 2 of step 6 of the compartment addressing
   amendment. `new` writes a native registry entry with the role `agentic`, through
@@ -1053,15 +1064,21 @@ skips the copies of `gos v backup` by name, through `backup_copy` in
 `src/storage/repository/tracking/capture.rs`, and refuses an add of one by its path.
 
 Restore guard: its cause is a folder that already holds working files meeting a SQLite file
-whose path patterns were not written with those working files in view. Each restore, each backup
-copy (`snapshot` in `src/storage/backup.rs`), a `gos v open` that binds a moved SQLite file or
-builds a lost locator again, and each registration of a folder that holds an entry other than
-`.gossil` with a SQLite file that is not fresh write the config row `gossil-restore-guard`, in
-`src/storage/repository/restore_guard.rs`. A SQLite file is fresh when it holds no check-in other
-than the shared root, no native compartment and no ticket. `register_checkout` and
-`rebind_checkout` call `guard_new_binding` in their transactions, and the test
-`each_registration_calls_the_binding_rule` fails for a registration that does not. The restore writes it into its copy of the backup, so it
-holds in the one write. A backup holds it, so a backup put back by hand is guarded too. While it stands, `refuse_restore_guard` refuses
+whose path patterns were not written with those working files in view. These writes store the config
+row `gossil-restore-guard`, in `src/storage/repository/restore_guard.rs`:
+
+- each restore, and each backup copy (`snapshot` in `src/storage/backup.rs`);
+- a `gos v open` that binds a moved SQLite file or builds a lost locator again;
+- each registration of a folder that holds an entry other than `.gossil`, with a SQLite file that is
+  not fresh.
+
+A SQLite file is fresh when it holds no check-in other than the shared root, no native compartment
+and no ticket. `register_checkout` and `rebind_checkout` call `guard_new_binding` in their
+transactions, and the test `each_registration_calls_the_binding_rule` fails for a registration that
+does not. The restore writes it into its copy of the backup, so it holds in the one write. A backup
+holds it, so a backup put back by hand is guarded too.
+
+While it stands, `refuse_restore_guard` refuses
 each public artifact in `recording_put_payload` of `recording.rs` and in `make_public`. So a commit
 on `trunk` or a shared branch, its dry run, a shared branch and a shared tag refuse before any write,
 and each private write goes on. `guarded` in `src/vcs_open.rs` prints the note.
@@ -1312,7 +1329,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.79.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.80.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -590,8 +590,13 @@ fn bind_head_refuses_each_bad_state() {
         wt.to_str().unwrap(),
     ]);
     assert_eq!(code, Some(78), "{stderr}");
+    // The worktree holds the anchor of the entry and is no location, so the search of the
+    // source refuses it first, and names the locate that adds it.
     assert!(
-        stderr.contains("is the root of another Git worktree inside the registered worktree"),
+        stderr.contains(&format!(
+            "is in the Git worktree at {}, which is no location",
+            wt.display()
+        )),
         "{stderr}"
     );
     assert_eq!(std::fs::read(&fixture.repo).unwrap(), before);
@@ -600,6 +605,28 @@ fn bind_head_refuses_each_bad_state() {
         &fixture.web,
         &["worktree", "remove", "--force", "./wt"],
     );
+    // A Git repository of no entry inside the registered worktree has its own HEAD too.
+    let other = fixture.web.join("other");
+    std::fs::create_dir(&other).unwrap();
+    git(&fixture.home, &other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("o"), "o").unwrap();
+    git(&fixture.home, &other, &["add", "o"]);
+    git(&fixture.home, &other, &["commit", "-q", "-m", "o"]);
+    let (code, stderr) = fixture.refused(&[
+        "v",
+        "change",
+        "bind",
+        "--head",
+        "--path",
+        other.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(78), "{stderr}");
+    assert!(
+        stderr.contains("is the root of another Git worktree inside the registered worktree"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read(&fixture.repo).unwrap(), before);
+    std::fs::remove_dir_all(&other).unwrap();
     // A detached HEAD names its commit.
     let oid = head(&fixture.home, &fixture.web);
     git(&fixture.home, &fixture.web, &["checkout", "-q", "--detach"]);

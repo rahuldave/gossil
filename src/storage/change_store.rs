@@ -323,6 +323,16 @@ const ALL_CHANGE_POINTS: &str = "SELECT scope_key,payload_hash,change_key,relati
 /// nothing.
 pub(super) const CHANGE_COMMIT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_change_commit m WHERE m.scope_key<>'combined' OR NOT ((m.backend='git' AND EXISTS(SELECT 1 FROM g_compartment g WHERE g.scope_key='combined' AND g.compartment_id=m.repository_id AND g.backend='git')) OR (m.backend='native' AND m.repository_id=(SELECT value FROM config WHERE name='project-code'))) OR NOT EXISTS(SELECT 1 FROM g_change c WHERE c.scope_key='combined' AND c.change_key=m.change_key) OR NOT EXISTS(SELECT 1 FROM g_change_record r WHERE r.scope_key='combined' AND r.payload_hash=m.payload_hash AND r.record_kind='change_version' AND r.change_key=m.change_key))";
 
+/// The fixed-cost rule of `g_source_location`, which each write runs. It is true when a
+/// row belongs to no owner, names no declared Git entry, or holds a common Git directory
+/// other than that of a location of the same entry (SRC-09). The full proof checks each row
+/// whole in `WriteTransaction::admit_locations`. The table keys a root once for each owner.
+pub(super) const SOURCE_LOCATION_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_source_location l WHERE NOT EXISTS(SELECT 1 FROM g_local_owner o WHERE o.owner_id=l.owner_id) OR NOT EXISTS(SELECT 1 FROM g_compartment c WHERE c.scope_key='combined' AND c.compartment_id=l.registry_id AND c.backend='git' AND c.declaration_payload IS NOT NULL) OR EXISTS(SELECT 1 FROM g_source_location m WHERE m.owner_id=l.owner_id AND m.registry_id=l.registry_id AND m.common_dir_hex IS NOT l.common_dir_hex))";
+
+/// The fixed-cost rule of `g_git_checkout`, which each write runs. It is true when a row
+/// names no root of a location of its entry and owner (SRC-10).
+pub(super) const GIT_CHECKOUT_RULE: &str = "SELECT EXISTS(SELECT 1 FROM g_git_checkout g WHERE typeof(g.path)<>'text' OR NOT EXISTS(SELECT 1 FROM g_source_location l WHERE l.owner_id=g.owner_id AND l.registry_id=g.git_registry_id AND l.root_path_hex=lower(hex(CAST(g.path AS BLOB)))))";
+
 /// The rule of the guard of the tables that stay empty for `g_change_point`.
 ///
 /// Each row must be of the combined scope and of a member kind of this build, and name a
@@ -1383,6 +1393,12 @@ pub struct SourceEntry {
     pub anchors: Vec<String>,
     /// Each location of the entry on this machine, in the order of its ID.
     pub locations: Vec<SourceLocation>,
+    /// The root of the default location of the entry, the `path` of its row of
+    /// `g_git_checkout`, or `None` when the entry has no default (SRC-10).
+    pub default_path: Option<String>,
+    /// The location ID and the change key of each location of the entry that has a current
+    /// change, in the order of the location ID (SRC-11).
+    pub currents: Vec<(String, String)>,
 }
 
 /// One compartment, as `gos v compartment list` and `show` print it.
@@ -1445,7 +1461,7 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
 /// * `text` - The hex text.
 /// # Returns
 /// The bytes, or `None` for text that is not lowercase hex of whole bytes.
-fn from_hex(text: &str) -> Option<Vec<u8>> {
+pub(super) fn from_hex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2)
         || !text
             .bytes()
@@ -2570,6 +2586,32 @@ impl WriteTransaction<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Admit the local rows of the source registry against the Git entries that the
+    /// declarations name, as [`Self::admit_locations`] does in the full proof. Each write of
+    /// a location row runs it before it commits.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `row_bytes` - The ceiling of one row.
+    /// * `work` - The operation's content ledger.
+    /// # Returns
+    /// Success when every row holds.
+    /// # Errors
+    /// Gives the refusals of the declarations and of [`Self::admit_locations`].
+    pub(super) async fn admit_git_locations(
+        &mut self,
+        principal: &Principal,
+        row_bytes: usize,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        let mut git = BTreeSet::new();
+        for (row, _) in self.declared_entries(principal, work).await? {
+            if row.get(2) == Some(&Value::Text("git".into())) {
+                git.insert(text(row.first())?);
+            }
+        }
+        self.admit_locations(principal, &git, row_bytes, work).await
     }
 
     /// Read the facts of each check-in that a `checkin` member of a point names.
@@ -3729,13 +3771,7 @@ impl WriteTransaction<'_> {
             )
             .await?;
         }
-        let mut git = BTreeSet::new();
-        for (row, _) in tx.declared_entries(principal, budget).await? {
-            if row.get(2) == Some(&Value::Text("git".into())) {
-                git.insert(text(row.first())?);
-            }
-        }
-        tx.admit_locations(principal, &git, proof_row_bytes(admission), budget)
+        tx.admit_git_locations(principal, proof_row_bytes(admission), budget)
             .await?;
         let rows = bounded_rows(
             tx,
@@ -3983,6 +4019,10 @@ impl LocalOwnerRepository {
                     device: text(row.get(4))?,
                     inode: text(row.get(5))?,
                 })).collect::<Result<Vec<_>, StorageError>>()?;
+                let default_path = bounded_rows(&mut tx, "SELECT path FROM g_git_checkout WHERE owner_id=?1 AND git_registry_id=?2", vec![Value::Text(self.principal.owner.clone()), Value::Text(registry_id.clone())], 1, 1 << 16, &mut budget).await?;
+                let default_path = default_path.first().map(|row| text(row.first())).transpose()?;
+                let currents = bounded_rows(&mut tx, "SELECT x.location_id,x.change_key FROM g_current_change x JOIN g_source_location l ON l.owner_id=x.owner_id AND l.location_id=x.location_id WHERE x.owner_id=?1 AND l.registry_id=?2 ORDER BY x.location_id", vec![Value::Text(self.principal.owner.clone()), Value::Text(registry_id.clone())], usize::MAX, 1 << 10, &mut budget).await?;
+                let currents = currents.iter().map(|row| Ok((text(row.first())?, text(row.get(1))?))).collect::<Result<Vec<_>, StorageError>>()?;
                 entries.push(SourceEntry {
                     registry_id,
                     label: artifact.title.clone(),
@@ -3994,6 +4034,8 @@ impl LocalOwnerRepository {
                     declaration: payload,
                     anchors: declaration.anchor_commits,
                     locations,
+                    default_path,
+                    currents,
                 });
             }
             check_labels(entries.iter().map(|entry| entry.label.as_str()))?;

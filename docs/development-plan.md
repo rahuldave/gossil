@@ -235,9 +235,10 @@ Done in 0.65.0:
   read private Gest tasks beside the check-ins, as Fossil tickets.
 - **Source registry.** `source add` registers a Git repository in a private
   entry of the SQLite file. It reads the Git repository through the read-only
-  [Git reader](git-reader.md), and writes nothing into it. `source list` proves
-  and prints each entry, and `just record-oracle` checks an entry with stock
-  Fossil.
+  [Git reader](git-reader.md), and writes nothing into it. `source locate` adds
+  another worktree of that Git repository as a location of the entry, and
+  `source forget` removes a location. `source list` proves and prints each entry
+  with its locations, and `just record-oracle` checks an entry with stock Fossil.
 - **Library only.** The check-in graph paths and common ancestors have no
   command yet.
 

@@ -11,6 +11,8 @@ the module from writing.
 
 `gos v source add` uses the module to find the object format and the
 [anchor commits](#anchor-commits) of a Git worktree that it registers.
+`gos v source locate` uses it to check that another worktree holds an anchor commit of
+an entry, and to find its common Git directory.
 `gos v change bind` uses it to read a commit and `HEAD`. `gos v change hooks
 install` uses it to find the common Git directory and to check `core.hooksPath`.
 The install then writes the hook file itself, outside this module, so the module

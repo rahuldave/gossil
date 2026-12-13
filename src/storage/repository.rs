@@ -166,6 +166,12 @@ pub use change_commit::{CommitChange, CommittedPoint, NamedChange};
 #[path = "change_link.rs"]
 mod change_link;
 pub use change_link::{ChangeLink, LinkCheckin, PointUnlink, PointWritten};
+/// Add, replace and forget a location of a registered Git repository.
+///
+/// The module is a child of this one so that it shares the owner's admission.
+#[path = "source_location.rs"]
+mod source_location;
+pub use source_location::{SourceForgotten, SourceLocate, SourceLocated};
 /// Change the path patterns of a native compartment with a ticket change.
 ///
 /// The module is a child of this one so that it shares the owner's admission.

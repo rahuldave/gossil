@@ -793,7 +793,8 @@ struct Found {
     path: PathBuf,
 }
 
-/// Check that a registered Git location still is the worktree that `source add` read.
+/// Check that a registered Git location is still the worktree that `source add` or
+/// `source locate` read.
 ///
 /// The root must keep its device and inode, and open as a Git worktree with that root.
 /// The worktree must keep its common Git directory and the object format of the entry, and
@@ -814,24 +815,28 @@ fn check_location(
     use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
     let stale = |why: &str| {
         refused(format!(
-            "the Git worktree {} of the registry entry {} ({}) {why}; this build cannot bind a moved worktree again",
+            "the Git worktree {} of the registry entry {} ({}) {why}, so nothing was written; when the worktree moved, gos v source locate {} --path NEW_ROOT --replace {} writes its new root into the location",
             root.display(),
             entry.registry_id,
-            entry.label
+            entry.label,
+            entry.registry_id,
+            location.location_id
         ))
     };
     let meta = std::fs::metadata(root).map_err(|_| stale("cannot be read"))?;
-    if meta.dev().to_string() != location.device || meta.ino().to_string() != location.inode {
-        return Err(stale(
-            "is another folder than the one that source add registered",
-        ));
-    }
+    // The open comes first, so that a shallow clone at the root is refused by that name
+    // (GIT-T08).
     let git = crate::git_reader::GitRepository::open(root, crate::git_reader::Limits::STANDARD)
         .map_err(|error| {
             stale(&format!(
                 "is no Git worktree that this build reads: {error}"
             ))
         })?;
+    if meta.dev().to_string() != location.device || meta.ino().to_string() != location.inode {
+        return Err(stale(
+            "is another folder than the one that the location names",
+        ));
+    }
     let format = git.object_format().name();
     if git.worktree() != root
         || crate::storage::to_hex(git.common_dir().as_os_str().as_bytes())
@@ -851,11 +856,71 @@ fn check_location(
     Ok(())
 }
 
+/// Name the registry entry whose Git repository a folder is, when the folder is a Git
+/// worktree that holds an anchor commit of an entry, and the command that makes it a
+/// location of that entry.
+/// # Arguments
+/// * `entries` - The registry entries.
+/// * `folder` - The folder.
+/// # Returns
+/// The words that start with `; `, or the empty text.
+fn unlocated(entries: &[SourceEntry], folder: &Path) -> String {
+    let Ok(git) =
+        crate::git_reader::GitRepository::open(folder, crate::git_reader::Limits::STANDARD)
+    else {
+        return String::new();
+    };
+    entries
+        .iter()
+        .filter(|entry| entry.backend == "git")
+        .find(|entry| crate::vcs_source::holds_anchor(&git, entry))
+        .map_or_else(String::new, |entry| {
+            format!(
+                "; it is a worktree of the registry entry {} ({}), and gos v source locate {} --path {} adds it as a location, or with --replace LOCATION_ID writes it into a location that moved",
+                entry.registry_id,
+                entry.label,
+                entry.registry_id,
+                git.worktree().display()
+            )
+        })
+}
+
+/// Find a Git worktree of an entry between PATH and a root, the root left out.
+///
+/// Such a worktree is no location, so the source of the root does not hold PATH.
+/// # Arguments
+/// * `entries` - The registry entries.
+/// * `path` - The canonical PATH.
+/// * `top` - The root of the location or of the working copy.
+/// # Returns
+/// The refusal that names the worktree and its entry, if one is found.
+fn nested_worktree(entries: &[SourceEntry], path: &Path, top: &Path) -> Option<IssueFailure> {
+    let mut folder = Some(path);
+    while let Some(here) = folder
+        && here != top
+        && here.starts_with(top)
+    {
+        if std::fs::symlink_metadata(here.join(".git")).is_ok() {
+            let hint = unlocated(entries, here);
+            if !hint.is_empty() {
+                return Some(refused(format!(
+                    "{} is in the Git worktree at {}, which is no location{hint}",
+                    path.display(),
+                    here.display()
+                )));
+            }
+        }
+        folder = here.parent();
+    }
+    None
+}
+
 /// Find the source of PATH.
 ///
 /// A registered Git worktree whose root holds PATH is the source, the deepest one when
 /// several do. Otherwise the working copy of the command is the source when its root holds
-/// PATH and no `.git` is at that root.
+/// PATH and no `.git` is at that root. A Git worktree of an entry between PATH and that root
+/// is no location, so it is refused.
 /// # Arguments
 /// * `entries` - The registry entries.
 /// * `checkout` - The checkout ID of the working copy.
@@ -901,6 +966,9 @@ fn find_source(
         }
     }
     if let Some((entry, location, root)) = best {
+        if let Some(refusal) = nested_worktree(entries, &path, &root) {
+            return Err(refusal);
+        }
         check_location(entry, &root, location)?;
         return Ok(Found {
             source: ChangeSource::Git {
@@ -914,17 +982,29 @@ fn find_source(
     }
     if !path.starts_with(working) {
         return Err(refused(format!(
-            "no source holds {}: it is in no registered Git worktree and not in the working copy at {}",
+            "no source holds {}: it is in no registered Git worktree and not in the working copy at {}{}",
             path.display(),
-            working.display()
+            working.display(),
+            unlocated(entries, &path)
         )));
     }
     if std::fs::symlink_metadata(working.join(".git")).is_ok() {
-        return Err(refused(format!(
-            "the working copy at {} holds .git, so its source is that Git repository; register it with gos v source add --backend git --path {} --label NAME",
-            working.display(),
-            working.display()
-        )));
+        let hint = unlocated(entries, working);
+        return Err(refused(if hint.is_empty() {
+            format!(
+                "the working copy at {} holds .git, so its source is that Git repository; register it with gos v source add --backend git --path {} --label NAME",
+                working.display(),
+                working.display()
+            )
+        } else {
+            format!(
+                "the working copy at {} holds .git, so its source is that Git repository, which is no location{hint}",
+                working.display()
+            )
+        }));
+    }
+    if let Some(refusal) = nested_worktree(entries, &path, working) {
+        return Err(refusal);
     }
     Ok(Found {
         source: ChangeSource::Native {
@@ -2091,7 +2171,14 @@ async fn hooks(
     let limits = crate::vcs_open::limits();
     let entries = owner.source_entries(limits).await.map_err(failure_of)?;
     let found = find_source(&entries, &view.checkout_id, &view.registered_root, path)?;
-    let Some(root) = &found.root else {
+    let (
+        Some(root),
+        ChangeSource::Git {
+            registry_id,
+            location_id,
+        },
+    ) = (&found.root, &found.source)
+    else {
         return Err(refused(format!(
             "{} is in no registered Git worktree, so it has no Git hook; register the worktree with gos v source add --backend git --path PATH",
             found.path.display()
@@ -2126,8 +2213,30 @@ async fn hooks(
             path.display()
         ),
     };
+    // The hook file serves every worktree of the common Git directory, so each other
+    // location of the entry runs it too, and binds only where a working copy holds it.
+    let mut notes = String::new();
+    let others = entries
+        .iter()
+        .filter(|entry| entry.registry_id == *registry_id)
+        .flat_map(|entry| entry.locations.iter())
+        .filter(|location| location.location_id != *location_id)
+        .filter_map(|location| Some((location, location.root_path()?)));
+    for (other, root) in others {
+        if !matches!(
+            working_copy(&mut owner, &repository, &root).await,
+            Ok(Some(_))
+        ) {
+            notes.push_str(&format!(
+                "note: the hook also runs in the worktree {} of the location {}, where no working copy of this repository is, so its bind --head fails there; gos v open --root {} opens one\n",
+                root.display(),
+                other.location_id,
+                root.display()
+            ));
+        }
+    }
     Ok(format!(
-        "{first}{}",
+        "{first}{notes}{}",
         crate::vcs_source::exclude_lines(&patterns)
     ))
 }
