@@ -541,6 +541,20 @@ Gossil and the working files that the compartments claim. Do not add them to `.g
 commits. The entry is private, so a stock clone does not get it. The
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
+A location of an entry is a folder of this machine that holds a worktree of its Git
+repository. `source add` writes the first location, and a linked worktree from `git worktree add` gets a
+location of its own:
+
+```sh
+gos v source locate REG_ID --path ../hello-two
+gos v source forget REG_ID --path ../hello-two
+```
+
+`locate` refuses a worktree of another Git repository before any write. Each location has its own
+current change, and each `gos v change` command takes the location of the current folder. `forget`
+keeps the entry and every record. Locations are local to this machine, so no clone gets them. The
+[command reference](cli.md#add-or-forget-a-location-of-an-entry) gives the options and the refusals.
+
 `gos v change start` then names the change of a task with the repository as its source, as the
 [command reference](cli.md#start-the-change-of-a-task) says. When the work is committed to Git,
 `gos v change bind --commit OID` binds the commit to the change, as the

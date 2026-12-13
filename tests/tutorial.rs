@@ -81,6 +81,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v user default",
         "gos v source add ",
         "gos v source list",
+        "gos v source locate ",
+        "gos v source forget ",
         "gos v compartment new ",
         "gos v compartment edit ",
         "gos v compartment list",

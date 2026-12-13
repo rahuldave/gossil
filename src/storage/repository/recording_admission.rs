@@ -1002,6 +1002,14 @@ impl WriteTransaction<'_> {
             // The current change of a Git location or of a working copy, whose location
             // is `checkout:` and the checkout ID.
             ("g_current_change", super::change_start::CURRENT_CHANGE_RULE),
+            // The local rows of the source registry, which `source add`, `source locate`
+            // and `source forget` write: a location of a declared Git entry, and the
+            // default location of an entry.
+            ("g_git_checkout", super::change_store::GIT_CHECKOUT_RULE),
+            (
+                "g_source_location",
+                super::change_store::SOURCE_LOCATION_RULE,
+            ),
             ("g_code_link", "SELECT EXISTS(SELECT 1 FROM g_code_link)"),
             (
                 "g_command_audit",

@@ -849,7 +849,8 @@ mod vcs_purge;
 mod vcs_recording;
 /// Drop edits with `revert`, and take a revert or an update back with `undo` and `redo`.
 mod vcs_revert;
-/// Register Git repositories in the source registry with `source add` and list them with `source list`.
+/// Register Git repositories in the source registry with `source add`, add and forget their locations
+/// with `source locate` and `source forget`, and list them with `source list`.
 mod vcs_source;
 /// Add, cancel, list and find the tags of check-ins, for `gos v tag`.
 mod vcs_tag;

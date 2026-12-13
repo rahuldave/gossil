@@ -54,6 +54,7 @@ writes the file again. The command first resolves each symbolic link in the path
 | `init` | The file name of the new repository |
 | `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
 | `source add` | From the locator, or from a `--repository` that agrees with it; the checkout must have a project |
+| `source locate`, `source forget` | From the locator, or from a `--repository` that agrees with it |
 | `source list` | `--repository`, or the repository that the locator names; it needs no checkout |
 
 Each `--path` of `add`, `rm`, `revert`, `cat` and `diff` is relative to the
@@ -3496,6 +3497,8 @@ are outside this qualification.
 
 ```sh
 gos v source add --backend git --path PATH [--label TEXT] [--repository REPO]
+gos v source locate REG_ID --path PATH [--default] [--replace LOCATION_ID] [--repository REPO]
+gos v source forget REG_ID --path PATH [--repository REPO]
 gos v source list [--repository REPO]
 ```
 
@@ -3545,12 +3548,17 @@ does. It refuses a row that differs, with status 74. It does not check the attac
 `g_change_record` row of an entry, which only `gos v verify` checks.
 
 `source list` then prints one line for each Git entry. A compartment of `gos v compartment new` is
-also an entry of the registry, and [`gos v compartment list`](#make-a-compartment) lists it. The fields are the registry ID, the label, the
-backend, the object format and the root of each location, with a tab between each two:
+also an entry of the registry, and [`gos v compartment list`](#make-a-compartment) lists it. The fields
+are the registry ID, the label, the backend and the object format, with a tab between each two.
+
+Below the line of the entry, `source list` prints one line for each location of the entry, in the order
+of the bytes of the roots. Each line starts with two spaces. Its fields are the location ID, the root, `default` for the default location or
+`-`, and the key of the current change of the location or `-`:
 
 ```text
 $ gos v source list
-pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello
+pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1
+  wqlrmzmtpxnkxvwsnrnqyuoklyqpztlo	/home/me/demo/hello	default	-
 ```
 
 `source add` refuses these, and writes nothing:
@@ -3560,11 +3568,78 @@ pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	/home/me/demo/hello
 | 64 | A usage error, such as a missing `--path`. A root folder whose name is not UTF-8, with no `--label`. A label or a root that holds a control character, such as a tab or a newline, which would break the lines of `source list`. The label `main` or `issues`, in any letter case, which are the fixed names of the compartments of the repository and of its tasks, whether `--label` gives it or the root folder has that name. |
 | 69 | A backend other than `git`. A Git repository that the reader does not support: a shallow clone, a bare repository, the reftable format, an extension or a format of an unknown kind, a worktree of another repository, or an object that a partial clone lacks. |
 | 74 | A path that does not exist or is not a folder, or another failure to read or write. |
-| 78 | A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run `gos i init`. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone or a worktree of the same Git repository, and this build registers one location for each entry. A label that an entry already has, because a label names one compartment. The message names the entry. |
+| 78 | A folder that is not a Git worktree, or a repository with no commit. A checkout with no project, with a message to run `gos i init`. A root that an entry already holds, or an anchor commit that an entry already holds, because the path is then a clone or a worktree of the same Git repository. The message names the entry and the `gos v source locate` that adds the path as a location of it. A label that an entry already has, because a label names one compartment. |
 
 The reader follows the limits of the [Git reader](git-reader.md). It walks at most 1,000,000 commits
 to find the anchor commits. A longer history, a file over a limit and a Git file that does not parse
 also give status 78.
+
+### Add or forget a location of an entry
+
+A location is a folder on this machine that holds a worktree of the Git repository of an entry. One
+entry can have several locations, for example the main worktree and a linked worktree from
+`git worktree add`. All locations of one entry must share one common Git directory, so they are
+worktrees of one clone. Each location has its own location ID, 32 letters from `k` to `z`, and its own
+current change.
+
+`source locate REG_ID --path PATH` adds the worktree at `PATH` as a location of the entry `REG_ID`.
+It opens the worktree as `source add` does, and reads Git only. It writes the location only when the
+worktree holds an anchor commit of the entry. So it refuses a worktree of another Git repository before
+any write. `PATH` must be the root of the worktree, the folder that holds `.git`.
+
+- **--default** also makes the location the default location of the entry, the row of
+  `g_git_checkout`. Without it, `locate` keeps the default as it is. The root of a default location
+  must be UTF-8.
+- **--replace LOCATION_ID** writes the new root, common Git directory, device and inode into that
+  location, after a move of the folder. The location keeps its ID and its current change. When the
+  default named the old root, it names the new root.
+- A second `locate` of the same root with the same facts writes nothing, and says so.
+
+```text
+$ gos v source locate pmmuppwmrxkptkovqlpuzpmnonkntxuo --path ../hello-two
+added the location znslxmtuqrvkopwyuntkzqrmlxsvnowq at /home/me/demo/hello-two to the registry entry pmmuppwmrxkptkovqlpuzpmnonkntxuo (hello)
+```
+
+When the post-commit hook of Gossil is in the common Git directory and no working copy of the
+repository holds the new root, `locate` prints a note. The hook then runs in the new worktree, and its
+`gos v change bind --head` fails there until `gos v open` makes a working copy at that root.
+
+`source forget REG_ID --path PATH` removes the location of the entry whose root is `PATH`. It matches
+`PATH` by its absolute form with each `.` and `..` folded, and by its canonical form, so a folder that
+is gone still matches. When the two forms name two locations, as a symbolic link can, `forget` refuses
+and lists them. It reads no Git object or ref.
+
+`forget` removes the current change of the location. It also removes the default when the default names
+that root. It keeps the entry, every change and every record. A forget of the last location is allowed,
+and the entry then has no location on this machine until a `locate`. Forget never makes another location the default.
+
+`forget` prints what it removed. When the post-commit hook of Gossil is in the common Git directory,
+`forget` says that the hook stays, because Gossil removes nothing from Git. A `git commit` in the
+forgotten worktree still runs the hook, and its bind then fails with a message and leaves the commit
+unbound.
+
+`locate` and `forget` refuse these, and write nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error, such as a missing `--path`, or a `REG_ID` that is not 32 letters from `k` to `z`. |
+| 69 | A Git repository that the reader does not support, as for `source add`. A shallow clone is named as such. |
+| 74 | A path that does not exist or is not a folder, or another failure to read or write. |
+| 78 | A `REG_ID` that names no Git entry. A worktree with no anchor commit of the entry; the message names the entry of the worktree when there is one. A root that a location of another entry holds. A `--replace` of a location ID that the entry lacks, or onto a root that another location holds. The same root with other facts and no `--replace`. A common Git directory other than the one that the other locations hold, which means another clone. A root that is not UTF-8 with `--default`. For `forget`, a `PATH` that is no location of the entry; the message lists the locations. |
+
+### Locations in clones and backups
+
+A location holds paths of this machine, so it is private and local. No artifact holds it, so no clone,
+push or pull carries it, and `just record-oracle` checks that neither clone form holds a root. A
+backup holds the rows of the locations, and a restore brings back the rows of the backup. After a
+restore, `gos v source list` shows the locations of the backup. Each command that uses a location refuses
+it when its folder has moved since then. The message names the `gos v source locate --replace`
+that fixes it.
+
+`gos v verify` and each write admit a location only when it names a Git entry that holds the same common
+Git directory in each of its locations. They admit a default only when a location holds its root. They
+refuse a location of no entry, two locations of one root and a current change with no location, with
+status 74.
 
 Stock Fossil sees the entry as private artifacts. They are a ticket, the payload of the declaration
 and an attachment that carries it. A clone and a push carry none of them. `fossil rebuild`
@@ -3952,6 +4027,15 @@ a prefix of it that names one task, as in `gos i task show`. PATH is the current
 source of PATH is the registered Git worktree whose root holds PATH, the deepest one when several do.
 Otherwise it is the working copy of the current folder, when its root holds PATH and no `.git`.
 
+So in a working copy at a second worktree of one Git repository, the command takes the location of that
+worktree. It needs `--path` only to name another location. No `change` command can run in a worktree that
+no working copy holds, as for each other command that needs a working copy.
+
+The command refuses a Git worktree of an entry that is no location, when it lies in the folder of a
+location or of the working copy. The message names the `gos v source locate` that adds it. Each location
+has its own current change. The change of a task is still one change for the entry, so two locations
+that start one task share it.
+
 The location of a Git source is the registered worktree, and the location of the native history is the
 working copy. In one transaction, the command then does one of these:
 
@@ -4001,7 +4085,7 @@ points: none yet
 ```
 
 `start` and `show task:ID` check the worktree of a Git source before they use it. Its root must
-keep the device and inode that `source add` read. It must open as a Git worktree, and keep its common Git directory and the object format
+keep the device and inode that its location holds, as `source add` or `source locate` wrote them. It must open as a Git worktree, and keep its common Git directory and the object format
 of the entry. It must also hold one anchor commit of the entry.
 
 Stock Fossil sees a change as private artifacts. They are a ticket and two attachments with their
@@ -4015,7 +4099,7 @@ replay. `just tutorial-fossil` checks a change with the pinned Fossil.
 | ------ | ---- |
 | 64 | A usage error, such as a missing `task:ID`, or a task or a change that is not letters from `k` to `z`. |
 | 74 | A PATH that does not exist, or another failure to read or write. |
-| 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that `source add` read. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
+| 78 | A task ID that names no task, or two or more. A PATH that no registered Git worktree and no working copy holds. A working copy whose root holds `.git` with no registered Git worktree, with a message to run `gos v source add`. A Git worktree that is no longer the folder that its location names. A Git worktree of an entry that is no location, between PATH and the root of its source. A change key that names no change, or two or more. A task with no live change for the source, or with two or more. |
 
 ## Describe a change
 
@@ -4181,7 +4265,7 @@ Fossil, after a rebuild, in both clone forms and after a push.
 | ------ | ---- |
 | 64 | A usage error. Neither `--commit` nor `--head`, or both. An OID that is not 40 or 64 hex digits, or a prefix of an ID. An OID whose length differs from that of the IDs of the Git repository. A CHANGE that is not letters from `k` to `z`. |
 | 74 | A PATH that does not exist, a Git repository that cannot be read, or another failure to read or write. |
-| 78 | A PATH that no registered Git worktree holds, or that is in a working copy and no Git worktree. A Git worktree that is no longer the folder that `source add` read. An OID that names no object of the Git repository, or an object that is not a commit. No current change and no CHANGE. A CHANGE that names no change, or two or more. A change of another source. A `.gossil` folder at or above PATH that the admission of a command run there refuses. |
+| 78 | A PATH that no registered Git worktree holds, or that is in a working copy and no Git worktree. A Git worktree that is no longer the folder that its location names. A Git worktree of an entry that is no location, between PATH and the root of its source. An OID that names no object of the Git repository, or an object that is not a commit. No current change and no CHANGE. A CHANGE that names no change, or two or more. A change of another source. A `.gossil` folder at or above PATH that the admission of a command run there refuses. |
 
 ## Bind HEAD after a snapshot of the compartments
 
@@ -4309,6 +4393,8 @@ install has these rules:
 - It refuses when `core.hooksPath` is set at any level of the configuration, or when a configuration
   file has an include that may set it. Git then runs the hooks of another folder, so the install prints
   the hook for you to place there.
+- It prints a note for each other location of the entry that no working copy of the repository holds.
+  The hook runs in that worktree too, and its bind fails there.
 
 After the write, the install prints the lines that you add to `.git/info/exclude`, as `gos v source
 add` does. Gossil never writes them.

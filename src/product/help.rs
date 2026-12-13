@@ -176,7 +176,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["source"],
         usage: crate::vcs_source::USAGE,
-        summary: "Register a Git repository in the source registry, or list the registered repositories",
+        summary: "Register a Git repository in the source registry, add or replace a location of an entry with locate, forget a location with forget, or list the entries with each location, its default mark and its current change",
         own_help: false,
     },
     VcsCommand {

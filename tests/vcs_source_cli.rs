@@ -216,12 +216,27 @@ fn src_t01_two_repositories_get_their_own_ids() {
     let second = second.lines().next().unwrap().to_owned();
     assert!(is_id(&first) && is_id(&second) && first != second);
     let list = gos(&home, &["v", "source", "list"]);
+    // Each entry line is followed by the line of its one location: its ID, its root, the
+    // default mark and no current change.
     let mut expected = vec![
-        format!("{first}\troot\tgit\tsha1\t{}", home.join("root").display()),
-        format!("{second}\tsecond <one>\tgit\tsha1\t{}", other.display()),
+        (
+            format!("{first}\troot\tgit\tsha1"),
+            format!("\t{}\tdefault\t-", home.join("root").display()),
+        ),
+        (
+            format!("{second}\tsecond <one>\tgit\tsha1"),
+            format!("\t{}\tdefault\t-", other.display()),
+        ),
     ];
     expected.sort();
-    assert_eq!(list.lines().collect::<Vec<_>>(), expected);
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines.len(), 4, "{list}");
+    for (pair, (entry, location)) in lines.chunks(2).zip(&expected) {
+        assert_eq!(pair[0], entry);
+        let (id, rest) = pair[1].trim_start_matches("  ").split_at(32);
+        assert!(pair[1].starts_with("  ") && is_id(id), "{list}");
+        assert_eq!(rest, location);
+    }
     // `--repository` lists from outside any checkout, and verify passes.
     let repo = home.join("repo");
     let outside = gos_in(
@@ -349,7 +364,7 @@ fn an_entry_that_shares_an_anchor_or_a_root_is_refused() {
     for (path, reason) in [
         (
             "../clone",
-            "is a clone or a worktree of the same Git repository; this build registers one location for each entry",
+            "is a clone or a worktree of the same Git repository; gos v source locate",
         ),
         (".", "location"),
     ] {
@@ -736,6 +751,38 @@ fn stock_fossil_reads_a_source_entry() {
     let id = added.lines().next().unwrap().to_owned();
     let repo = home.join("repo");
     let repo_arg = repo.to_str().unwrap();
+    // A linked worktree of the same Git repository gets a second location, and the default.
+    let listed = gos(&home, &["v", "source", "list"]);
+    let first_root = listed
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("  ")
+                .map(|line| line.split('\t').nth(1).unwrap().to_owned())
+        })
+        .unwrap();
+    let linked = home.join("zqwtreexv");
+    git(
+        &home,
+        Path::new(&first_root),
+        &["worktree", "add", "-q", linked.to_str().unwrap()],
+    );
+    gos(
+        &home,
+        &[
+            "v",
+            "source",
+            "locate",
+            &id,
+            "--path",
+            linked.to_str().unwrap(),
+            "--default",
+        ],
+    );
+    let roots = [first_root.clone(), linked.to_str().unwrap().to_owned()];
+    let hexes: Vec<String> = roots
+        .iter()
+        .map(|root| root.bytes().map(|byte| format!("{byte:02x}")).collect())
+        .collect();
     let facts = fossil_rows(
         &home,
         &repo,
@@ -795,7 +842,20 @@ fn stock_fossil_reads_a_source_entry() {
         let clone = home.join(name);
         fossil_ok(&home, &home, &["clone", source, clone.to_str().unwrap()]);
         let bytes = std::fs::read(&clone).unwrap();
-        for secret in [k.as_str(), payload, carrier, entity, id.as_str(), label] {
+        // A clone names the SQLite file that it came from, so the folder of the fixture,
+        // which holds the first root, is in it. The root of the linked worktree is not, and
+        // neither is the hex of a root.
+        for secret in [
+            k.as_str(),
+            payload,
+            carrier,
+            entity,
+            id.as_str(),
+            label,
+            "zqwtreexv",
+            hexes[0].as_str(),
+            hexes[1].as_str(),
+        ] {
             assert!(
                 !bytes
                     .windows(secret.len())
@@ -910,9 +970,12 @@ fn a_sha256_repository_is_registered_with_its_format() {
         ],
     );
     let id = added.lines().next().unwrap();
-    assert_eq!(
-        gos(&home, &["v", "source", "list"]),
-        format!("{id}\tsha\tgit\tsha256\t{}\n", sha.display())
+    let list = gos(&home, &["v", "source", "list"]);
+    let (entry, location) = list.split_once('\n').unwrap();
+    assert_eq!(entry, format!("{id}\tsha\tgit\tsha256"));
+    assert!(
+        location.ends_with(&format!("\t{}\tdefault\t-\n", sha.display())),
+        "{list}"
     );
     let repo = home.join("repo");
     let verified = gos(
@@ -1054,7 +1117,14 @@ fn list_refuses_a_hand_edited_row() {
         let before = std::fs::read(&repo).unwrap();
         let (status, stderr) = refused(&home, &["v", "source", "list"]);
         assert_eq!(status, Some(74), "{case}: {stderr}");
-        assert!(stderr.contains(words), "{case}: {stderr}");
+        // The guards of the location tables, which each command runs at open, may refuse
+        // the row first.
+        assert!(
+            stderr.contains(words)
+                || stderr.contains("unsupported nonempty table: g_source_location")
+                || stderr.contains("unsupported nonempty table: g_git_checkout"),
+            "{case}: {stderr}"
+        );
         let (status, stderr) = refused(
             &home,
             &["v", "verify", "--repository", repo.to_str().unwrap()],
@@ -1062,7 +1132,10 @@ fn list_refuses_a_hand_edited_row() {
         assert_ne!(status, Some(0), "{case}: verify passed");
         // The full proof checks the foreign keys first, so it may refuse an owner there.
         assert!(
-            stderr.contains(words) || stderr.contains("foreign key integrity failure"),
+            stderr.contains(words)
+                || stderr.contains("foreign key integrity failure")
+                || stderr.contains("unsupported nonempty table: g_source_location")
+                || stderr.contains("unsupported nonempty table: g_git_checkout"),
             "{case}: verify: {stderr}"
         );
         assert_eq!(std::fs::read(&repo).unwrap(), before, "{case}");
@@ -1183,7 +1256,7 @@ fn a_folder_name_that_is_not_utf8_needs_a_label() {
         String::from_utf8_lossy(&output.stderr)
     );
     let list = gos(&home, &["v", "source", "list"]);
-    assert!(list.contains("\todd\tgit\tsha1\t"), "{list}");
+    assert!(list.contains("\todd\tgit\tsha1\n"), "{list}");
     // The root is not UTF-8, so the entry has a location and no default location.
     let repo = home.join("repo");
     assert_eq!(
@@ -1464,7 +1537,7 @@ fn a_closed_stdout_exits_74() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(74), "{stderr}");
     assert!(stderr.starts_with("gossil: stdout failed: "), "{stderr}");
-    assert!(gos(&home, &["v", "source", "list"]).contains("\troot\tgit\tsha1\t"));
+    assert!(gos(&home, &["v", "source", "list"]).contains("\troot\tgit\tsha1\n"));
 }
 
 /// Add waits for the write lock that another connection holds, tries a second time

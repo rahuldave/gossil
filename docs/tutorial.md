@@ -1060,7 +1060,8 @@ $ printf '.gossil/\n.agents/*\n.claude/*\n.jlog/*\n.agent/*\n' >> .git/info/excl
 $ git status --short
 ?? agent-notes/
 $ gos v source list
-wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	~/demo/hello
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+  qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-
 ```
 
 Git no longer sees the files of Gossil and of the agents. It still sees `agent-notes/`, a plain folder of
@@ -1070,6 +1071,26 @@ of the traces and to the task of the work. The [command reference](cli.md#regist
 
 Git holds the code here. So from now on, `gos v add` takes only the working files of the compartments in
 this working copy, and `gos v commit` records only them.
+
+A second worktree of the same Git repository, from `git worktree add`, gets its own location in the
+entry. `gos v source locate` adds it after it checks that the worktree holds the first commit of the
+entry, and `gos v source forget` removes it again. The entry and its records stay:
+
+```text
+$ git worktree add -q ../hello-two
+$ gos v source locate wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
+added the location vtlqmoznyrkswuxpnlmqtzorkvywulsp at ~/demo/hello-two to the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello)
+$ gos v source list
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+  qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-
+  vtlqmoznyrkswuxpnlmqtzorkvywulsp	~/demo/hello-two	-	-
+$ gos v source forget wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
+forgot the location vtlqmoznyrkswuxpnlmqtzorkvywulsp at ~/demo/hello-two of the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello); the entry and its records stay
+$ git worktree remove ../hello-two
+```
+
+Each location has its own current change, and a `gos v change` command takes the location of the current
+folder. The [command reference](cli.md#add-or-forget-a-location-of-an-entry) gives the rules.
 
 ## Make another compartment
 

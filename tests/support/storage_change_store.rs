@@ -842,7 +842,9 @@ async fn verify_refuses_each_changed_record_row() {
         ("the change record key", "UPDATE g_change_record SET change_key='other'".to_owned(), DIFFERS),
         ("a second change record", format!("INSERT INTO g_change_record SELECT scope_key,payload_hash,record_kind,'{OTHER_K}',carrier_hash,change_key,status,diagnostic FROM g_change_record"), DIFFERS),
         ("the compartment name", "UPDATE g_compartment SET name='other' WHERE declaration_payload IS NOT NULL".to_owned(), "stored compartment rows differ"),
-        ("no compartment row", "DELETE FROM g_compartment WHERE declaration_payload IS NOT NULL".to_owned(), "stored compartment rows differ"),
+        // The location of the entry then names no declared entry, which each command refuses
+        // first.
+        ("no compartment row", "DELETE FROM g_compartment WHERE declaration_payload IS NOT NULL".to_owned(), "g_source_location"),
         ("the artifact title", "UPDATE g_gest_artifacts SET title='other'".to_owned(), "differ"),
         ("no artifact row", "DELETE FROM g_gest_artifacts".to_owned(), "differ"),
         ("a public carrier", "DELETE FROM private WHERE rid=(SELECT attachid FROM attachment)".to_owned(), "Do not push this file"),
@@ -851,7 +853,9 @@ async fn verify_refuses_each_changed_record_row() {
         ("a purged payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which no artifact holds"),
         ("a carrier on a project ticket", format!("UPDATE attachment SET target='{PROJECT_K}'"), attachment),
         ("no carrier", "DELETE FROM event WHERE objid=(SELECT attachid FROM attachment);DELETE FROM g_change_record;DELETE FROM attachment".to_owned(), "names a declaration that no carrier"),
-        ("a relative root", format!("UPDATE g_source_location SET root_path_hex='{}'", to_hex(b"src")), "g_source_location"),
+        // The default then names no root, which each command refuses first.
+        ("a relative root", format!("UPDATE g_source_location SET root_path_hex='{}'", to_hex(b"src")), "g_git_checkout"),
+        ("a relative root, no default", format!("DELETE FROM g_git_checkout;UPDATE g_source_location SET root_path_hex='{}'", to_hex(b"src")), "a row of g_source_location names no location"),
         ("a second common folder", format!("INSERT INTO g_source_location SELECT owner_id,'{}',registry_id,'{}','{}',device,inode FROM g_source_location", "y".repeat(32), to_hex(b"/other"), to_hex(b"/other/.git")), "g_source_location"),
         ("a default of another path", "UPDATE g_git_checkout SET path='/other'".to_owned(), "g_git_checkout"),
     ];
@@ -1043,7 +1047,7 @@ async fn verify_refuses_each_broken_carrier() {
         (
             "a default path that is not text",
             "UPDATE g_git_checkout SET path=CAST(path AS BLOB)".to_owned(),
-            "a row of g_git_checkout names no location",
+            "g_git_checkout",
         ),
         (
             "an attachment below the first page",
@@ -2186,4 +2190,95 @@ async fn the_replay_refuses_a_description_change_that_gossil_does_not_write() {
     .unwrap();
     assert_eq!(plain.artifact().unwrap().title, "Parse");
     tx.rollback().await.unwrap();
+}
+
+/// Ask for a location with no default.
+fn locate_request(location: &SourceLocation, replace: bool) -> crate::storage::SourceLocate<'_> {
+    crate::storage::SourceLocate {
+        location,
+        replace,
+        default: None,
+    }
+}
+
+/// The write of a location checks again in its transaction what the command line checked,
+/// so a row that changed since the read is refused, and a move to a root that is not UTF-8
+/// clears the default that named the old root.
+#[tokio::test]
+async fn locate_and_forget_check_again_in_the_transaction() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    add(&mut owner, K, "m", ANCHOR).await.unwrap();
+    let entry = "m".repeat(32);
+    let held = "m".repeat(32);
+    let at = |root: &[u8], id: &str| SourceLocation {
+        location_id: id.to_owned(),
+        registry_id: entry.clone(),
+        root_path_hex: to_hex(root),
+        common_dir_hex: to_hex(b"/src/m/.git"),
+        device: "53".into(),
+        inode: "1234".into(),
+    };
+
+    // A replace of a location that the entry lacks.
+    let row = at(b"/src/n", &"n".repeat(32));
+    let refused = owner
+        .locate_source(locate_request(&row, true), limits().admission)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("has no location"), "{refused}");
+    // A second location, then a replace of the first onto the root of the second.
+    let second = at(b"/src/n", &"n".repeat(32));
+    owner
+        .locate_source(locate_request(&second, false), limits().admission)
+        .await
+        .unwrap();
+    let onto = at(b"/src/n", &held);
+    let refused = owner
+        .locate_source(locate_request(&onto, true), limits().admission)
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("another location already holds"),
+        "{refused}"
+    );
+    // A new location at a held root with other facts.
+    let other = SourceLocation {
+        inode: "99".into(),
+        ..at(b"/src/n", &"o".repeat(32))
+    };
+    let refused = owner
+        .locate_source(locate_request(&other, false), limits().admission)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("already holds that root"),
+        "{refused}"
+    );
+    // A replace with the same facts writes nothing.
+    let same = at(b"/src/m", &held);
+    let done = owner
+        .locate_source(locate_request(&same, true), limits().admission)
+        .await
+        .unwrap();
+    assert!(!done.written);
+    // A replace of the default onto a root that is not UTF-8 clears the default.
+    let odd = at(b"/src/\xff", &held);
+    let done = owner
+        .locate_source(locate_request(&odd, true), limits().admission)
+        .await
+        .unwrap();
+    assert_eq!(done.default_moved, Some(false));
+    let entries = owner.source_entries(limits().admission).await.unwrap();
+    let mine = entries.iter().find(|e| e.registry_id == entry).unwrap();
+    assert_eq!(mine.default_path, None);
+    owner.verify(limits().admission).await.unwrap();
+    // A forget of a location that the entry lacks.
+    let refused = owner
+        .forget_location(&entry, &"p".repeat(32), limits().admission)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("has no location"), "{refused}");
 }

@@ -46,8 +46,9 @@ enum Kind {
 
 /// One command of the sweep.
 struct Case {
-    /// The arguments after `gos`, with `{repo}`, `{home}`, `{task}`, `{source}` and
-    /// `{commit}`, the Git commit at the head of `source`, to fill in.
+    /// The arguments after `gos`, with `{repo}`, `{home}`, `{task}`, `{source}`,
+    /// `{commit}`, the Git commit at the head of `source`, and `{entry}`, the registry ID of
+    /// the entry of `source`, to fill in.
     args: &'static [&'static str],
     /// The folder under the fixture home to run in.
     dir: &'static str,
@@ -200,6 +201,26 @@ const CASES: &[Case] = &[
         Kind::Write,
     ),
     case(&["v", "source", "list"], Kind::Read),
+    case(
+        &[
+            "v",
+            "source",
+            "locate",
+            "{entry}",
+            "--path",
+            "{source}",
+            "--default",
+        ],
+        Kind::Write,
+    ),
+    case(
+        &["v", "source", "forget", "{entry}", "--path", "{source}"],
+        Kind::Write,
+    ),
+    case(
+        &["v", "source", "locate", "{entry}", "--path", "{source}"],
+        Kind::Write,
+    ),
     case(
         &["v", "compartment", "new", "sweep", "--path", "sweep/*"],
         Kind::Write,
@@ -615,6 +636,14 @@ impl Fixture {
             .output()
             .unwrap();
         let commit = String::from_utf8(commit.stdout).unwrap();
+        // The registry ID of the entry of `source`, the first field of `source list`.
+        let entry = if case.args.contains(&"{entry}") {
+            let list = ok(self.gos("root", &["v", "source", "list"]));
+            let list = String::from_utf8(list.stdout).unwrap();
+            list.split('\t').next().unwrap().to_owned()
+        } else {
+            String::new()
+        };
         let args: Vec<String> = case
             .args
             .iter()
@@ -624,6 +653,7 @@ impl Fixture {
                     .replace("{task}", &self.task)
                     .replace("{source}", source.to_str().unwrap())
                     .replace("{commit}", commit.trim())
+                    .replace("{entry}", &entry)
             })
             .collect();
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
