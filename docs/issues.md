@@ -69,7 +69,10 @@ $ gos i init
   root  ~/demo/work
 ```
 
-The short ID `szxwzssq` is the first 8 letters of the project ID.
+The short ID `szxwzssq` is the first 8 letters of the project ID. `gos i init` also
+makes the private compartment `agent`, which holds the working files of agents. The
+section [Keep the files of agents private](vcs.md#keep-the-files-of-agents-private) of
+the VCS guide explains it.
 
 ## Create tasks
 
@@ -250,16 +253,18 @@ check-in of `gos v init`. The 4 issues are the project and the three tasks.
 
 Stock Fossil reads the same repository file. [Use Gossil with stock Fossil](fossil.md)
 says which stock commands are safe on it. `fossil test-integrity` checks
-every stored artifact. It finds the 3 check-ins and 4 tickets, which are the
-project and the three tasks:
+every stored artifact. It finds the 3 check-ins, 5 tickets and 1 attachment. The
+tickets are the project, the three tasks and the private record of the compartment
+`agent`. The attachment belongs to that record:
 
 ```text
 $ fossil test-integrity --parse -R ~/demo/demo.gossil
-all 9 blobs checked: 0 errors
+all 12 blobs checked: 0 errors
 0 control artifacts failed to parse
-7 total control artifacts
+9 total control artifacts
   3 manifests
-  4 tickets
+  5 tickets
+  1 attachments
 low-level database integrity-check: ok
 ```
 
@@ -273,13 +278,16 @@ $ fossil timeline -R ~/demo/demo.gossil
 12:21:52 [72f1dbc799] *UNPUBLISHED* New ticket [9dfb5cf383] "Check stock Fossil". (user: me)
 12:21:51 [675b687bb4] *UNPUBLISHED* New ticket [e3faa7a638] "Fix the parser". (user: me)
 12:21:50 [55d2174fdd] *UNPUBLISHED* New ticket [09303112e3] "Write the guide". (user: me)
+12:21:50 [fcb1a5df44] *UNPUBLISHED* Add attachment gossil-compartment-4e04f6cbd7b4f05cc691067c961b1a1e366adf8880872623a12b5c90bcd7508c.json to ticket [63b8931dd9] (user: me)
+12:21:50 [0536cde9c6] *UNPUBLISHED* New ticket [63b8931dd9] "agent". (user: me)
 12:21:50 [e2239de3dd] *UNPUBLISHED* New ticket [12f8ca15f2] . (user: me)
 12:21:48 [ea969fa75e] initial empty check-in (user: me tags: trunk)
-+++ no more data (7) +++
++++ no more data (9) +++
 ```
 
 `*UNPUBLISHED*` marks private content. Both check-ins are on the private branch
-`demo`, and each has one parent. The ticket without a title is the project.
+`demo`, and each has one parent. The ticket without a title is the project. The
+ticket `agent` and its attachment are the record of the compartment `agent`.
 
 `fossil ticket show` prints the ticket fields of each task, one row for each
 task and one column for each field. The command below keeps four of the
@@ -297,10 +305,11 @@ e3faa7a638bcd39e3b0cb02489be6026b357236b	"done"	1	"Fix the parser"
 
 Each value is the JSON value that Gest stores, so a text value is in quotes.
 
-A stock `fossil push` to a clone sends no private check-in and no task, because
-both are private. The push also empties the list of artifacts to send. Every `gos`
-command and `gos v verify` still pass after that push, and after a `fossil sync`
-or `fossil pull` that receives nothing. A pull or sync that receives a public artifact
+A stock `fossil push` to a clone sends no private check-in, no task and no record
+of the compartment `agent`, because all of them are private. The push also
+empties the list of artifacts to send. Every `gos` command and `gos v verify`
+still pass after that push, and after a `fossil sync` or `fossil pull` that
+receives nothing. A pull or sync that receives a public artifact
 from the clone is not supported, and `gos v verify` then refuses the repository.
 By default, a commit in a checkout of the clone has the same effect, because Fossil
 autosync pushes the commit back into the Gossil file. Turn off `autosync` in the

@@ -176,6 +176,9 @@ Recipes of the source tree compare each of these with the pinned Fossil:
 - `just branch-oracle` compares private and shared branches, and tags.
 - `just delta-oracle` compares the deltas of one history.
 
+`just oracles` runs these recipes and each other recipe that checks Gossil with the pinned Fossil, except
+`just tutorial-fossil`. It prints the status of each recipe and the seconds that it took.
+
 ## Every stock Fossil command
 
 The test builds a fresh Gossil SQLite file for each case. The SQLite file has a check-in on `trunk`, a private branch

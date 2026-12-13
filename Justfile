@@ -373,6 +373,28 @@ issue-read-oracle:
     [ "$status" -eq 0 ]
     grep -q '^test result: ok\. 1 passed' <<< "$out"
 
+# Run each recipe that checks Gossil with the pinned Fossil reference or a reference gest, except tutorial-fossil, which the release workflow runs, after a failure too, and print the status and the time of each. Exit 1 if one failed, else 5 if one gave not-run; about 14 minutes.
+oracles:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    failed=0
+    skipped=0
+    report=()
+    for recipe in blob-interop gest-ticket-interop catalog-interop issue-ticket-interop issue-demo issue-read-oracle commit-oracle remove-oracle update-oracle purge-oracle checkout-oracle clock-oracle backup-oracle shared-oracle record-oracle add-oracle delta-oracle cat-oracle path-oracle branch-oracle diff-oracle read-lock-oracle; do
+        start=$(date +%s)
+        status=0
+        just --justfile {{ quote(justfile()) }} "$recipe" || status=$?
+        case "$status" in
+            0) verdict=pass ;;
+            5) verdict=not-run; skipped=1 ;;
+            *) verdict="fail ($status)"; failed=1 ;;
+        esac
+        report+=("$recipe: $verdict in $(( $(date +%s) - start )) s")
+    done
+    printf '%s\n' "${report[@]}"
+    if [ "$failed" -ne 0 ]; then exit 1; fi
+    if [ "$skipped" -ne 0 ]; then exit 5; fi
+
 # Respell the Gest ticket creation fixtures from their hand-written cards.
 gest-ticket-reference:
     jlog run python3 tests/fixtures/gest-ticket/generate.py

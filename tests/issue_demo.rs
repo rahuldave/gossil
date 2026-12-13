@@ -567,7 +567,11 @@ fn stock_fossil_reads_the_demo_repository() {
         "{integrity}"
     );
     assert!(integrity.contains("  3 manifests\n"), "{integrity}");
-    assert!(integrity.contains("  4 tickets\n"), "{integrity}");
+    // Five tickets: the project, the three tasks and the registry entry of the
+    // compartment `agent` that `issue init` writes. That entry's carrier is the one
+    // attachment.
+    assert!(integrity.contains("  5 tickets\n"), "{integrity}");
+    assert!(integrity.contains("  1 attachments\n"), "{integrity}");
 
     // The timeline lists each check-in and one `New ticket` line for each task.
     // `*UNPUBLISHED*` marks each private check-in and ticket, and only those.
@@ -677,7 +681,8 @@ fn stock_fossil_reads_the_demo_repository() {
         without_row_id(tickets.clone())
     );
     assert!(rebuilt.contains("  3 manifests\n"), "{rebuilt}");
-    assert!(rebuilt.contains("  4 tickets\n"), "{rebuilt}");
+    assert!(rebuilt.contains("  5 tickets\n"), "{rebuilt}");
+    assert!(rebuilt.contains("  1 attachments\n"), "{rebuilt}");
     lists_the_demo(&run(&["timeline"], &copy));
     let count = |path: &PathBuf| {
         run(
@@ -744,6 +749,10 @@ fn stock_fossil_reads_the_demo_repository() {
     assert!(pushed.contains("Artifacts sent: 0"), "{pushed}");
     assert_eq!(run(&["sql", "SELECT count(*) FROM unsent"], &repo), "0\n");
     assert_eq!(run(&["sql", "SELECT count(*) FROM ticket"], &remote), "0\n");
+    assert_eq!(
+        run(&["sql", "SELECT count(*) FROM attachment"], &remote),
+        "0\n"
+    );
     for hash in &demo.checkins {
         let found = format!("SELECT count(*) FROM blob WHERE uuid='{hash}'");
         assert_eq!(run(&["sql", &found], &remote), "0\n", "{hash}");

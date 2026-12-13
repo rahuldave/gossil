@@ -1087,6 +1087,14 @@ minutes, and writes one
 JSON record of each case to a new folder under `evidence/capacity/`. Exit 1 means
 an unexpected failure. Its small tier runs in `just check`. See `docs/capacity.md`.
 
+Use `just oracles` to run each recipe that checks Gossil with the pinned Fossil or a
+reference `gest`, such as `just issue-demo` and `just shared-oracle`, except
+`just tutorial-fossil`, which the release workflow runs. It runs them all, after a
+failure too, and prints the status and time of each. It takes about 14 minutes. CI
+runs none of these recipes, so run `just oracles` before a release, and after each
+change to what `gos i init` or `gos v` writes. Add each new oracle recipe to its list.
+Exit 1 means a failure, and exit 5 a not-run.
+
 Use `just conformance CONFIG` for one suite and `just conformance-self-test`
 for runner controls. Use generic `just setup` for native reference setup and
 Cargo acquisition. On Linux it builds the pinned real references; on other
@@ -1279,7 +1287,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.78.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.78.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
