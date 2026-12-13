@@ -502,7 +502,7 @@ fn new_describe_and_done_refuse_each_bad_request() {
         (vec!["describe", &key, "-M", "bad.txt"], 64, "not UTF-8"),
         (vec!["new", "--issue", "x"], 69, "not available"),
         (vec!["done", &key, "--version", "x"], 69, "not available"),
-        (vec!["link"], 69, "not available"),
+        (vec!["link"], 64, "change link needs CHANGE"),
     ] {
         let mut full = vec!["v", "change"];
         full.extend(args.iter().copied());

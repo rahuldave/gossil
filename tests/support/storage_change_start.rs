@@ -1350,7 +1350,13 @@ fn the_rules_of_a_point_refuse_each_fault() {
         ("c".repeat(64), Some(facts(50, true, Some(branch.clone())))),
         ("d".repeat(64), Some(facts(50, false, Some(branch.clone())))),
         ("e".repeat(64), Some(facts(50, true, Some("trunk".into())))),
-        ("f".repeat(64), Some(facts(150, true, Some(branch)))),
+        ("f".repeat(64), Some(facts(150, true, Some(branch.clone())))),
+        ("a".repeat(64), Some(facts(60, true, Some(branch)))),
+        ("b".repeat(64), Some(facts(60, false, None))),
+        (
+            "9".repeat(64),
+            Some(facts(150, false, Some("trunk".into()))),
+        ),
         ("0".repeat(64), None),
     ]);
     let natives = std::collections::BTreeSet::from([compartment.clone()]);
@@ -1362,7 +1368,6 @@ fn the_rules_of_a_point_refuse_each_fault() {
             artifacts: vec![(10, creation.clone())],
         },
     )]);
-    let linked = std::collections::BTreeSet::from([task()]);
     let versions = [version.clone()];
     let all = PointFacts {
         declared: true,
@@ -1370,7 +1375,6 @@ fn the_rules_of_a_point_refuse_each_fault() {
         natives: &natives,
         checkins: &checkins,
         tasks: &tasks,
-        linked: &linked,
     };
     check_point(&good, &ticket, &all).unwrap();
     let with = |members: Vec<Member>| ChangePoint {
@@ -1381,14 +1385,27 @@ fn the_rules_of_a_point_refuse_each_fault() {
         project: project.into(),
         state: state.clone(),
     };
+    // A point written by hand may name no version, two check-ins of one compartment, a
+    // check-in of the code and no task (COMP-T01).
+    let code = |hash: &str| Member::Checkin {
+        compartment: HOST.into(),
+        checkin: hash.into(),
+    };
+    for members in [
+        vec![checkin(&"c".repeat(64)), checkin(&"a".repeat(64))],
+        vec![code(&"e".repeat(64))],
+        vec![state_of(&project, &state)],
+        vec![code(&"b".repeat(64))],
+    ] {
+        check_point(&with(members.clone()), &ticket, &all)
+            .unwrap_or_else(|why| panic!("{members:?}: {why}"));
+    }
     let mut shared = state.clone();
     shared.scope = Scope::Shared;
     let mut unknown = state.clone();
     unknown.key = "u".repeat(32);
     let mut other_id = good.clone();
     other_id.change_id.repository_id = "f".repeat(40);
-    let mut inactive = good.clone();
-    inactive.active = false;
     let other_version = RecordRef {
         carrier: "4".repeat(64),
         payload: "5".repeat(64),
@@ -1406,27 +1423,40 @@ fn the_rules_of_a_point_refuse_each_fault() {
     };
     let cases = [
         (other_id, "names another entity"),
-        (inactive, "is withdrawn or replaces a point"),
         (
             base(Member::Version(other_version)),
             "which is no version of the change",
         ),
+        (base(foreign), "neither the code nor a declared native"),
         (
-            with(vec![state_of(&project, &state)]),
-            "has 0 version members",
+            base(checkin(&"d".repeat(64))),
+            "no check-in of the compartment",
         ),
-        (base(foreign), "no declared native compartment"),
-        (base(checkin(&"d".repeat(64))), "no private check-in"),
-        (base(checkin(&"e".repeat(64))), "no private check-in"),
-        (base(checkin(&"f".repeat(64))), "no private check-in"),
-        (base(checkin(&"0".repeat(64))), "no private check-in"),
         (
-            with(vec![
-                Member::Version(version.clone()),
-                checkin(&"c".repeat(64)),
-                checkin(&"0".repeat(64)),
-            ]),
-            "or names it twice",
+            base(checkin(&"e".repeat(64))),
+            "no check-in of the compartment",
+        ),
+        (
+            base(checkin(&"f".repeat(64))),
+            "no check-in of the compartment",
+        ),
+        (
+            base(checkin(&"0".repeat(64))),
+            "no check-in of the compartment",
+        ),
+        // A check-in of a compartment is no check-in of the code, and a code check-in must
+        // be stored before the point.
+        (
+            base(code(&"c".repeat(64))),
+            "no check-in of the compartment",
+        ),
+        (
+            base(code(&"0".repeat(64))),
+            "no check-in of the compartment",
+        ),
+        (
+            base(code(&"9".repeat(64))),
+            "no check-in of the compartment",
         ),
         (
             with(vec![
@@ -1450,8 +1480,12 @@ fn the_rules_of_a_point_refuse_each_fault() {
             "has the scope shared",
         ),
         (
-            with(vec![Member::Version(version.clone())]),
-            "does not name the state of each task",
+            with(vec![state_of(&project, &state), {
+                let mut again = state.clone();
+                again.contributor_ids.push("6".repeat(64));
+                state_of(&project, &again)
+            }]),
+            "twice",
         ),
     ];
     for (point, expected) in cases {
@@ -1470,6 +1504,116 @@ fn the_rules_of_a_point_refuse_each_fault() {
         refused.to_string().contains("comes before the declaration"),
         "{refused}"
     );
+}
+
+/// The rules of `active` and `supersedes` admit a new point and one withdrawal of each
+/// head, and refuse each other successor (CHANGE-06, decision 11).
+#[test]
+fn the_rules_of_a_withdrawal_refuse_each_fault() {
+    use super::super::change_store::{PointFamily, check_successor};
+    use crate::change_record::{ChangePoint, Member, RecordRef};
+    let k = "00000000000000000000000000000000000000c1";
+    let key = "q".repeat(32);
+    let member = Member::Checkin {
+        compartment: HOST.into(),
+        checkin: "c".repeat(64),
+    };
+    let first = RecordRef {
+        carrier: "1".repeat(64),
+        payload: "2".repeat(64),
+    };
+    let point = ChangePoint {
+        change_id: EntityId {
+            key: key.clone(),
+            repository_id: HOST.into(),
+            ticket_uuid: k.into(),
+        },
+        relation_id: "s".repeat(32),
+        members: vec![member.clone()],
+        active: true,
+        supersedes: Vec::new(),
+    };
+    check_successor(&point, k, &key, None).unwrap();
+    let family = PointFamily {
+        change: k.into(),
+        members: vec![member.clone()],
+        heads: vec![(first.clone(), true)],
+    };
+    let withdrawal = ChangePoint {
+        active: false,
+        supersedes: vec![first.clone()],
+        ..point.clone()
+    };
+    check_successor(&withdrawal, k, &key, Some(&family)).unwrap();
+    let withdrawn = PointFamily {
+        heads: vec![(
+            RecordRef {
+                carrier: "3".repeat(64),
+                payload: "4".repeat(64),
+            },
+            false,
+        )],
+        ..family.clone()
+    };
+    let twice = ChangePoint {
+        supersedes: vec![withdrawn.heads[0].0.clone()],
+        ..withdrawal.clone()
+    };
+    let other_member = ChangePoint {
+        members: vec![Member::Checkin {
+            compartment: HOST.into(),
+            checkin: "d".repeat(64),
+        }],
+        ..withdrawal.clone()
+    };
+    let mut other_carrier = withdrawal.clone();
+    other_carrier.supersedes[0].carrier = "9".repeat(64);
+    let cases = [
+        (&withdrawal, None, "replaces no stored point"),
+        (
+            &ChangePoint {
+                active: false,
+                ..point.clone()
+            },
+            None,
+            "replaces no stored point",
+        ),
+        (&point, Some(&family), "which another record has"),
+        (
+            &ChangePoint {
+                active: true,
+                ..withdrawal.clone()
+            },
+            Some(&family),
+            "this build writes only a withdrawal",
+        ),
+        (
+            &other_member,
+            Some(&family),
+            "keeps the change and the members",
+        ),
+        (&withdrawal, Some(&withdrawn), "exactly the heads"),
+        (&other_carrier, Some(&family), "exactly the heads"),
+        (&twice, Some(&withdrawn), "withdrawn already"),
+        (
+            &ChangePoint {
+                supersedes: vec![first.clone(), first.clone()],
+                ..withdrawal.clone()
+            },
+            Some(&family),
+            "exactly the heads",
+        ),
+    ];
+    for (record, family, expected) in cases {
+        let refused = check_successor(record, k, &key, family).unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+    let refused =
+        check_successor(&withdrawal, "f".repeat(40).as_str(), &key, Some(&family)).unwrap_err();
+    assert!(refused.to_string().contains("another change"), "{refused}");
 }
 
 /// The address of a point takes 10 digits, and one more digit for each digit that it shares
@@ -2235,4 +2379,117 @@ async fn the_proof_refuses_each_changed_done_row() {
         let refused = owner.verify(limits().admission).await;
         assert!(refused.is_err(), "{case}: the proof admits it");
     }
+}
+
+/// `link` refuses a change that the repository lacks, a request with no member and a task
+/// that the repository lacks, and writes nothing. A prefix of two versions, two check-ins
+/// or two points is refused, and a member given twice counts once. The fixture writes one
+/// more check-in event in a transaction that it rolls back.
+#[tokio::test]
+async fn link_and_unlink_refuse_each_bad_request() {
+    use crate::storage::{ChangeLink, LinkCheckin};
+    let temp = tempfile::tempdir().unwrap();
+    let (mut owner, change) = started(&temp.path().join("repo")).await;
+    let entry = entry();
+    let (oid, root) = ("a".repeat(40), "d".repeat(40));
+    for (commit, relation) in [(&oid, "s".repeat(32)), (&root, "o".repeat(32))] {
+        owner
+            .bind_change(bind(&change, &entry, commit, &[], &relation), limits())
+            .await
+            .unwrap();
+    }
+    let before = snapshot(&mut owner).await;
+    let link =
+        |change: &'static str, versions: &'static [String], tasks: &'static [String]| ChangeLink {
+            change,
+            checkins: &[],
+            versions,
+            tasks,
+            relation: "r".repeat(32).leak(),
+            date: date(30),
+            user: "tester",
+        };
+    let change: &'static str = change.leak();
+    let none: &'static [String] = Vec::new().leak();
+    let unknown_task: &'static [String] = vec!["z".repeat(32)].leak();
+    let cases = [
+        (
+            link(&*"o".repeat(32).leak(), none, unknown_task),
+            "no change has the key",
+        ),
+        (
+            link(change, none, none),
+            "a point needs at least one member",
+        ),
+        (
+            link(change, none, unknown_task),
+            "this repository holds no task",
+        ),
+    ];
+    for (request, expected) in cases {
+        let refused = owner.link_change(request, limits()).await.unwrap_err();
+        assert!(
+            refused.to_string().contains(expected),
+            "{expected}: {refused}"
+        );
+    }
+    assert_eq!(snapshot(&mut owner).await, before);
+    // A member given twice counts once, so the same members as the point of the first
+    // bind write nothing.
+    let twice: &'static [String] = vec![oid.clone(), oid[..7].to_owned()].leak();
+    let tasks: &'static [String] = vec![task(), task()].leak();
+    let again = owner
+        .link_change(link(change, twice, tasks), limits())
+        .await
+        .unwrap();
+    assert!(!again.written);
+    assert_eq!(snapshot(&mut owner).await, before);
+    // An empty prefix matches each version, each check-in and each point.
+    let version = one_text(
+        &mut owner,
+        "SELECT payload_hash FROM g_change_commit LIMIT 1",
+    )
+    .await;
+    let (mut budget, mut parse, _) = ledgers();
+    let mut tx = owner.store.begin_write().await.unwrap();
+    let k = "00000000000000000000000000000000000000c1";
+    let refused = tx
+        .link_version(change, k, "", &mut budget)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("names more than one version"),
+        "{refused}"
+    );
+    // A payload of a version is no point.
+    let refused =
+        super::super::change_store::valid_point(&mut tx, &owner.principal, &version, &mut budget)
+            .await
+            .unwrap_err();
+    assert!(refused.to_string().contains("differ"), "{refused}");
+    let refused = tx.point_named("", &mut budget).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("names more than one point"),
+        "{refused}"
+    );
+    tx.execute("INSERT INTO event(type,mtime,objid) SELECT 'ci',mtime,(SELECT max(rid) FROM blob WHERE rid NOT IN (SELECT objid FROM event)) FROM event WHERE type='ci' LIMIT 1")
+        .await
+        .unwrap();
+    let refused = tx
+        .link_checkin(
+            &owner.principal,
+            &LinkCheckin {
+                compartment: None,
+                prefix: "",
+            },
+            limits(),
+            (&mut budget, &mut parse),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("names more than one check-in"),
+        "{refused}"
+    );
+    tx.rollback().await.unwrap();
 }

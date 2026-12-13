@@ -99,6 +99,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v change hooks install ",
         "gos v change show ",
         "gos v change show --at ",
+        "gos v change link ",
+        "gos v change unlink ",
         "gos v change describe ",
         "gos v change done ",
         "gos v change new ",

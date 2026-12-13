@@ -544,6 +544,12 @@ takes `checkin:HASH` and `task:ID`. The address of a point, such as `point:06cbb
 `update` moves one compartment to the check-in of the point. The
 [command reference](cli.md#read-the-work-at-a-point) gives the rules.
 
+`gos v change link CHANGE --checkin NAME:HASH` writes a point by hand. Its members are check-ins of the
+code or of a compartment, versions of the change and the state of a task. `gos v change unlink
+point:PREFIX` withdraws a point. The history keeps a withdrawn point, and `change show` lists it
+separately. `show --at` and `point:PREFIX` leave it out. The
+[command reference](cli.md#link-a-point-by-hand) gives the rules.
+
 `gos v change describe CHANGE --title TEXT -m TEXT` sets the title and the description of a change, as
 a private ticket change. `gos v change new` makes a change with no task, and makes it the
 current change. The [command reference](cli.md#describe-a-change) gives the rules.

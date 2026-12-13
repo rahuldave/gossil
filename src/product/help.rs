@@ -188,7 +188,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["change"],
         usage: crate::vcs_change::USAGE,
-        summary: "Start the private change of a task for the source of a path and make it the current change, make a change with no task with new, set its title and description with describe, mark it done with a final done mark and an implements link to each of its tasks, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, show a change with its description, done mark, versions and points, show each point that names a Git commit, a check-in or a task with show --at, or print or install the post-commit hook",
+        summary: "Start the private change of a task for the source of a path and make it the current change, make a change with no task with new, set its title and description with describe, mark it done with a final done mark and an implements link to each of its tasks, bind a Git commit, or HEAD after a snapshot of the compartments, to a change with a private point, link a private point by hand to check-ins, versions and task states, withdraw a point with unlink, show a change with its description, done mark, versions, live points and withdrawn points, show each point that names a Git commit, a check-in or a task with show --at, or print or install the post-commit hook",
         own_help: false,
     },
     VcsCommand {
