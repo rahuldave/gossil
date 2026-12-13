@@ -399,7 +399,10 @@ fn stock_fossil_reads_bracket_text() {
     let integrity = run(&["test-integrity", "--parse"], &repo);
     assert!(integrity.contains(" 0 errors\n"), "{integrity}");
     assert!(integrity.contains("  2 manifests\n"), "{integrity}");
-    assert!(integrity.contains("  2 tickets\n"), "{integrity}");
+    // Three tickets: the project, the task and the registry entry of the compartment
+    // `agent` that `issue init` writes, whose carrier is the one attachment.
+    assert!(integrity.contains("  3 tickets\n"), "{integrity}");
+    assert!(integrity.contains("  1 attachments\n"), "{integrity}");
     // The timeline of Fossil renders the comment as wiki text, so `[URL|label]` shows
     // as its label. The stored C card keeps every byte.
     let timeline = run(&["timeline"], &repo);
