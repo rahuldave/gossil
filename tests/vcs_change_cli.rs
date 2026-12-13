@@ -983,6 +983,19 @@ fn bind_names_the_check_in_that_the_working_copy_shows() {
             ".",
         ],
     );
+    // The open binds a full folder to a used SQLite file, so it writes the restore guard.
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--restore-done",
+            "--yes",
+        ],
+    );
     let first = commit_file(&home, &web, "b.txt");
     let output = run_in(&home, &web, &["v", "change", "bind", "--commit", &first]);
     assert!(output.status.success());
@@ -1131,6 +1144,19 @@ fn bind_refuses_each_bad_state() {
             "web",
             "--root",
             ".",
+        ],
+    );
+    // The open binds a full folder to a used SQLite file, so it writes the restore guard.
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--restore-done",
+            "--yes",
         ],
     );
     std::fs::create_dir_all(web.join("copied/.gossil")).unwrap();
@@ -1468,6 +1494,19 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
             "web",
             "--root",
             ".",
+        ],
+    );
+    // The open binds a full folder to a used SQLite file, so it writes the restore guard.
+    gos_in(
+        &home,
+        &web,
+        &[
+            "v",
+            "backup",
+            "--repository",
+            repo.to_str().unwrap(),
+            "--restore-done",
+            "--yes",
         ],
     );
     std::fs::create_dir(web.join(".agents")).unwrap();

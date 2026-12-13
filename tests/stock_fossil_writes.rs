@@ -738,15 +738,28 @@ impl Fixture {
     }
 
     /// Restore the backup over the repository file with `gos v backup --restore`, as
-    /// each recovery says.
+    /// each recovery says. The backup holds the path patterns of the repository, so the
+    /// restore guard is then cleared with `--restore-done --yes`.
     fn restore(&self) {
         let (repo, backup) = (self.repo.to_str().unwrap(), self.backup.to_str().unwrap());
-        let out = self.gos(&["v", "backup", "--repository", repo, "--restore", backup]);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        for args in [
+            &["v", "backup", "--repository", repo, "--restore", backup][..],
+            &[
+                "v",
+                "backup",
+                "--repository",
+                repo,
+                "--restore-done",
+                "--yes",
+            ],
+        ] {
+            let out = self.gos(args);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 
     /// Write the backup with `gos v backup`, over an older one.

@@ -582,6 +582,8 @@ impl WriteTransaction<'_> {
             return Err(error.clone());
         }
         let result = async {
+            // While the restore guard stands, no private artifact becomes public.
+            self.refuse_restore_guard().await?;
             if let Some(source) = self.delta_source(rid).await?
                 && self.is_private(source).await?
             {

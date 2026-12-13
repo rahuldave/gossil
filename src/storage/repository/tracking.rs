@@ -10,6 +10,7 @@
 //! ## Recommendations
 //! Keep additions as native `g_vfile` rows with zero content RIDs. Next, qualify
 //! reopen and atomic batch failure through the shared checkout admission path.
+use super::restore_guard::{UnclaimedFile, UnclaimedKind, WorkingCopyFiles};
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError, Value};
 use crate::storage::WriteTransaction;
 use std::{
@@ -918,6 +919,123 @@ impl LocalOwnerRepository {
 }
 
 impl WriteTransaction<'_> {
+    /// Walk the root of one working copy, as `gos v add .` walks it with `--dotfiles`,
+    /// and give each regular working file that no pattern claims and that the working
+    /// copy does not track as recorded code, for the check of a restore.
+    ///
+    /// A working file that the walk finds and that no pattern claims is listed when it has
+    /// no row or a pending add of the code. A row of the code that `gos v rm` marked is
+    /// listed, claimed or not, because an add would clear the mark and keep the row of the
+    /// code. A row of a compartment and a live recorded row of the code are left out. The
+    /// walk reads no byte of a working file.
+    /// # Arguments
+    /// * `checkout` - Exact registered checkout.
+    /// * `root` - Its registered root folder.
+    /// * `tracking` - The path ceilings.
+    /// * `budget` - Shared operation ledger.
+    /// # Returns
+    /// The working files to check, [`WorkingCopyFiles::GitWorktree`] when the root holds
+    /// `.git`, or [`WorkingCopyFiles::Unreachable`] with the reason when the folder
+    /// cannot be opened or walked.
+    /// # Errors
+    /// Refuses a compartment whose patterns cannot be read, a setting that cannot be read,
+    /// and SQL failures.
+    pub(super) async fn unclaimed_working_files(
+        &mut self,
+        checkout: &str,
+        root: &Path,
+        tracking: TrackingLimits,
+        budget: &mut crate::storage::content::Budget,
+    ) -> Result<WorkingCopyFiles, StorageError> {
+        let claims = self.path_claims(budget).await?;
+        let options = AddOptions {
+            dotfiles: true,
+            ..AddOptions::default()
+        };
+        let rules = self.walk_rules(&options, tracking, &claims).await?;
+        let rows = self
+            .query_bound(
+                "SELECT CAST(pathname AS BLOB),rid,deleted,compartment IS NOT NULL FROM g_vfile WHERE checkout_id=?1",
+                vec![Value::Text(checkout.into())],
+            )
+            .await?;
+        let mut tracked = std::collections::BTreeMap::new();
+        // Admission checks the types of `g_vfile`, so each column has its type here.
+        for row in &rows {
+            let integer = |index: usize| {
+                row.get(index)
+                    .and_then(Value::as_integer)
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let path = row.first().and_then(Value::as_blob).map_or(&[][..], |b| b);
+            let kind = match (integer(3) != 0, integer(2) != 0, integer(1) == 0) {
+                (true, _, _) => None,
+                (false, true, _) => Some(UnclaimedKind::Removed),
+                (false, false, true) => Some(UnclaimedKind::PendingAdd),
+                (false, false, false) => None,
+            };
+            tracked.insert(String::from_utf8_lossy(path).into_owned(), kind);
+        }
+        let opened = match self.open_tracking_root(checkout, root, budget).await {
+            Ok(opened) => opened,
+            Err(error) => return Ok(WorkingCopyFiles::Unreachable(error.to_string())),
+        };
+        let protected = self.tracking_protected_paths()?;
+        let protected: Vec<&Path> = protected.iter().map(PathBuf::as_path).collect();
+        let guard = self.tracking_guard(&opened)?;
+        let pass = capture::Pass::guarded(&opened, &protected, &guard)?;
+        let walked = pass.git_worktree().and_then(|git| {
+            if git {
+                return Ok(None);
+            }
+            let mut found = Vec::new();
+            pass.walk("", &rules, tracking, budget, &mut found)?;
+            Ok(Some(found))
+        });
+        let found = match walked {
+            Ok(Some(found)) => found,
+            Ok(None) => return Ok(WorkingCopyFiles::GitWorktree),
+            Err(error) => return Ok(WorkingCopyFiles::Unreachable(error.to_string())),
+        };
+        // The walk gives a working file that a native compartment claims as a file, since
+        // add tracks it for that compartment, so the claims leave it out here.
+        let mut files = Vec::new();
+        for entry in found {
+            let capture::Found::File(path) = entry else {
+                continue;
+            };
+            let kind = match tracked.get(&path) {
+                None => UnclaimedKind::Untracked,
+                Some(Some(UnclaimedKind::PendingAdd)) => UnclaimedKind::PendingAdd,
+                _ => continue,
+            };
+            if claims
+                .named(&path, false)
+                .map_err(StorageError::state)?
+                .is_none()
+            {
+                files.push(UnclaimedFile { path, kind });
+            }
+        }
+        // A row of the code that rm marked is listed, claimed or not, when its working file
+        // is there: an add clears the mark and keeps the row of the code, because a tracked
+        // path stays tracked (decision 4).
+        for (path, kind) in &tracked {
+            if *kind == Some(UnclaimedKind::Removed)
+                && matches!(pass.is_file_or_directory(path), Ok(true))
+            {
+                files.push(UnclaimedFile {
+                    path: path.clone(),
+                    kind: UnclaimedKind::Removed,
+                });
+            }
+        }
+        files.sort_by(|left, right| left.path.cmp(&right.path));
+        files.dedup();
+        Ok(WorkingCopyFiles::Files(files))
+    }
+
     /// Charge complete inventory ownership before the all-tracked or pending reader.
     /// # Arguments
     /// * `checkout` - Exact admitted identity.

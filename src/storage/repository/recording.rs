@@ -1403,7 +1403,8 @@ impl WriteTransaction<'_> {
     /// Existing unchanged RID, or the RID of the new content.
     /// # Errors
     /// The refusals of [`Self::recording_put`], and an envelope that does not decode to
-    /// its size.
+    /// its size. Refuses a public artifact while the restore guard stands, before any
+    /// write, through [`WriteTransaction::refuse_restore_guard`].
     #[allow(
         clippy::too_many_arguments,
         reason = "one put takes the identity, the bytes, the receipt and the class of one artifact"
@@ -1418,6 +1419,11 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<i64, StorageError> {
+        // While the restore guard stands, no public artifact is stored. Each public
+        // check-in, shared branch, public tag and public control artifact comes here.
+        if published.is_some() {
+            self.refuse_restore_guard().await?;
+        }
         let size = match &payload {
             Payload::Bytes(bytes) => bytes.len() as u64,
             Payload::Packed { size, .. } => *size,

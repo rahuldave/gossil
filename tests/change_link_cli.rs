@@ -212,6 +212,19 @@ impl Fixture {
                     ".",
                 ],
             );
+            // The open binds a full folder to a used SQLite file, so it writes the guard.
+            gos_in(
+                &home,
+                &web,
+                &[
+                    "v",
+                    "backup",
+                    "--repository",
+                    &repo_text,
+                    "--restore-done",
+                    "--yes",
+                ],
+            );
         }
         Self {
             _temp: temp,

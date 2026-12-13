@@ -923,6 +923,7 @@ async fn admit(
         (false, true) => Access::Write,
     };
     unwiped(&mut owner, access).await?;
+    guarded(&mut owner, &repository).await?;
     // An update that a crash or a conflict interrupted is finished by the next
     // command that writes the checkout. A read only says so.
     if owner.unfinished_update(&view.checkout_id).await?.is_some() {
@@ -976,7 +977,35 @@ pub(crate) async fn open_owner(
         LocalOwnerRepository::open(repository, limits).await?
     };
     unwiped(&mut owner, access).await?;
+    guarded(&mut owner, repository).await?;
     Ok(owner)
+}
+
+/// Print the note of the restore guard while it stands.
+///
+/// A restore, or a `gos v open` that bound a working copy to another SQLite file, writes
+/// the guard, and Gossil then writes nothing public until
+/// `gos v backup --restore-done --yes` clears it. Each command that opens an existing
+/// SQLite file says so, on standard error, and goes on.
+/// # Arguments
+/// * `owner` - The owner that the command opened.
+/// * `repository` - The SQLite file, which the note names.
+/// # Returns
+/// Success after the note, or with no guard.
+/// # Errors
+/// Gives the SQL failure of the read of the guard.
+pub(crate) async fn guarded(
+    owner: &mut LocalOwnerRepository,
+    repository: &Path,
+) -> Result<(), crate::storage::StorageError> {
+    if let Some(token) = owner.restore_guard().await? {
+        let full = std::fs::canonicalize(repository).unwrap_or_else(|_| repository.to_path_buf());
+        eprintln!(
+            "{}",
+            crate::vcs_backup::guard_note(crate::storage::guard_cause(&token), &full)
+        );
+    }
+    Ok(())
 }
 
 /// Apply the rule of an unfinished wipe of a purge to an open owner.
@@ -1154,6 +1183,14 @@ async fn open(options: Options) -> Result<Opened, Error> {
         &options.checkout,
         if moved_repository { None } else { existing },
     )?;
+    // Gossil cannot tell a moved SQLite file from an older copy of it, such as a backup,
+    // whose path patterns can be older. A folder whose locator is gone can also be bound
+    // to such a copy. So each of these binds writes the restore guard once its checks
+    // pass and before it writes the locator. A crash between the two leaves the guard,
+    // or a locator that names the old path, so the next open binds and guards again.
+    if moved_repository || existing.is_none() {
+        owner.guard_moved_repository(limits()).await?;
+    }
     locator::prepare_directory(&marker)?;
     if moved_repository {
         // The registration did not change; only the path of the repository did.

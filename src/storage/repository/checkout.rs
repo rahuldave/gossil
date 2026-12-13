@@ -234,6 +234,7 @@ impl LocalOwnerRepository {
                     .await?;
                     registration_boundary(4 + index)?;
                 }
+                tx.guard_new_binding(&root).await?;
                 tx.check_recording_state(&self.principal, limits, &mut budget)
                     .await?;
                 let view = tx
@@ -396,7 +397,7 @@ fn charge_checkout_view(
 impl WriteTransaction<'_> {
     /// Require the sole catalog supported by the registration API.
     /// # Returns
-    /// Success only for the exact newest catalog, catalog 21.
+    /// Success only for the exact newest catalog, catalog 22.
     /// # Errors
     /// Refuses every other catalog and provider failure.
     pub(super) async fn require_native_checkout(&mut self) -> Result<(), StorageError> {

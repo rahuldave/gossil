@@ -344,7 +344,7 @@ fn held_line(path: &crate::storage::HeldPath, branch: &str, below: &[String]) ->
 /// * `name` - The literal name.
 /// # Returns
 /// The pattern.
-fn glob_literal(name: &str) -> String {
+pub(crate) fn glob_literal(name: &str) -> String {
     let mut pattern = String::with_capacity(name.len());
     for character in name.chars() {
         if matches!(character, '*' | '?' | '[') {
@@ -363,7 +363,7 @@ fn glob_literal(name: &str) -> String {
 /// * `word` - The word.
 /// # Returns
 /// The quoted word, which a POSIX shell reads back as `word`.
-fn shell_quote(word: &str) -> String {
+pub(crate) fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 

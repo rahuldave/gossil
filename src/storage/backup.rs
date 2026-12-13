@@ -25,7 +25,7 @@
 //! discards.
 use super::{
     AdmissionLimits, LocalOwnerRepository, StorageError,
-    repository::{MARK_UNWIPED, UNWIPED},
+    repository::{BACKUP_CAUSE, GUARD, MARK_GUARD, MARK_UNWIPED, RESTORE_CAUSE, UNWIPED},
     schema::{FOSSIL_LOCK, FOSSIL_LOCKED, FOSSIL_UNLOCK},
 };
 use libsql_ffi as ffi;
@@ -667,7 +667,11 @@ fn snapshot(
     };
     source.rows("VACUUM INTO ?1", &[into])?;
     drop(source);
-    let copy = Raw::open(temporary, ffi::SQLITE_OPEN_READONLY)?;
+    // A copy can be put back in place of the repository later, by a restore or by hand,
+    // and then its path patterns are older than the working files. So each copy holds
+    // the restore guard.
+    let copy = Raw::open(temporary, ffi::SQLITE_OPEN_READWRITE)?;
+    copy.rows(MARK_GUARD, &[GUARD, BACKUP_CAUSE])?;
     let repository_id = copy.project_code()?;
     drop(copy);
     std::fs::OpenOptions::new()
@@ -738,6 +742,12 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// checkout of the restored repository, the summary names that folder, so that the
 /// command can warn that the copy from before the restore lies there too.
 ///
+/// The restore can go back to an older list of path patterns, so a working file that was
+/// private can look like code. So the restore writes the restore guard, the config row
+/// `gossil-restore-guard`, into the copy of the backup before it copies the pages, and the
+/// guard holds in the one write of the restore. While it stands, Gossil writes nothing
+/// public. Each restore writes it, also a restore to a missing SQLite file.
+///
 /// The restored SQLite file keeps the config row `gossil-purge-unwiped` of an
 /// unfinished wipe of a purge, from the backup or from the SQLite file that the restore
 /// replaces. The write-ahead log of that SQLite file can still hold purged bytes. A
@@ -753,7 +763,7 @@ fn publish(temporary: &Path, file: &Path, overwrite: bool) -> Result<(), Storage
 /// restore. It also gives the lock against stock Fossil of the backup and of the
 /// restored repository, the stale copies that it removed and the checkout folder that
 /// holds the repository file. It also says whether the restored SQLite file holds the row of
-/// an unfinished wipe.
+/// an unfinished wipe, and the restore guard.
 /// # Errors
 /// Refuses a backup that fails the open checks, a backup of another repository, a
 /// repository file that the process may only read, a `-wal`, `-shm` or `-journal`
@@ -984,6 +994,12 @@ async fn finish_with(
         }
         inside();
     }
+    // The restore can go back to an older list of path patterns, so a working file that
+    // was private can look like code. The guard keeps every public write out until the
+    // user checks. It goes into the copy of the backup, so it holds in the one write of
+    // the restore. Each restore writes it, also to a missing file: the folders of the
+    // working copies of the old file can still hold their working files.
+    backup.rows(MARK_GUARD, &[GUARD, RESTORE_CAUSE])?;
     pages.copy()?;
     drop(target);
     drop(backup);
@@ -1372,8 +1388,9 @@ mod tests {
             ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
         )
         .unwrap();
-        raw.rows("CREATE TABLE config(name, value)", &[]).unwrap();
-        raw.rows("INSERT INTO config VALUES('project-code','abc')", &[])
+        raw.rows("CREATE TABLE config(name PRIMARY KEY, value, mtime)", &[])
+            .unwrap();
+        raw.rows("INSERT INTO config VALUES('project-code','abc',0)", &[])
             .unwrap();
         drop(raw);
         let folder = temp.path().join("work");
@@ -1506,6 +1523,81 @@ mod tests {
             );
             assert!(!has_row(&kept) && !has_row(&live));
         });
+    }
+
+    /// A restore over a SQLite file writes the restore guard, and each restore gives it a
+    /// new value. A clear keeps a guard that a restore wrote again after the check read
+    /// it, and a clear with no guard leaves none. A backup holds a guard, and a restore to
+    /// a missing SQLite file writes one.
+    /// # Panics
+    /// Panics if a guard is missing, kept or cleared against these rules.
+    #[test]
+    fn a_restore_writes_the_guard_and_a_clear_keeps_a_newer_one() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let (live, source) = (dir.join("live.gossil"), dir.join("source.gossil"));
+            let limits = repository(&live, "0123456789abcdef0123456789abcdef01234567").await;
+            backup(&live, &source, false, limits).await.unwrap();
+            restore(&source, &live, limits).await.unwrap();
+            let token = |live: PathBuf| async move {
+                let mut owner = LocalOwnerRepository::open(&live, limits).await.unwrap();
+                owner.restore_guard().await.unwrap()
+            };
+            let first = token(live.clone()).await.unwrap();
+            assert_eq!(crate::storage::guard_cause(&first), RESTORE_CAUSE);
+            restore(&source, &live, limits).await.unwrap();
+            let second = token(live.clone()).await.unwrap();
+            assert_ne!(first, second);
+            let mut owner = LocalOwnerRepository::open(&live, limits).await.unwrap();
+            assert!(!owner.clear_restore_guard(&first, limits).await.unwrap());
+            assert_eq!(owner.restore_guard().await.unwrap(), Some(second.clone()));
+            assert!(owner.clear_restore_guard(&second, limits).await.unwrap());
+            assert_eq!(owner.restore_guard().await.unwrap(), None);
+            assert!(owner.clear_restore_guard(&second, limits).await.unwrap());
+            drop(owner);
+            for file in std::fs::read_dir(dir).unwrap() {
+                let file = file.unwrap().path();
+                if file.to_string_lossy().contains("live.gossil") {
+                    std::fs::remove_file(file).unwrap();
+                }
+            }
+            // A backup holds the guard of a backup, and a restore to a missing file
+            // writes its own.
+            let mut copy = LocalOwnerRepository::open(&source, limits).await.unwrap();
+            let held = copy.restore_guard().await.unwrap().unwrap();
+            assert_eq!(crate::storage::guard_cause(&held), BACKUP_CAUSE);
+            drop(copy);
+            let summary = restore(&source, &live, limits).await.unwrap();
+            assert!(summary.kept.is_none());
+            let third = token(live.clone()).await.unwrap();
+            assert_eq!(crate::storage::guard_cause(&third), RESTORE_CAUSE);
+        });
+    }
+
+    /// The cause of a guard comes from its token, and a value that no Gossil command
+    /// wrote counts as a restore.
+    #[test]
+    fn the_cause_of_a_guard_comes_from_its_token() {
+        let text = |value: &str| format!("text:{}", crate::content_hash::hex(value.as_bytes()));
+        assert_eq!(crate::storage::guard_cause(&text("open 2026 ab")), "open");
+        assert_eq!(
+            crate::storage::guard_cause(&text("open 2026 ab").to_ascii_uppercase()),
+            "open"
+        );
+        assert_eq!(
+            crate::storage::guard_cause(&text("restore 2026 ab")),
+            "restore"
+        );
+        assert_eq!(
+            crate::storage::guard_cause(&text("backup 2026 ab")),
+            "backup"
+        );
+        assert_eq!(crate::storage::guard_cause("blob:6F70656E20"), "restore");
+        assert_eq!(crate::storage::guard_cause(""), "restore");
     }
 
     /// A folder that cannot be read gives no stale copy to remove.

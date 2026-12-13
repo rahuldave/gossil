@@ -228,6 +228,7 @@ impl LocalOwnerRepository {
                 vec![Value::Text(text.clone()), id()],
             )
             .await?;
+            tx.guard_new_binding(&root).await?;
             tx.check_recording_state(&self.principal, limits, &mut budget)
                 .await?;
             tx.read_checkout_view_budgeted(&self.principal, checkout_id, &mut budget)

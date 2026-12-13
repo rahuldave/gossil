@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 21 repository and reads it again; its guide is
+  creation in a catalog 22 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -48,7 +48,7 @@ Read and follow @.agents/instructions/prose.md
   `issue init` the row `issues`. This build writes the kinds `compartment`,
   `logical_change`, `planned_for`, `change_version`, `change_point`, `change_done` and the
   `implements` role of `issue_change_link`, with the withdrawal of a point in
-  `g_change_supersedes`. Each table of catalog 21
+  `g_change_supersedes`. Each table of catalog 22
   that they do not fill stays
   required-empty. `just record-oracle` checks an
   entry with stock Fossil.
@@ -284,8 +284,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 21, the newest catalog. Every command refuses a
-repository at catalog 2, or at catalog 4 to 20, with exit 78 and a message to create a
+New repositories start at catalog 22, the newest catalog. Every command refuses a
+repository at catalog 2, or at catalog 4 to 21, with exit 78 and a message to create a
 new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -293,8 +293,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 21. The metered private put admits
-only catalog 21, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 22. The metered private put admits
+only catalog 22, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
@@ -302,7 +302,7 @@ One branch per working copy. A working copy has one head, the check-in that it i
 at, public or private, and its branch is the branch of that head. The head lives in
 `g_checkout.head`.
 
-No working file has a scope, and catalog 21 has no table that holds one. The design
+No working file has a scope, and catalog 22 has no table that holds one. The design
 is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
 `compartment-addressing-amendment.md` of the specification.
 
@@ -491,7 +491,7 @@ carriers of the record store. They are written through `recording_put_payload` i
 put in `src/storage/content.rs`. `make_public` in
 `src/storage/content/deltify.rs` publishes an existing private file version whose
 bytes a public commit records, and deletes its ledger row in the same transaction.
-A commit moves the head to the new check-in. Catalog 21 has no receipts of
+A commit moves the head to the new check-in. Catalog 22 has no receipts of
 publication.
 
 `walk_recorded_history` in `src/storage/repository/recorded_history.rs` walks
@@ -886,9 +886,17 @@ by hand and withdrawals. The reads of 0.76.0 would show a withdrawn point as liv
 of 0.77.0 refuses catalog 20. The developer made the call in step 9, slice 2, and it is still to be
 confirmed.
 
-Each command refuses every SQLite file at catalog 7 to 20, by its marker or its schema
-fingerprint, with exit 78 and a message to create a new repository. `the_catalog_20_of_0_76_is_refused_with_exit_78` in `tests/catalog_line.rs`
-builds catalog 20 from `tests/fixtures/catalog20-from-21.sql`, and
+Catalog 22 changes only the check of the marker of `g_storage`, which names catalog 22. Gossil
+0.78.0 writes the restore guard. Gossil 0.77.0 does not read it, and would commit a private working
+file in public after a restore. So 0.77 refuses marker 22, and each command of 0.78.0 refuses
+catalog 21. The developer made the call with the guard, and it is still to be confirmed.
+
+Each command refuses every SQLite file at catalog 7 to 21, by its marker or its schema
+fingerprint, with exit 78 and a message to create a new repository. `the_catalog_21_of_0_77_is_refused_with_exit_78` in `tests/catalog_line.rs`
+builds catalog 21 from `tests/fixtures/catalog21-from-22.sql`, and
+`gossil_0_77_refuses_a_catalog_22_file_by_its_marker_and_fingerprint` checks the marker
+and the fingerprint that 0.77 refuses. `the_catalog_20_of_0_76_is_refused_with_exit_78`
+applies `tests/fixtures/catalog20-from-21.sql` after it, and
 `gossil_0_76_refuses_a_catalog_21_file_by_its_marker_and_fingerprint` checks the marker
 and the fingerprint that 0.76 refuses. `the_catalog_19_of_0_75_is_refused_with_exit_78`
 applies `tests/fixtures/catalog19-from-20.sql` after it, and
@@ -1019,6 +1027,25 @@ a 0600 file of the user, and it warns when the repository file lies in a checkou
 skips the copies of `gos v backup` by name, through `backup_copy` in
 `src/storage/repository/tracking/capture.rs`, and refuses an add of one by its path.
 
+Restore guard: its cause is a folder that already holds working files meeting a SQLite file
+whose path patterns were not written with those working files in view. Each restore, each backup
+copy (`snapshot` in `src/storage/backup.rs`), a `gos v open` that binds a moved SQLite file or
+builds a lost locator again, and each registration of a folder that holds an entry other than
+`.gossil` with a SQLite file that is not fresh write the config row `gossil-restore-guard`, in
+`src/storage/repository/restore_guard.rs`. A SQLite file is fresh when it holds no check-in other
+than the shared root, no native compartment and no ticket. `register_checkout` and
+`rebind_checkout` call `guard_new_binding` in their transactions, and the test
+`each_registration_calls_the_binding_rule` fails for a registration that does not. The restore writes it into its copy of the backup, so it
+holds in the one write. A backup holds it, so a backup put back by hand is guarded too. While it stands, `refuse_restore_guard` refuses
+each public artifact in `recording_put_payload` of `recording.rs` and in `make_public`. So a commit
+on `trunk` or a shared branch, its dry run, a shared branch and a shared tag refuse before any write,
+and each private write goes on. `guarded` in `src/vcs_open.rs` prints the note.
+
+`gos v backup --restore-done` lists, through `unclaimed_working_files` in `tracking.rs`, each
+working file to check in each working copy. With `--yes` it clears the row only when the row still
+holds the value that it read. `tests/restore_guard_cli.rs` holds the cases. The design is the section
+"The restore guard" of `backup-amendment.md` of the specification.
+
 Every message that asks for a restore
 names `gos v backup --repository REPO --restore BACKUP`. `tests/backup_cli.rs` checks a backup
 beside a writer and restores with several checkouts, and `just backup-oracle` reads a backup
@@ -1031,7 +1058,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 21 with and without that exact trigger, by two
+catalog admits catalog 22 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -1252,7 +1279,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.77.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.78.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
