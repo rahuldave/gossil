@@ -221,9 +221,10 @@ and a restore keeps the lock state of the repository.</li>
 read private Gest tasks beside the check-ins, as Fossil tickets.</li>
 <li><strong>Source registry.</strong> <code>source add</code> registers a Git repository in a private
 entry of the SQLite file. It reads the Git repository through the read-only
-<a href="git-reader.html">Git reader</a>, and writes nothing into it. <code>source list</code> proves
-and prints each entry, and <code>just record-oracle</code> checks an entry with stock
-Fossil.</li>
+<a href="git-reader.html">Git reader</a>, and writes nothing into it. <code>source locate</code> adds
+another worktree of that Git repository as a location of the entry, and
+<code>source forget</code> removes a location. <code>source list</code> proves and prints each entry
+with its locations, and <code>just record-oracle</code> checks an entry with stock Fossil.</li>
 <li><strong>Library only.</strong> The check-in graph paths and common ancestors have no
 command yet.</li>
 </ul>

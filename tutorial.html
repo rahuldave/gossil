@@ -847,19 +847,35 @@ $ printf &#x27;.gossil/\n.agents/*\n.claude/*\n.jlog/*\n.agent/*\n&#x27; &gt;&gt
 $ git status --short
 ?? agent-notes/
 $ gos v source list
-wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+  qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Git no longer sees the files of Gossil and of the agents. It still sees <code>agent-notes/</code>, a plain folder of
 the checkout, until you commit it to Git or ignore it. The entry is private, so a stock clone does not get it. The section
 <a href="#bind-a-git-commit-to-the-change">Bind a Git commit to the change</a> binds a Git commit to the check-in
 of the traces and to the task of the work. The <a href="cli.html#register-a-git-repository">command reference</a> gives the refusals.</p>
 <p>Git holds the code here. So from now on, <code>gos v add</code> takes only the working files of the compartments in
 this working copy, and <code>gos v commit</code> records only them.</p>
+<p>A second worktree of the same Git repository, from <code>git worktree add</code>, gets its own location in the
+entry. <code>gos v source locate</code> adds it after it checks that the worktree holds the first commit of the
+entry, and <code>gos v source forget</code> removes it again. The entry and its records stay:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb49"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git worktree add -q ../hello-two
+$ gos v source locate wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
+added the location vtlqmoznyrkswuxpnlmqtzorkvywulsp at ~/demo/hello-two to the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello)
+$ gos v source list
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+  qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-
+  vtlqmoznyrkswuxpnlmqtzorkvywulsp	~/demo/hello-two	-	-
+$ gos v source forget wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
+forgot the location vtlqmoznyrkswuxpnlmqtzorkvywulsp at ~/demo/hello-two of the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello); the entry and its records stay
+$ git worktree remove ../hello-two</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Each location has its own current change, and a <code>gos v change</code> command takes the location of the current
+folder. The <a href="cli.html#add-or-forget-a-location-of-an-entry">command reference</a> gives the rules.</p>
 </section>
 <section id="make-another-compartment" class="level2">
 <h2 class="anchored" data-anchor-id="make-another-compartment">Make another compartment</h2>
 <p>The compartment <code>agent</code> holds the four patterns of the agents. <code>gos v compartment new</code> makes another
 private compartment, for example for the drafts of an agent:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb49"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb50"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment new drafts --path &#x27;drafts/*&#x27;
 made the compartment drafts: id ponqzkrsmwyxlnvoxqtzlnkutyowqmrs, role agentic, store native, private
 path patterns: 1
   drafts/*
@@ -876,7 +892,7 @@ compartment holds. <code>gos v add</code> now tracks each path below <code>draft
 <a href="cli.html#make-a-compartment">command reference</a> gives the options and the refusals.</p>
 <p><code>gos v compartment edit</code> changes the patterns of a compartment later. Give the drafts of the agent a
 second folder:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb50"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment edit drafts --add-path &#x27;sketches/*&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb51"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v compartment edit drafts --add-path &#x27;sketches/*&#x27;
 changed the path patterns of the compartment drafts
 added: sketches/*
 path patterns: 2
@@ -896,7 +912,7 @@ repository <code>hello</code>.</p>
 <p><code>gos v change show</code> prints the change. The change takes the title of the task. The line <code>done: no</code> says that
 the work goes on, and the last line, <code>points: none yet</code>, says that no Git commit is bound to the change
 yet:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb51"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change start task:nsuztslk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change start task:nsuztslk
 made the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk), private
 current change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
 $ gos v change show task:nsuztslk
@@ -919,7 +935,7 @@ named, it binds the current change of the folder. In one transaction it records 
 version of the change, and writes a point. The point names the version, the check-in of each
 compartment that this working copy shows, and the state of each task of the change. So the point ties
 the commit to the traces of the agent, and to the task as it is at the time of the bind:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git rev-parse HEAD
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git rev-parse HEAD
 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
 $ gos v change bind --commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
 bound the Git commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
@@ -952,7 +968,7 @@ that it already has. The output shows the point as <code>point:</code> and the f
 writes the post-commit hook of Gossil into the Git repository, and Git runs it after each <code>git commit</code>. It
 writes no other file into Git, and refuses a hook that you wrote. Then it prints again the lines for
 <code>.git/info/exclude</code>:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change hooks install --hook post-commit
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb54"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change hooks install --hook post-commit
 installed the post-commit hook at ~/demo/hello/.git/hooks/post-commit; each git commit in this repository now runs gos v change bind --head
 Add these lines to .git/info/exclude. The first keeps the files of Gossil out of Git, and the others are the patterns of the compartments. Git reads a pattern by its own rules, which differ from those of Gossil in letter case and in a * that spans a /, so check with git status that Git does not see a working file of a compartment. Do not add them to .gitignore, which Git commits:
 .gossil/
@@ -967,7 +983,7 @@ compartments, new ones included, with the comment <code>Snapshot at Git commit O
 that <code>HEAD</code> names to the current change. So the point shows the traces of the agent as they were when
 Git recorded the code. The agent writes a new trace and commits a fix, and the hook prints what the bind
 did:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb54"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Fixed the greeting\n&#x27; &gt; .agents/fix.log
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb55"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Fixed the greeting\n&#x27; &gt; .agents/fix.log
 $ printf &#x27;print(&quot;Hello, world!&quot;)\n&#x27; &gt; hello.py
 $ git -c user.name=me -c user.email=me@example.com commit -q -a -m &quot;Fix the greeting&quot;
 Recorded private check-in of the compartment agent: 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
@@ -987,7 +1003,7 @@ snapshot.</p>
 <p>A point leads from one Git commit to the traces and the task of that commit. <code>gos v change show --at</code>
 takes a Git commit, a check-in or a task, and prints each point that names it, with every other
 member. Give the commit as <code>git:</code> and a prefix of its ID:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb55"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change show --at git:9f2d4b6a8c
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb56"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change show --at git:9f2d4b6a8c
 at: git:9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
 point:e4a7c2f9b1 change pwqmxorlkzsnuvtyqrklmnopqrstuvwx
   version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
@@ -996,11 +1012,11 @@ point:e4a7c2f9b1 change pwqmxorlkzsnuvtyqrklmnopqrstuvwx
 <p>The address of the point is a version name that <code>cat</code>, <code>diff</code>, <code>update</code> and <code>checkout</code> take. Each reads the
 compartments of the point at the check-ins of the point. So <code>cat</code> prints a trace as it was when Git
 recorded the commit:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb56"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r point:e4a7c2f9b1 --path .agents/fix.log
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb57"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r point:e4a7c2f9b1 --path .agents/fix.log
 Fixed the greeting</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A task can have several points, so <code>task:ID</code> is no version name. <code>cat</code> exits with status 1, and its
 message names the command that lists the points of the task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb57"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r task:nsuztslk --path .agents/fix.log  # exit status 1
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb58"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r task:nsuztslk --path .agents/fix.log  # exit status 1
 &quot;task:nsuztslk&quot; names the changes of a task, and no one version; gos v change show --at task:nsuztslk lists the points of the task, and point:PREFIX names one of them</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The <a href="cli.html#read-the-work-at-a-point">command reference</a> gives the forms of the names, and the rules
 of <code>update</code> and <code>checkout</code> at a point.</p>
@@ -1010,7 +1026,7 @@ of <code>update</code> and <code>checkout</code> at a point.</p>
 <p><code>gos v change link</code> writes a point by hand. Its members can be check-ins of the code or of a
 compartment, versions of the change and the state of a task. Give each check-in as the name of its
 compartment, a colon and a prefix of its hash:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb58"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change link task:nsuztslk --checkin agent:7b3e91c0d5 --task nsuztslk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb59"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change link task:nsuztslk --checkin agent:7b3e91c0d5 --task nsuztslk
 linked a point to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
 point:a91c3e5d7f
   checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
@@ -1018,7 +1034,7 @@ point:a91c3e5d7f
 <p><code>gos v change unlink</code> withdraws a point. It writes a private record that marks the point withdrawn, so
 the history keeps the point. <code>change show</code> then lists it under <code>withdrawn points:</code>. <code>show --at</code> and
 the version name <code>point:a91c3e5d7f</code> leave it out:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb59"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change unlink point:a91c3e5d7f
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb60"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change unlink point:a91c3e5d7f
 withdrew point:a91c3e5d7f of the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private; the history keeps it
 $ gos v cat -r point:a91c3e5d7f --path .agents/fix.log  # exit status 1
 point:a91c3e5d7f is withdrawn, so it names no version; gos v change show --at REF lists the live points</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1029,12 +1045,12 @@ point:a91c3e5d7f is withdrawn, so it names no version; gos v change show --at RE
 <p><code>gos v change describe</code> sets the title and the description of a change. <code>--title TEXT</code> sets the title,
 and <code>-m TEXT</code> or <code>-M FILE</code> sets the description. The change keeps its key, its versions and its points.
 <code>describe</code> writes them as a private ticket change, so no clone holds it:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb60"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change describe task:nsuztslk -m &#x27;Read the names from names.txt, and log each fix.&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb61"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change describe task:nsuztslk -m &#x27;Read the names from names.txt, and log each fix.&#x27;
 described the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When the work is finished, <code>gos v change done</code> marks the change done. The done mark names each version
 of the change, the two Git commits here. The command also writes an <code>implements</code> link to the task, which says
 that these versions implement the task. The folder then has no current change:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb61"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change done task:nsuztslk
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb62"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change done task:nsuztslk
 marked the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx done, with 2 versions, private
 implements: task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 current change: none where it was the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, so gos v change start or new names the next one
@@ -1070,7 +1086,7 @@ withdrawn points:
 <code>task:nsuztslk</code> now names no change, so a later <code>gos v change start task:nsuztslk</code> makes a new one.</p>
 <p><code>gos v change new</code> makes a change that belongs to no task, for work that no task tracks yet. It
 becomes the current change of the folder, as <code>start</code> does:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb62"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change new --title &#x27;Tidy the README&#x27;
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb63"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v change new --title &#x27;Tidy the README&#x27;
 made the change ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk, with no task, source git hello (wvokslxqkzqtkoxpmnlotklqmskxwxlk), private
 current change: ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The <a href="cli.html#describe-a-change">command reference</a> gives the rules of <code>new</code>, <code>describe</code> and <code>done</code>.</p>
@@ -1080,7 +1096,7 @@ current change: ylmrnkqzwopsuvtxkmlnoqrspuvwxyzk</code></pre></div><button title
 <p>In a working copy with no Git repository, Gossil holds the code, and the commit ties the code to the
 change. Open another working copy in a new folder, and start the change of the task there. The source
 of the change is that working copy:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb63"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/native
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/native
 $ cd ~/demo/native
 $ gos v open --repository ~/demo/hello.gossil --checkout native --root ~/demo/native
 Opened checkout native at ~/demo/native (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4)
@@ -1101,7 +1117,7 @@ current change: kkxkqkmqmpllzwksnoolmwzqkvmvnqms</code></pre></div><button title
 transaction a version of the change and a point. The version names the check-in of the code. The point
 names the version, that check-in, the check-in of each compartment that the working copy shows, and the
 state of each task of the change:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb64"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;print(&quot;Hello, names!&quot;)\n&#x27; &gt; hello.py
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;print(&quot;Hello, names!&quot;)\n&#x27; &gt; hello.py
 $ gos v commit --branch names --comment &quot;Greet the names&quot;
 Recorded private check-in: ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
 Wrote point:4b6aa9d669 of the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms, private:
@@ -1113,7 +1129,7 @@ User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="
 <p>The version and the point are private, even when the check-in is public. <code>--change CHANGE</code> or
 <code>--change task:ID</code> names another change of the native history. The address of the point is a version
 name, so <code>gos v cat</code> reads the code of the point:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r point:4b6aa9d669 --path hello.py
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r point:4b6aa9d669 --path hello.py
 print(&quot;Hello, names!&quot;)
 $ gos v close
 Closed checkout native; its files stay in ~/demo/native
@@ -1125,7 +1141,7 @@ $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="cod
 <p>Each command above checks only what it reads and writes. <code>gos v verify</code> checks the whole repository. It
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb67"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
 verified: 20 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1140,7 +1156,7 @@ check-in of <code>gos v init</code>. It also leaves out the records of the close
 <code>fossil backup</code>. The copy is safe while another <code>gos</code> command, such as a commit of your agent,
 writes to the file. A plain <code>cp</code> at that moment can give a torn copy, which mixes two states of the
 file. With a folder as the target, the backup gets the name of the repository file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb67"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb68"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
 Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
@@ -1154,7 +1170,7 @@ backup to the same file needs <code>--overwrite</code>. A backup with <code>--ov
 good backup with a file that <code>gos v verify</code> refuses.</p>
 <p>To go back to the backup, restore it. Before it writes, the restore keeps the current repository in a
 file beside it:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb68"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb69"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
 Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
 The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !
@@ -1163,7 +1179,7 @@ Run gos v verify --repository ~/demo/hello.gossil to prove the history
 $ rm ~/demo/hello.gossil.before-restore-*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The restore wrote a restore guard. Until you clear it, Gossil writes no public check-in, branch or tag.
 List the working files that no path pattern claims now, then clear the guard:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb69"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore-done
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb70"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore-done
 This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
 Working copy work at &#x27;~/demo/hello&#x27;: Git holds its code, so gos v add there takes only the paths of the compartments, and gos v commit records no code
 Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
@@ -1183,7 +1199,7 @@ says what a restore does to each checkout.</p>
 <p>On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
 file. No stock command that opens it as a repository can show your private data, serve it or destroy
 the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb70"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb71"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
 locked ~/demo/hello.gossil against stock Fossil
 Stock Fossil now refuses to open this file as a repository, with &quot;not a valid repository&quot;.
 These stop working on this file:
