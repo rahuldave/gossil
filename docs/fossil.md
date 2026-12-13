@@ -96,6 +96,27 @@ data and leaves each byte of the file as it was. The test also checks three case
 not stop. They are `fossil test-without-rowid`, `fossil login-group join` and the list of a folder. After
 `gos v unlock`, the stock commands work again. `just tutorial-fossil` runs the test.
 
+## The restore guard
+
+A restore with `gos v backup --restore` writes a restore guard into the SQLite file, and each backup of
+`gos v backup` holds one, as the [command reference](cli.md#the-restore-guard) says. While the guard
+stands, `gos` writes no public artifact. The guard is the config row `gossil-restore-guard`. Stock
+Fossil does not read it, so these stock actions are outside it:
+
+- `fossil commit` in a stock checkout of the SQLite file still writes a public check-in. A stock
+  checkout holds only what you put in its folder, and not the working files of a Gossil working copy.
+- `fossil sql` can delete the row, and then `gos` writes public artifacts again with no check.
+- `fossil rebuild` keeps the row. Each `gos` command then refuses the SQLite file for its lost Gossil
+  tables.
+- A stock clone of the SQLite file keeps the row, because it keeps each config row. The row holds no
+  private data.
+- A `fossil backup` of the SQLite file holds the row only when the SQLite file holds it. A
+  `fossil backup` that you put back in place of the SQLite file by hand gives `gos` no guard. So make
+  backups with `gos v backup`, whose copy always holds the row.
+
+[Lock the SQLite file](#lock-the-gossil-file-on-a-server-or-an-agent-host) to keep stock Fossil out of
+it.
+
 ## The safe pattern
 
 Keep the Gossil file to yourself, and give your team a stock clone:

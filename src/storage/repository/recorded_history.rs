@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 21 boundary.
+//! Admit this family only together with the immutable catalog 22 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -935,19 +935,19 @@ pub(super) fn near_date(stored: &Value, julian: f64) -> bool {
 }
 
 /// The recovery that a refusal of an artifact of stock Fossil names.
-pub(super) const FOREIGN_RECOVERY: &str = "Restore the backup that you made before the push or the stock command with gos v backup --repository REPO --restore BACKUP. A stock clone that holds the artifact sends it again on its next push: there, remove it with fossil purge checkins and its hash for a check-in, or fossil purge artifacts and its hash for another artifact, then make the change again with the commands that the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md lists";
+pub(super) const FOREIGN_RECOVERY: &str = "Restore the backup that you made before the push or the stock command with gos v backup --repository REPO --restore BACKUP. A stock clone that holds the artifact sends it again on its next push: there, remove it with fossil purge checkins and its hash for a check-in, or fossil purge artifacts and its hash for another artifact, then make the change again with the commands that the section \"Public artifacts that stock Fossil adds\" of docs/vcs.md lists. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
 
 /// The recovery that the refusal of private content that stock Fossil made public names.
-pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before the push with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup";
+pub(super) const EXPOSED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before the push with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash; if the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
 
 /// The recovery from private bytes that a check-in of stock Fossil made public. Fossil
 /// makes public each file that a public check-in names, also when the sender held
 /// only its hash, so the file cannot show that the bytes came from outside.
-pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted";
+pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has no command that removes a stock check-in, so restore the backup that you made before the pull, the push or the stock command with gos v backup --repository REPO --restore BACKUP, and in each stock clone that holds the check-in, run fossil purge checkins with its hash. If the bytes are meant to be public, commit the working file in a working copy on a shared branch of that backup; a stock check-in of the same bytes is then admitted. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
 
 /// The recovery from private content that stock Fossil made public in place, as
 /// `fossil publish` does.
-pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared";
+pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
 
 /// The first public artifact that shows private data in the rows of Fossil, the part
 /// of [`WriteTransaction::refuse_exposed`] that SQL reads. Each row gives the RID and
@@ -2346,7 +2346,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 21 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 22 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -3829,7 +3829,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 21 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 22 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.

@@ -122,6 +122,8 @@ impl From<StorageError> for Failure {
 async fn verify(repository: PathBuf, issue: Option<String>) -> Result<String, Failure> {
     let limits = crate::vcs_open::limits();
     let mut owner = LocalOwnerRepository::open_read_only(&repository, limits).await?;
+    // The proof admits the restore guard, and says that it stands.
+    crate::vcs_open::guarded(&mut owner, &repository).await?;
     let Some(prefix) = issue else {
         let summary = owner.verify(limits).await?;
         // Rule 7 of the proof of a purged history: the wipe of each purge is finished.

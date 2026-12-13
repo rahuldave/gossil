@@ -76,6 +76,9 @@ pub use repository::{CaptureEntry, CaptureExportOutcome, CaptureExportRequest, c
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};
 #[cfg(test)]
 pub(crate) use repository::{IssuePhase, inject_issue_failure, inject_row_ceiling};
+pub use repository::{
+    RestoreCheck, UnclaimedFile, UnclaimedKind, WorkingCopyCheck, WorkingCopyFiles, guard_cause,
+};
 pub(crate) use repository::{claim_next_words, claim_owner_words};
 mod lifecycle;
 mod lock_holder;

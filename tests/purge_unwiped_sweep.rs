@@ -275,6 +275,21 @@ const CASES: &[Case] = &[
         ],
         Kind::Write,
     ),
+    case(
+        &["v", "backup", "--repository", "{repo}", "--restore-done"],
+        Kind::Read,
+    ),
+    case(
+        &[
+            "v",
+            "backup",
+            "--repository",
+            "{repo}",
+            "--restore-done",
+            "--yes",
+        ],
+        Kind::Write,
+    ),
     case(&["i", "task", "create", "-d", "d", "second"], Kind::Write),
     case(&["i", "task", "list"], Kind::Read),
     case(&["i", "task", "show", "{task}"], Kind::Read),

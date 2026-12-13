@@ -270,7 +270,17 @@ async fn state(path: &Path) -> Vec<(String, Vec<Vec<libsql::Value>>)> {
         let name: String = row.get(0).unwrap();
         let mut cursor = connection
             .query(
-                &format!("SELECT * FROM \"{}\"", name.replace('"', "\"\"")),
+                &format!(
+                    "SELECT * FROM \"{}\"{}",
+                    name.replace('"', "\"\""),
+                    // A bind that builds a lost locator writes the restore guard, and
+                    // changes nothing else.
+                    if name == "config" {
+                        " WHERE name <> 'gossil-restore-guard'"
+                    } else {
+                        ""
+                    }
+                ),
                 (),
             )
             .await

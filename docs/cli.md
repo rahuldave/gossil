@@ -758,7 +758,11 @@ If `checkout.json` is missing, rootless open can reconstruct it from the exact
 existing registration. When no marker exists, run from the registered root
 itself. Recovery authenticates exactly one matching registration and preserves
 its identities, native keys and registration count. It allocates no checkout
-and repairs no database state. An incomplete marker prevents a new registration
+and repairs no database state. It writes only the
+[restore guard](#the-restore-guard), because the repository file that it names can
+be an older copy.
+
+An incomplete marker prevents a new registration
 through `--root`. Malformed or conflicting locators remain conflicts and are
 never replaced.
 
@@ -5021,17 +5025,20 @@ held for 15 seconds, the command runs once more, as the section
 
 ## Back up and restore a repository
 
-Copy the repository into a backup file, or write a backup back over the repository:
+Copy the repository into a backup file, write a backup back over the repository, or check the working
+files after a restore and clear its guard:
 
 ```sh
 gos v backup --repository REPO [--overwrite] FILE|DIRECTORY
 gos v backup --repository REPO --restore BACKUP
+gos v backup --repository REPO --restore-done [--yes]
 ```
 
 The four forms `gossil vcs backup`, `gossil v backup`, `gos vcs backup` and `gos v backup` all run
-the command. A lone `--help` or `-h` prints the two usage lines. Each option may appear once, in any order.
-`--restore` takes no `FILE` and no `--overwrite`. Any other form exits with 1 and prints the usage
-lines.
+the command. A lone `--help` or `-h` prints the three usage lines. Each option may appear once, in any order.
+`--restore` takes no `FILE` and no `--overwrite`. `--restore-done` takes no `FILE`, no `--restore` and
+no `--overwrite`, and only `--restore-done` takes `--yes`. Any other form exits with 1 and prints the
+usage lines.
 
 Keep a backup where only you can read it. It holds all private data, which is every private file,
 private check-in, private tag and task of the repository, as the repository does. Do not push it, serve
@@ -5053,12 +5060,17 @@ gets the name of the repository file in that folder, as in Fossil.
 The command writes the copy to a new file in the folder of the target, and syncs it to the disk. It
 checks the copy as it checked the repository. Only then does it give the copy its name with a hard
 link. With `--overwrite`, a rename replaces the old backup. So a failure leaves no part of a backup
-under the target name, and keeps the old backup. On success the command prints two lines:
+under the target name, and keeps the old backup. On success the command prints three lines:
 
 ```text
 Backed up repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b to /home/me/backups/hello.gossil (790528 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+The backup holds a restore guard: a repository restored or copied from it writes nothing public until gos v backup --restore-done --yes clears the guard.
 ```
+
+The copy holds the [restore guard](#the-restore-guard). So when you put a backup back in place of the
+repository, by a restore, by `gos v backup --overwrite` or by `cp`, Gossil writes nothing public until
+you check the working files.
 
 The command refuses these targets with exit 1, and writes no file:
 
@@ -5118,8 +5130,12 @@ lacks, and the command of the proof to run:
 Restored repository 2970dbe50a97851ec0ffaa1b8a51b3fb70c7d11b at /home/me/demo/hello.gossil from /home/me/backups/hello.gossil
 The repository from before the restore is in /home/me/demo/hello.gossil.before-restore-20261207T101500Z; it holds all private data, so remove it once the restore is right
 Checkout review is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository /home/me/demo/hello.gossil --checkout review --root . there
-Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository /home/me/demo/hello.gossil to prove the history
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !
+The restore went back to the path patterns of the backup, which can be older than the ones you had. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. So the restored repository holds a restore guard: Gossil writes nothing public until you check. Run gos v backup --repository '/home/me/demo/hello.gossil' --restore-done to list the working files that no pattern claims now, keep each private one private, then run it again with --yes to clear the guard
+Run gos v verify --repository /home/me/demo/hello.gossil to prove the history
 ```
+
+The section [the restore guard](#the-restore-guard) says what the guard refuses and how to clear it.
 
 The restore takes the project code, the checkouts and the pages from the copy of the backup, and
 not from the backup file. So a backup file that another process replaces during the restore cannot
@@ -5170,10 +5186,11 @@ The restored repository is not locked against stock Fossil, as the backup is not
 The repository then holds the history and the checkouts of the backup:
 
 - **A commit after the backup** is gone, and each checkout keeps its files. `gos v status` shows a
-  file that the commit changed as `E`, and a file that you deleted as `!`. The backup still tracks each
-  file that the commit removed, so remove it again with `gos v rm`. The backup does not track a file
-  that the commit added, so `gos v status` does not list it. Add it again with `gos v add`, then commit
-  again.
+  working file that the commit changed as `E`, and a working file that you deleted as `!`. The backup
+  still tracks each working file that the commit removed, so remove it again with `gos v rm`. The
+  backup does not track a working file that the commit added, so `gos v status` does not list it. Run
+  `gos v backup --restore-done` first: a pattern of the backup may no longer claim that working file,
+  and then `gos v add` would track it as code.
 - **A checkout that you opened after the backup** has no registration. Each command in its folder
   refuses with `no checkout is registered at FOLDER`. Remove its `.gossil` folder, and open it again
   with `gos v open --root .`.
@@ -5218,6 +5235,107 @@ restore refuses a `-wal` or `-shm` file that you may only read before it copies,
 the file, as the section [a read-only repository file](#a-read-only-repository-file) says. In each case
 the repository keeps each of its bytes.
 
+### The restore guard
+
+A restore can go back to an older list of path patterns. Say that a pattern of the compartment
+`agent` claimed `notes/*` after the backup, and a commit recorded `notes/plan.md` in a private
+check-in of the compartment. The backup does not hold that pattern. After the restore, no pattern
+claims `notes/plan.md`, so `gos v add` takes it as code, and a commit on `trunk` would make its bytes
+public.
+
+The problem starts when a folder that already holds working files meets a repository file whose path
+patterns were not written for those working files. So Gossil writes a restore guard each time it binds
+a folder to a repository file in a way that can lead to that. The guard is the config row
+`gossil-restore-guard`. It holds the cause, the time and a random value, and no private data. These
+commands write it:
+
+- **Each restore,** over a repository file or to a missing one. The folders of the working copies of
+  the old repository file can hold working files that are newer than the backup.
+- **Each backup.** The copy holds the guard, so a backup that you put back in place of the
+  repository by hand, such as with `cp` or `gos v backup --overwrite`, is guarded too.
+- **A [bind to a moved repository file](#open-a-backup-at-another-path),** because Gossil cannot tell
+  a moved repository file from an older copy.
+- **A `gos v open` without `--root` that builds the lost `.gossil` folder of a working copy again,**
+  because it can bind the folder to an older copy.
+- **A registration of a folder that holds something, with a repository file that is not fresh.** This
+  covers `gos v open --root`, an open again after `gos v close`, and the bind of a moved folder. The
+  folder holds something when its top level has an entry other than `.gossil`, or cannot be read. The
+  repository file is fresh when it holds no check-in other than the shared root, no native
+  compartment and no ticket. A folder over a Git worktree is no exception, because its `.git` can
+  leave the folder later.
+
+So Gossil writes no guard at the first import, when a new repository file from `gos v init` meets a
+full folder. It writes none for a second working copy in an empty folder either.
+
+The guard does not cover these cases, so take care with them:
+
+- **A copy of the repository file taken while it was still fresh,** such as a `cp` or a
+  `fossil backup` right after `gos v init`, opened later with `--root` in a full folder. Gossil
+  cannot tell it from a new repository file.
+- **A copy of the repository file that `gos v backup` did not make, put back at the same path by
+  hand.** Examples are a `cp` of the repository file, a `fossil backup` and a snapshot of the file
+  system. Gossil cannot tell such a copy from the repository file. Put such a copy back only with
+  `gos v backup --restore`, which writes the guard.
+- **A backup that a signal killed.** The copy of `gos v backup` gets the guard just after SQLite writes
+  it, before it gets its name. A kill between the two leaves a hidden copy `.NAME.backup-PID-NANOS`
+  with no guard in the folder of the target. Remove such a copy.
+- **Stock Fossil.** The [stock Fossil guide](fossil.md#the-restore-guard) gives its limits.
+
+While the guard stands, Gossil writes nothing public. Each of these commands refuses with exit 1
+before it writes:
+
+- a commit on `trunk` or on a shared branch, also with `--dry-run`;
+- `gos v commit --branch NAME --scope shared` and `gos v branch new --scope shared`;
+- `gos v tag add --scope shared`, and a `gos v branch close` or `reopen` of a shared branch.
+
+The refusal starts with
+`this SQLite file holds a restore guard, so Gossil writes nothing public`, and names the command
+that clears the guard. Each private write goes on, such as a commit on a private branch, a commit of
+the working files of a compartment alone, a capture and a private tag. `gos v add` and `gos v rm` go
+on too, because they read no byte of a working file. Each command that opens the repository prints a
+note on standard error while the guard stands, except `--restore` and `--restore-done`, which say it
+in their own text:
+
+```text
+NOTE: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code. Until you check, Gossil writes nothing public. Run gos v backup --repository '/home/me/demo/hello.gossil' --restore-done to list the working files to check.
+```
+
+`--restore-done` lists, for each working copy of the repository, each working file to check. A
+working file is listed when it is on disk, when no pattern claims it, and when the working copy does
+not track it as code. A pending add of the code is listed too. So is a row of the code that `gos v rm`
+marked, claimed or not, because `gos v add` would clear the mark and keep it as code.
+
+The list leaves out the names that `ignore-glob` and `clean-glob` match, as `gos v add .` does. Each
+name that starts with a dot, such as `.env`, stays in the list. The list leaves out a recorded working
+file of the code, even one whose bytes changed after the backup. `gos v status` shows such a working file as `E`.
+Each listed working file comes with the commands that keep it private:
+
+```text
+This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
+Working copy work at '/home/me/demo': these working files are claimed by no pattern, and the working copy does not record them as code. If one was private, keep it private:
+  'notes/plan.md', not tracked: cd '/home/me/demo' && gos v compartment edit 'agent' --add-path 'notes/plan.md'
+Working files to check: 1. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
+The guard stands. When each working file above is right, run gos v backup --repository '/home/me/demo/hello.gossil' --restore-done --yes to clear it
+```
+
+The list also names a working copy whose folder Gossil cannot read, and a working copy over a Git
+worktree. Check those folders by hand. When the repository has no compartment yet, the commands
+name the compartment `agent`, and the list says to run `gos i init` first, which makes it. The list
+reads only the registered working copies. Before you clear the guard, open again each working copy
+that the restore named as not in the backup, so that the list reads it too.
+
+Without `--yes`, the command only reads and clears nothing, so it also runs on a repository file
+that you may only read. With `--yes` it prints the list again, clears the guard, and prints
+`Cleared the restore guard. Gossil writes public check-ins, branches and tags again`. It clears the
+guard even when the list names working files, because you decide what is private. It clears only the
+guard that it read before the list. If a restore writes the guard again during the list, the command
+keeps that guard and exits with 1. On a repository with no guard it prints
+`This repository holds no restore guard, so there is nothing to clear`.
+
+The guard does not cover the saved state of `gos v undo`, which can put back working files from
+before the restore. Stock Fossil does not read the guard, as the
+[stock Fossil guide](fossil.md#the-restore-guard) says.
+
 ### Open a backup at another path
 
 A checkout names its repository by its path and its project code. So a checkout refuses a backup at
@@ -5227,6 +5345,10 @@ another path while its repository file is still there, with
 open binds the checkout to the backup, as it binds a moved repository file, and prints
 `Bound the moved repository of checkout ID again`. Bind each checkout of the repository in its own
 folder.
+
+Gossil cannot tell a moved repository file from an older copy, such as a backup. So the bind writes
+the [restore guard](#the-restore-guard). Its note and its list start with
+`gos v open bound a folder that already held working files to this repository`.
 
 ### Exit statuses of backup
 

@@ -311,6 +311,7 @@ which mixes two states of the file. Back up the demo repository:
 $ gos v backup --repository ~/demo/demo.gossil ~/demo/demo-backup.gossil
 Backed up repository ab042706da8aa5bfb662a523ba8eb25ca3b49fc4 to ~/demo/demo-backup.gossil (880640 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
+The backup holds a restore guard: a repository restored or copied from it writes nothing public until gos v backup --restore-done --yes clears the guard.
 ```
 
 Do not share the backup. It holds every private file, check-in and task of the repository. The command
@@ -327,8 +328,26 @@ beside it, so a restore of the wrong backup loses nothing:
 $ gos v backup --repository ~/demo/demo.gossil --restore ~/demo/demo-backup.gossil
 Restored repository ab042706da8aa5bfb662a523ba8eb25ca3b49fc4 at ~/demo/demo.gossil from ~/demo/demo-backup.gossil
 The repository from before the restore is in ~/demo/demo.gossil.before-restore-20261209T014433Z; it holds all private data, so remove it once the restore is right
-Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository ~/demo/demo.gossil to prove the history
+Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !
+The restore went back to the path patterns of the backup, which can be older than the ones you had. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. So the restored repository holds a restore guard: Gossil writes nothing public until you check. Run gos v backup --repository '~/demo/demo.gossil' --restore-done to list the working files that no pattern claims now, keep each private one private, then run it again with --yes to clear the guard
+Run gos v verify --repository ~/demo/demo.gossil to prove the history
 $ rm ~/demo/demo.gossil.before-restore-*
+```
+
+The restore wrote a restore guard. Until you clear it, Gossil writes no public check-in, branch or tag.
+List the working files that no path pattern claims now, then clear the guard:
+
+```text
+$ gos v backup --repository ~/demo/demo.gossil --restore-done
+This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
+Working copy work at '~/demo/work': each working file is claimed by a pattern or recorded as code
+Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
+The guard stands. When each working file above is right, run gos v backup --repository '~/demo/demo.gossil' --restore-done --yes to clear it
+$ gos v backup --repository ~/demo/demo.gossil --restore-done --yes
+This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
+Working copy work at '~/demo/work': each working file is claimed by a pattern or recorded as code
+Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
+Cleared the restore guard. Gossil writes public check-ins, branches and tags again
 ```
 
 The restore takes the write lock of the repository before it keeps the old file, and holds the lock

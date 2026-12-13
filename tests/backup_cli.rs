@@ -282,7 +282,7 @@ fn each_form_backs_up_a_copy_that_verifies() {
         assert_eq!(
             text,
             format!(
-                "Backed up repository {id} to {} ({size} bytes)\nThe backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.\n",
+                "Backed up repository {id} to {} ({size} bytes)\nThe backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.\nThe backup holds a restore guard: a repository restored or copied from it writes nothing public until gos v backup --restore-done --yes clears the guard.\n",
                 target.display()
             )
         );
@@ -406,7 +406,9 @@ fn a_restore_with_several_checkouts() {
             "Restored repository {id} at {repo} from {backup}\n\
              The repository from before the restore is in {kept}; it holds all private data, so remove it once the restore is right\n\
              Checkout c is not in the backup. To use its folder again, remove the .gossil folder in it, then run gos v open --repository {repo} --checkout c --root . there\n\
-             Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !. Run gos v rm again for each file removed after the backup, and gos v add for each file added after it. Run gos v verify --repository {repo} to prove the history\n",
+             Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !\n\
+             The restore went back to the path patterns of the backup, which can be older than the ones you had. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. So the restored repository holds a restore guard: Gossil writes nothing public until you check. Run gos v backup --repository '{repo}' --restore-done to list the working files that no pattern claims now, keep each private one private, then run it again with --yes to clear the guard\n\
+             Run gos v verify --repository {repo} to prove the history\n",
             repo = r.repo.display(),
             backup = r.home.join("b.gossil").display(),
             kept = kept.display(),
@@ -480,9 +482,11 @@ fn a_restore_beside_an_open_log_keeps_the_file_whole() {
 #[test]
 /// A restore shows each file of a lost commit as the restore output says.
 ///
-/// A file that the lost commit changed shows as an edit, and a file that it removed and
-/// deleted shows as missing. A file that it added is not tracked. The edits commit again
-/// once each file is added and removed again.
+/// A working file that the lost commit changed shows as an edit, and a working file that
+/// it removed and deleted shows as missing. A working file that it added is not tracked,
+/// and the restore does not tell the user to add it, because a pattern of the backup may
+/// no longer claim it. The edits commit again on the private branch once each working file
+/// is added and removed again.
 fn a_restore_shows_how_to_record_lost_work_again() {
     let r = one_commit();
     r.add("a", "gone.txt", b"gone\n");
@@ -494,7 +498,8 @@ fn a_restore_shows_how_to_record_lost_work_again() {
     std::fs::remove_file(r.root("a").join("gone.txt")).unwrap();
     ok(r.commit("a"));
     let text = ok(r.restore("b.gossil"));
-    assert!(text.contains("Run gos v rm again for each file removed after the backup, and gos v add for each file added after it."));
+    assert!(!text.contains("gos v add for each file"), "{text}");
+    assert!(text.contains("holds a restore guard"), "{text}");
     assert_eq!(r.status("a"), "!\t\"gone.txt\"\nE\t\"notes.txt\"\n");
     ok(r.v("a", &["rm", "--path", "gone.txt"]));
     r.add("a", "new.txt", b"new\n");

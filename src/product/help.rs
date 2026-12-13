@@ -152,7 +152,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["backup"],
         usage: crate::vcs_backup::USAGE,
-        summary: "Copy the repository into a backup file that holds all private data, or restore a backup, as fossil backup does",
+        summary: "Copy the repository into a backup file that holds all private data, restore a backup, as fossil backup does, or check the working files after a restore and clear its guard",
         own_help: true,
     },
     VcsCommand {
