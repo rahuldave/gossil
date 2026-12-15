@@ -1624,7 +1624,6 @@ impl WriteTransaction<'_> {
                     && !cluster(*rid)
                     && controls.rids.binary_search(rid).is_err()
                     && !is_wiki(*rid)
-                    && admitted.published.binary_search(rid).is_err()
                 {
                     return Err(differs());
                 }

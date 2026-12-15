@@ -67,9 +67,10 @@ Read and follow @.agents/instructions/prose.md
   `src/storage/source_publish.rs`, builds slice 5 of step 9. `publish_source` makes public, in one
   transaction, the creation of the ticket of a Git entry, the payload of its declaration and its
   carrier, as `fossil publish` does. It removes their `private` rows and ledger rows and adds them to
-  `unsent` and `unclustered`. It writes the config row `gossil-compartment:LABEL` with the privacy
-  `shared`, and runs the full proof before it commits. It refuses `main`, `issues` and each native
-  compartment (CMP-T23), and refuses while the restore guard stands. Each location, change, point and
+  `unclustered`. It adds no `unsent` row, because Fossil 2.29 fails a whole push that sends an
+  attachment to a clone that already holds it. It writes the config row `gossil-compartment:LABEL`
+  with the privacy `shared`, and runs the full proof before it commits. It refuses `main`, `issues`
+  and each native compartment (CMP-T23), and refuses while the restore guard stands. Each location, change, point and
   task stays private. `published_ticket_refusal` and `attachment_privacy_refusal` there are the rule
   of a published entry.
   `refuse_exposed` runs both, and the guard of the tables that stay empty runs the second.

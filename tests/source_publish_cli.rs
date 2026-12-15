@@ -373,17 +373,18 @@ fn publish_makes_the_three_artifacts_of_the_entry_public() {
         ),
         ["0"]
     );
-    assert_eq!(
-        rows(
-            &repo,
-            "SELECT b.uuid FROM unsent u JOIN blob b ON b.rid=u.rid ORDER BY b.uuid"
-        ),
-        {
-            let mut sorted = hashes.clone();
-            sorted.sort();
-            sorted
-        }
+    // Each artifact is in `unclustered`, so a stock push offers it with an `igot` card and
+    // sends it only when the remote asks. The publish adds no row of `unsent`, which would send
+    // it unasked. Fossil 2.29 fails a whole push that sends an attachment to a clone that
+    // already holds it.
+    let unclustered = rows(
+        &repo,
+        "SELECT b.uuid FROM unclustered u JOIN blob b ON b.rid=u.rid",
     );
+    for hash in &hashes {
+        assert!(unclustered.contains(hash), "{hash} {unclustered:?}");
+    }
+    assert_eq!(rows(&repo, "SELECT count(*) FROM unsent"), ["0"]);
     assert!(
         fixture
             .gos(&["v", "source", "list"])
@@ -589,6 +590,18 @@ fn the_rule_of_a_published_entry_refuses_each_other_state() {
         assert!(output.stdout.is_empty(), "{sql}");
         assert_eq!(bytes(&fixture.repo()), before, "{sql}");
     }
+    // A row of `unsent` would make a stock push send the carrier unasked, and Fossil 2.29
+    // fails the whole push to a clone that already holds it. No stock command adds one. Only
+    // the full proof compares `unsent`, as for every other artifact.
+    let fixture = Fixture::new();
+    fixture.gos(&["v", "source", "publish", &fixture.id]);
+    edit(
+        &fixture.repo(),
+        &format!("INSERT INTO unsent VALUES({carrier})"),
+    );
+    let (code, stderr) = fixture.verify();
+    assert_ne!(code, Some(0));
+    assert!(stderr.contains("projection differs"), "{stderr}");
     // The proof of one task refuses a public creation that is no Git entry.
     let fixture = Fixture::new();
     edit(
@@ -774,6 +787,48 @@ fn stock_fossil_clones_a_published_entry_and_nothing_private() {
             !holds(&bytes, root_text.as_bytes()),
             "{name} holds the root"
         );
+    }
+    // The first push to a clone made before the publish, or after it, succeeds, and the
+    // second push sends nothing. Fossil 2.29 fails a whole push that sends an attachment to a
+    // clone that already holds it, so the publish leaves no row of `unsent`.
+    for name in ["after-file", "after-url", "before-file", "before-url"] {
+        let target = format!("file://{}", home.join(name).display());
+        for round in [1, 2] {
+            let output = fossil(home, home, &["push", "-R", &repo_arg, &target]);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(output.status.success(), "{name} push {round}: {text}");
+            assert!(!text.contains("rror"), "{name} push {round}: {text}");
+            let sent = if round == 2 || name.starts_with("after") {
+                "Artifacts sent: 0 "
+            } else {
+                "Artifacts sent: 3 "
+            };
+            assert!(text.contains(sent), "{name} push {round}: {text}");
+            assert_eq!(fixture.verify(), (Some(0), String::new()), "{name}");
+        }
+        let path = home.join(name);
+        for hash in &hashes {
+            assert_eq!(
+                rows(
+                    &path,
+                    &format!("SELECT count(*) FROM blob WHERE uuid='{hash}' AND size>=0")
+                ),
+                ["1"],
+                "{name} {hash}"
+            );
+        }
+        assert_eq!(
+            rows(&path, "SELECT count(*) FROM attachment"),
+            ["1"],
+            "{name}"
+        );
+        let output = fossil(home, home, &["pull", "-R", &repo_arg, &target]);
+        assert!(output.status.success(), "{name} pull");
+        assert_eq!(fixture.verify(), (Some(0), String::new()), "{name}");
     }
     // A stock commit in a checkout of the clone, pushed back, keeps verify passing.
     let team = home.join("team");

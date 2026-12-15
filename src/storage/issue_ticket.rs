@@ -141,8 +141,9 @@ const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SE
 /// the private ledger, and a published artifact has neither. The last count adds the
 /// rows of `leaf`, `phantom`, `orphan`, `backlink`, `mlink`, `plink` and `cherrypick` that
 /// name the creation, and each attachment of the ticket other than a public carrier of its
-/// declaration with a public payload. `unsent` and `unclustered` may hold the creation, as
-/// `fossil publish` leaves it, and a stock push or cluster takes it out of them.
+/// declaration with a public payload. The counts leave out `unclustered`, which may hold the
+/// creation after the publish until a stock cluster takes it out. They also leave out
+/// `unsent`, which the full proof compares.
 const PUBLIC_ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3)+(SELECT count(*) FROM g_private_ledger WHERE rid=?3),(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND NOT EXISTS(SELECT 1 FROM blob s JOIN private p ON p.rid=s.rid WHERE s.uuid=a.src) AND EXISTS(SELECT 1 FROM blob s WHERE s.uuid=a.src) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact' AND k.gossil_paths IS NULL AND k.gossil_declaration='\"'||a.src||'\"' AND a.filename='gossil-compartment-'||a.src||'.json')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink WHERE fid=?3)+(SELECT count(*) FROM mlink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)";
 
 /// The refusal of every ticket shape other than one private task or project creation.

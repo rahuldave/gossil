@@ -5,10 +5,17 @@
 //! write transaction it makes public three artifacts of the entry. They are the creation of
 //! its ticket, the payload of its declaration and the carrier of that payload.
 //!
-//! It does what `publish_cmd` of Fossil 2.29 does for each of them. It removes the `private`
-//! row, adds the rows of `unsent` and `unclustered`, and also removes the row of the private
-//! ledger. A stock push then sends them. The call writes the config row
-//! `gossil-compartment:LABEL` of the entry, which only a shared compartment has (D3). It
+//! For each of them it does what `publish_cmd` of Fossil 2.29 does, except that it adds no
+//! row of `unsent`. It removes the `private` row and the row of the private ledger, and adds
+//! a row of `unclustered`. A stock push then offers each artifact with an `igot` card, and
+//! sends it only when the remote asks for it.
+//!
+//! `publish_cmd` also adds a row of `unsent`, which makes a push send the artifact unasked.
+//! Fossil 2.29 crosslinks again an attachment that a push sends to a clone that already
+//! holds it. The plain `INSERT INTO attachment` of that crosslink then fails the whole push.
+//!
+//! The call writes the config row `gossil-compartment:LABEL` of the entry, which only a
+//! shared compartment has (D3). It
 //! writes no artifact and no receive record. The rows `ticket`, `ticketchng`, `event`,
 //! `tagxref` and `attachment` stay as they are, because Fossil derives the same rows for a
 //! public ticket and attachment.
@@ -34,7 +41,7 @@ use super::issue_ticket::proof_row_bytes;
 use super::recorded_history::{FOREIGN_RECOVERY, PUBLISHED_RECOVERY, bounded_rows};
 use super::update::text_value;
 use super::{AdmissionLimits, LocalOwnerRepository, StorageError};
-use crate::storage::{WriteTransaction, content::Budget};
+use crate::storage::WriteTransaction;
 use libsql::Value;
 use std::collections::BTreeSet;
 
@@ -235,25 +242,6 @@ impl WriteTransaction<'_> {
             },
         )))
     }
-
-    /// Make one private artifact public, as `publish_cmd` of Fossil does.
-    /// # Arguments
-    /// * `rid` - The artifact.
-    /// * `work` - The operation's content ledger.
-    /// # Returns
-    /// Success when the artifact is public, in `unsent` and in `unclustered`, and has no row
-    /// of the private ledger.
-    /// # Errors
-    /// Gives the refusals of `make_public`, such as the restore guard, and SQL failures.
-    async fn publish_artifact(&mut self, rid: i64, work: &mut Budget) -> Result<(), StorageError> {
-        self.make_public(rid, work).await?;
-        self.execute_bound(
-            "INSERT OR IGNORE INTO unsent(rid) VALUES(?1)",
-            vec![Value::Integer(rid)],
-        )
-        .await?;
-        Ok(())
-    }
 }
 
 impl LocalOwnerRepository {
@@ -390,7 +378,7 @@ impl LocalOwnerRepository {
                 artifact.lines = artifact_lines(&bytes);
             }
             for rid in rids {
-                tx.publish_artifact(rid, &mut budget).await?;
+                tx.make_public(rid, &mut budget).await?;
             }
             // A stale row of the same name, which no command writes, gets the value of the entry.
             tx.execute_bound(

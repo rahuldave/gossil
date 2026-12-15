@@ -1487,8 +1487,7 @@ impl super::WriteTransaction<'_> {
                 "SELECT EXISTS(SELECT 1 FROM transaction_events)",
             ),
             ("transactions", "SELECT EXISTS(SELECT 1 FROM transactions)"),
-            // `unsent` may hold the artifacts of a published Git entry, as `fossil publish`
-            // leaves them, and the comparison of the shared tables admits only those.
+            ("unsent", "SELECT EXISTS(SELECT 1 FROM unsent)"),
         ];
         for &(table, sql) in EMPTY_TABLES {
             // SQL literals enumerate the fixed reviewed schema inventory above.

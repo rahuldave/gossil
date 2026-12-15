@@ -3668,10 +3668,16 @@ public and what does not:
 | Each change, version, point, done mark, link and description | Private |
 | Each task and project, and each native compartment with its patterns and check-ins | Private |
 
-The publish writes no new artifact and no receive record. It does what `fossil publish` does for
-the three artifacts. It removes their rows of the table `private` and adds them to `unsent` and
-`unclustered`. It also removes their rows of the private ledger. The ID of the project becomes public,
-because the ticket holds it.
+The publish writes no new artifact and no receive record. It removes the rows of the three
+artifacts in the table `private` and in the private ledger, and adds them to the table `unclustered`.
+A stock push then names each of them to the remote, and sends it only when the remote lacks it. The
+ID of the project becomes public, because the ticket holds it.
+
+Stock `fossil publish` also adds the artifacts to the table `unsent`, so that a push sends them
+unasked. The publish of Gossil adds no row to `unsent`. Fossil 2.29 fails the whole push when it sends
+an attachment to a clone that already holds it, with `UNIQUE constraint failed: attachment.attachid`.
+So with an `unsent` row, the first push to a clone made after the publish would fail. `gos v verify`
+refuses an `unsent` row of a published artifact.
 
 `-n` or `--dry-run` prints the list of what would become public, and writes nothing. The list gives
 the payload, the config row, and each card of the ticket and of the attachment except the Z card. A
@@ -3710,7 +3716,9 @@ the config row names the entry as shared, and other writes do not read that row.
 A stock clone of the SQLite file has none of the tables of Gossil, so `gos` does not open it. No command
 yet lets a second SQLite file of Gossil use the published entry. With the pinned Fossil,
 `just record-oracle` checks that both clone forms and a push hold the three artifacts. It also checks
-that they hold no byte of a location, a change, a point, a task or a check-in of a compartment.
+that they hold no byte of a location, a change, a point, a task or a check-in of a compartment. It
+checks clones made before the publish and clones made after it. The first push and the first pull to
+each clone pass, and `gos v verify` passes after each.
 
 Every version, point, change and link that this build writes stays private. A publish of a change, a
 task or a point is in the section [Not yet in Gossil](tutorial.md#not-yet-in-gossil) of the tutorial.
