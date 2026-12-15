@@ -253,7 +253,8 @@ impl LocalOwnerRepository {
             tx.store_change(&self.principal, &mut creation, origin, &bytes, &mut budget, &mut sql, &mut parse).await?;
             // The checks of a new compartment, on the stored rows.
             let rows = bounded_rows(&mut tx, super::change_store::ALL_COMPARTMENTS, vec![], usize::MAX, super::issue_ticket::proof_row_bytes(limits.admission), &mut budget).await?;
-            tx.check_compartment_config(&rows, &mut budget).await?;
+            let published = tx.published_registry().await?;
+            tx.check_compartment_config(&rows, &published, &mut budget).await?;
             tx.refuse_equal_patterns(&mut budget).await?;
             tx.refuse_foreign_claims(&mut budget).await?;
             tx.check_recording_state(&self.principal, limits.admission, &mut budget).await?;

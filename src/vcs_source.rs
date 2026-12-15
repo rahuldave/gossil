@@ -50,8 +50,8 @@ use crate::change_record::{Backend, CompartmentDeclaration, EntityId, Record, Ro
 use crate::git_reader::{GitReadError, GitRepository};
 use crate::product::issue::{IssueFailure, NOT_BOUND};
 use crate::storage::{
-    DefaultLocation, PrivateRecordWrite, SourceEntry, SourceForgotten, SourceLocate, SourceLocated,
-    SourceLocation, to_hex,
+    CompartmentEntry, DefaultLocation, PrivateRecordWrite, SourceEntry, SourceForgotten,
+    SourceLocate, SourceLocated, SourceLocation, SourcePublished, to_hex,
 };
 use std::{
     ffi::OsString,
@@ -61,7 +61,7 @@ use std::{
 };
 
 /// The usage of `source`.
-pub(crate) const USAGE: &str = "Usage: gossil vcs source add --backend git --path PATH [--label TEXT] [--repository REPO]\n       gossil vcs source locate REG_ID --path PATH [--default] [--replace LOCATION_ID] [--repository REPO]\n       gossil vcs source forget REG_ID --path PATH [--repository REPO]\n       gossil vcs source list [--repository REPO]";
+pub(crate) const USAGE: &str = "Usage: gossil vcs source add --backend git --path PATH [--label TEXT] [--repository REPO]\n       gossil vcs source locate REG_ID --path PATH [--default] [--replace LOCATION_ID] [--repository REPO]\n       gossil vcs source forget REG_ID --path PATH [--repository REPO]\n       gossil vcs source list [--repository REPO]\n       gossil vcs source publish REG_ID [-n|--dry-run] [--repository REPO]";
 
 /// The parsed arguments of `source`.
 #[derive(Debug, PartialEq)]
@@ -104,6 +104,15 @@ enum Request {
         /// The repository, or `None` for the repository of the current checkout.
         repository: Option<PathBuf>,
     },
+    /// Publish a private Git entry.
+    Publish {
+        /// The repository, or `None` for the repository of the current checkout.
+        repository: Option<PathBuf>,
+        /// The registry ID, or the name of a compartment, which the command refuses.
+        registry: String,
+        /// Write nothing.
+        dry_run: bool,
+    },
 }
 
 /// The subcommands of `source`.
@@ -117,6 +126,8 @@ enum Sub {
     Forget,
     /// `list`.
     List,
+    /// `publish`.
+    Publish,
 }
 
 /// Build a usage failure.
@@ -143,6 +154,8 @@ struct Options {
     replace: Option<OsString>,
     /// `--default`.
     default: bool,
+    /// `-n` or `--dry-run`.
+    dry_run: bool,
     /// The registry ID of `locate` and `forget`.
     registry: Option<String>,
 }
@@ -161,7 +174,7 @@ fn options(
     args: &mut std::slice::Iter<'_, OsString>,
 ) -> Result<Option<Options>, IssueFailure> {
     let mut found = Options::default();
-    let positional = matches!(sub, Sub::Locate | Sub::Forget);
+    let positional = matches!(sub, Sub::Locate | Sub::Forget | Sub::Publish);
     while let Some(arg) = args.next() {
         let name = arg
             .to_str()
@@ -176,6 +189,13 @@ fn options(
             found.default = true;
             continue;
         }
+        if matches!(name, "-n" | "--dry-run") && sub == Sub::Publish {
+            if found.dry_run {
+                return Err(usage(&format!("{name} is given twice")));
+            }
+            found.dry_run = true;
+            continue;
+        }
         if positional && !name.starts_with('-') {
             if found.registry.is_some() {
                 return Err(usage(&format!("unknown source argument {name}")));
@@ -185,7 +205,7 @@ fn options(
         }
         let slot = match name {
             "--repository" => &mut found.repository,
-            "--path" if sub != Sub::List => &mut found.path,
+            "--path" if !matches!(sub, Sub::List | Sub::Publish) => &mut found.path,
             "--label" if sub == Sub::Add => &mut found.label,
             "--backend" if sub == Sub::Add => &mut found.backend,
             "--replace" if sub == Sub::Locate => &mut found.replace,
@@ -238,10 +258,11 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         Some("locate") => Sub::Locate,
         Some("forget") => Sub::Forget,
         Some("list") => Sub::List,
+        Some("publish") => Sub::Publish,
         Some("--help" | "-h") => return Ok(Request::Help),
         _ => {
             return Err(usage(
-                "source needs the subcommand add, locate, forget or list",
+                "source needs the subcommand add, locate, forget, list or publish",
             ));
         }
     };
@@ -254,6 +275,18 @@ fn request(args: &[OsString]) -> Result<Request, IssueFailure> {
         Sub::Locate => "locate",
         Sub::Forget => "forget",
         Sub::List => return Ok(Request::List { repository }),
+        Sub::Publish => {
+            // A name of a compartment gets the refusal of that compartment, so the ID is
+            // checked against the registry and not here.
+            let registry = found
+                .registry
+                .ok_or_else(|| usage("source publish needs REG_ID"))?;
+            return Ok(Request::Publish {
+                repository,
+                registry,
+                dry_run: found.dry_run,
+            });
+        }
     };
     if sub != Sub::Add {
         let registry = found
@@ -654,8 +687,8 @@ async fn list(repository: PathBuf) -> Result<Vec<SourceEntry>, IssueFailure> {
 /// # Arguments
 /// * `entry` - The entry.
 /// # Returns
-/// The line of the entry: the registry ID, the label, the backend and the object format or
-/// `-`, separated by tabs. Then one line for each location, indented by two spaces: its ID,
+/// The line of the entry: the registry ID, the label, the backend, the object format or
+/// `-`, and `private` or `shared`, separated by tabs. Then one line for each location, indented by two spaces: its ID,
 /// its root, `default` or `-`, and the key of its current change or `-`, separated by tabs,
 /// in the order of the bytes of the roots. Each line has a final newline.
 fn line(entry: &SourceEntry) -> String {
@@ -664,6 +697,7 @@ fn line(entry: &SourceEntry) -> String {
         entry.label.clone(),
         entry.backend.clone(),
         entry.object_format.clone().unwrap_or_else(|| "-".into()),
+        if entry.shared { "shared" } else { "private" }.to_owned(),
     ];
     let mut text = format!("{}\n", fields.join("\t"));
     // The location IDs are random, so the lines follow the bytes of the roots.
@@ -1302,6 +1336,18 @@ fn execute(request: Request) -> Result<String, IssueFailure> {
                 .map(line)
                 .collect())
         }
+        Request::Publish {
+            repository,
+            registry,
+            dry_run,
+        } => {
+            let (repository, checkout) = selection(repository)?;
+            let done = runtime.block_on(crate::vcs_open::retry_locked(
+                || publish(repository.clone(), checkout.clone(), &registry, dry_run),
+                locked,
+            ))?;
+            Ok(published_text(&done, dry_run))
+        }
         Request::Locate {
             repository,
             registry,
@@ -1388,6 +1434,135 @@ pub(crate) fn exclude_lines(patterns: &[String]) -> String {
     text
 }
 
+/// Find the Git entry that the argument of `source publish` names, or refuse it.
+/// # Arguments
+/// * `all` - Every compartment of the repository.
+/// * `name` - The argument, a registry ID or the name of a compartment.
+/// # Returns
+/// The Git entry whose registry ID is the argument.
+/// # Errors
+/// Refuses `main`, `issues` and each native compartment (CMP-T23), and an ID that names no
+/// entry, with status 78. Refuses the label of a Git entry, and an argument that is no ID and
+/// no name, with status 64.
+fn publish_target<'a>(
+    all: &'a [CompartmentEntry],
+    name: &str,
+) -> Result<&'a CompartmentEntry, IssueFailure> {
+    let by_id = all.iter().find(|entry| entry.id == name);
+    let found = by_id.or_else(|| {
+        all.iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
+    });
+    let Some(entry) = found else {
+        return Err(if letters("REG_ID", name.to_owned()).is_ok() {
+            IssueFailure::new(
+                78,
+                format!(
+                    "gossil: no registry entry has the ID {name}; gos v source list lists them"
+                ),
+            )
+        } else {
+            usage(&format!(
+                "REG_ID {name} is not 32 letters from k to z; gos v source list prints each ID"
+            ))
+        });
+    };
+    let refused = |why: String| {
+        Err(IssueFailure::new(
+            78,
+            format!("gossil: {why}. Nothing was written"),
+        ))
+    };
+    match (entry.store.as_str(), entry.role.as_str()) {
+        ("git", _) if by_id.is_some() => Ok(entry),
+        ("git", _) => Err(usage(&format!(
+            "source publish takes the registry ID, and the entry {} has the ID {}",
+            entry.name, entry.id
+        ))),
+        ("gest", _) => refused(format!(
+            "{} is the compartment issues of the tasks of the project {}, and source publish publishes only the entry of a Git repository; each task stays private",
+            entry.name, entry.id
+        )),
+        ("native", "code") if entry.ticket.is_none() => refused(
+            "main is the code of this repository, whose trunk and shared branches are public already through commits, and source publish publishes only the entry of a Git repository".to_owned(),
+        ),
+        _ => refused(format!(
+            "{} ({}) is a native compartment, whose entry is never published, because its name and its role would enter a public ticket (CMP-T23)",
+            entry.name, entry.id
+        )),
+    }
+}
+
+/// Publish a Git entry, or check what a publish would make public.
+/// # Arguments
+/// * `repository` - The repository.
+/// * `checkout` - The checkout of the current folder.
+/// * `name` - The argument of the command.
+/// * `dry_run` - Write nothing.
+/// # Returns
+/// What the call made public, or would make public.
+/// # Errors
+/// Gives the refusals of [`publish_target`], of the checks of open and of the write.
+async fn publish(
+    repository: PathBuf,
+    checkout: String,
+    name: &str,
+    dry_run: bool,
+) -> Result<SourcePublished, IssueFailure> {
+    let admitted = if dry_run {
+        crate::vcs_open::admit_existing_dry(repository, checkout).await
+    } else {
+        crate::vcs_open::admit_existing(repository, checkout).await
+    };
+    let (mut owner, _) = admitted.map_err(|error| IssueFailure::from_error(&*error))?;
+    let limits = crate::vcs_open::limits();
+    let all = owner.compartments(limits).await.map_err(failure_of)?;
+    let entry = publish_target(&all, name)?;
+    owner
+        .publish_source(&entry.id, dry_run, limits)
+        .await
+        .map_err(failure_of)
+}
+
+/// Give the words of `source publish`.
+/// # Arguments
+/// * `done` - What the call made public, or would make public.
+/// * `dry_run` - Whether the call wrote nothing.
+/// # Returns
+/// The lines: the entry, each artifact with its lines indented, the config row, what stays
+/// private, and what the call did. Each line has a final newline.
+fn published_text(done: &SourcePublished, dry_run: bool) -> String {
+    let names = format!("the registry entry {} ({})", done.registry_id, done.label);
+    if done.already {
+        return format!("{names} is public already; nothing to write\n");
+    }
+    let mut text = if dry_run {
+        format!("source publish would make these public, for {names}:\n")
+    } else {
+        format!("source publish made these public, for {names}:\n")
+    };
+    for artifact in &done.artifacts {
+        text.push_str(&format!(
+            "  {}, the artifact {}:\n",
+            artifact.role, artifact.hash
+        ));
+        for line in &artifact.lines {
+            text.push_str(&format!("    {line}\n"));
+        }
+    }
+    text.push_str(&format!(
+        "  the config row {}, with the value {}\n",
+        done.config.0, done.config.1
+    ));
+    text.push_str("These stay private: each location and its root, the current change of each location, each change with its versions, points, done marks and links, each task and project, and each check-in of a compartment.\n");
+    if dry_run {
+        text.push_str("Dry run: nothing was written.\n");
+    } else {
+        text.push_str("A stock clone, pull or push now gets these artifacts. No gos command makes them private again, and each clone that holds them keeps them.\n");
+    }
+    text
+}
+
 /// Run `gos v source`.
 /// # Arguments
 /// * `args` - The arguments after `source`.
@@ -1415,6 +1590,119 @@ mod tests {
     /// Turn string slices into arguments.
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(OsString::from).collect()
+    }
+
+    /// `publish` takes one REG_ID, `-n` or `--dry-run` once, and `--repository`, and refuses
+    /// `--path` and a second dry run.
+    #[test]
+    fn source_parses_publish() {
+        let id = "k".repeat(32);
+        for dry in ["-n", "--dry-run"] {
+            assert_eq!(
+                request(&args(&["publish", dry, &id, "--repository", "r"])).unwrap(),
+                Request::Publish {
+                    repository: Some(PathBuf::from("r")),
+                    registry: id.clone(),
+                    dry_run: true,
+                }
+            );
+        }
+        assert_eq!(
+            request(&args(&["publish", "main"])).unwrap(),
+            Request::Publish {
+                repository: None,
+                registry: "main".into(),
+                dry_run: false,
+            }
+        );
+        for bad in [
+            vec!["publish"],
+            vec!["publish", &id, "-n", "-n"],
+            vec!["publish", &id, "--path", "p"],
+            vec!["publish", &id, &id],
+        ] {
+            assert_eq!(request(&args(&bad)).unwrap_err().status, 64, "{bad:?}");
+        }
+    }
+
+    /// Give a compartment entry of the list.
+    fn compartment(name: &str, id: char, role: &str, store: &str) -> CompartmentEntry {
+        CompartmentEntry {
+            name: name.into(),
+            id: id.to_string().repeat(32),
+            role: role.into(),
+            store: store.into(),
+            privacy: "private".into(),
+            ticket: (name != "main").then(String::new),
+            paths: None,
+        }
+    }
+
+    /// `publish` takes a Git entry by its ID, and refuses its label, `main`, `issues`, a
+    /// native compartment, an unknown ID and an argument that is no ID, with their statuses.
+    #[test]
+    fn publish_target_takes_only_the_id_of_a_git_entry() {
+        let all = [
+            compartment("main", 'l', "code", "native"),
+            compartment("issues", 'm', "issues", "gest"),
+            compartment("agent", 'n', "agentic", "native"),
+            compartment("web", 'o', "code", "git"),
+        ];
+        let web = "o".repeat(32);
+        assert_eq!(publish_target(&all, &web).unwrap().name, "web");
+        for (name, code, words) in [
+            ("web", 64, "has the ID"),
+            ("main", 78, "the code of this repository"),
+            ("MAIN", 78, "the code of this repository"),
+            ("issues", 78, "the compartment issues"),
+            ("agent", 78, "CMP-T23"),
+            (&*"n".repeat(32), 78, "CMP-T23"),
+            (&*"p".repeat(32), 78, "no registry entry has the ID"),
+            ("zz", 64, "is not 32 letters"),
+        ] {
+            let refused = publish_target(&all, name).unwrap_err();
+            assert_eq!(refused.status, code, "{name}");
+            assert!(
+                refused.message.contains(words),
+                "{name}: {}",
+                refused.message
+            );
+        }
+    }
+
+    /// The words of `publish` for a publish, a dry run and an entry that is public already.
+    #[test]
+    fn published_text_lists_each_artifact() {
+        let done = SourcePublished {
+            registry_id: "o".repeat(32),
+            label: "web".into(),
+            already: false,
+            artifacts: vec![crate::storage::PublishedArtifact {
+                hash: "ab".into(),
+                role: "the payload of the declaration".into(),
+                lines: vec!["{}".into()],
+            }],
+            config: ("gossil-compartment:web".into(), "{}".into()),
+        };
+        let dry = published_text(&done, true);
+        assert!(dry.starts_with("source publish would make these public, for the registry entry"));
+        assert!(dry.contains("  the payload of the declaration, the artifact ab:\n    {}\n"));
+        assert!(dry.contains("  the config row gossil-compartment:web, with the value {}\n"));
+        assert!(dry.ends_with("Dry run: nothing was written.\n"));
+        let made = published_text(&done, false);
+        assert!(made.starts_with("source publish made these public"));
+        assert!(made.ends_with("each clone that holds them keeps them.\n"));
+        let already = SourcePublished {
+            already: true,
+            ..done
+        };
+        assert_eq!(
+            published_text(&already, false),
+            format!(
+                "the registry entry {} (web) is public already; nothing to write\n",
+                "o".repeat(32)
+            )
+        );
     }
 
     /// `add` and `list` parse their options, and every other form is refused with its status.
@@ -1550,11 +1838,12 @@ mod tests {
             locations: vec![location("l", to_hex(b"/a")), location("m", "zz".into())],
             default_path: Some("/a".into()),
             currents: vec![("m".repeat(32), "n".repeat(32))],
+            shared: false,
         };
         assert_eq!(
             line(&entry),
             format!(
-                "{}\tproj\tgit\t-\n  {}\t/a\tdefault\t-\n  {}\tzz\t-\t{}\n",
+                "{}\tproj\tgit\t-\tprivate\n  {}\t/a\tdefault\t-\n  {}\tzz\t-\t{}\n",
                 "k".repeat(32),
                 "l".repeat(32),
                 "m".repeat(32),
@@ -1664,6 +1953,7 @@ mod tests {
             locations,
             default_path: None,
             currents: vec![],
+            shared: false,
         }
     }
 

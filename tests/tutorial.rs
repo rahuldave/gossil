@@ -307,6 +307,12 @@ fn the_mask_names_only_ids_times_and_versions() {
         assert_eq!(page.mask(text), text, "{text:?}");
     }
     assert_eq!(page.mask("gossil 0.36.2\n"), "gossil VERSION\n");
+    // The D card of an artifact and a time with an offset are times.
+    assert_eq!(page.mask("D 2026-11-25T12:21:52.339358064\n"), "D TIME\n");
+    assert_eq!(
+        page.mask("\"2026-11-25T12:21:52.339358064+00:00\"\n"),
+        "\"TIME\"\n"
+    );
 }
 
 #[test]

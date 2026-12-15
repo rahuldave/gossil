@@ -1562,6 +1562,13 @@ fn actions() -> Vec<Action> {
             private: &["B15PRIV", "b15code"],
         },
         Action {
+            key: "`gos v source publish` of a Git entry",
+            // The root of the location, b16code, stays private; the label and the entry
+            // become public.
+            script: r#"mkdir "$RUN/b16code" && cd "$RUN/b16code" && git init -q -b main && echo b16 > a.txt && git add a.txt && git -c user.name=me -c user.email=me@example.com commit -q -m b16 && cd "$CK" && id=$(gos v source add --backend git --path "$RUN/b16code" --label b16pub | head -n 1) && gos v source publish "$id" >/dev/null"#,
+            private: &["b16code"],
+        },
+        Action {
             key: "A second checkout from `gos v open`, and `gos v close` of it",
             script: r#"mkdir "$RUN/two" && gos v open --repository "$R" --checkout two --root "$RUN/two" && cd "$RUN/two" && gos v close --repository "$R" --checkout two"#,
             private: &[],

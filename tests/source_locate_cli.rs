@@ -383,7 +383,7 @@ fn src_t02_two_worktrees_of_one_repository_have_their_own_current_change() {
     assert_eq!(
         f.list(),
         format!(
-            "{}\tweb\tgit\tsha1\n  {first}\t{}\tdefault\t{key_web}\n  {second}\t{}\t-\t{key_wt}\n",
+            "{}\tweb\tgit\tsha1\tprivate\n  {first}\t{}\tdefault\t{key_web}\n  {second}\t{}\t-\t{key_wt}\n",
             f.entry,
             f.web.display(),
             wt.display()
@@ -897,7 +897,7 @@ fn src_t18_forget_removes_a_location_and_keeps_the_entry() {
     );
     assert!(forgot.contains("the post-commit hook at"), "{forgot}");
     assert!(!forgot.contains("other locations"), "{forgot}");
-    assert_eq!(f.list(), format!("{}\tweb\tgit\tsha1\n", f.entry));
+    assert_eq!(f.list(), format!("{}\tweb\tgit\tsha1\tprivate\n", f.entry));
     assert_eq!(query(&f.repo, "SELECT count(*) FROM g_git_checkout"), ["0"]);
     f.verified();
     // A path of no location is refused, with the list of none.

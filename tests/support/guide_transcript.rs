@@ -115,6 +115,10 @@ fn id_letter(byte: u8) -> bool {
 }
 
 /// Replace each Gest time, such as `2026-11-25T12:21:52.339358Z`, with `TIME`.
+///
+/// A time with a fraction of nine digits and no `Z`, such as the D card
+/// `2026-11-25T12:21:52.339358064` of an artifact, or a time with the offset `+00:00`, such
+/// as `2026-11-25T12:21:52.339358064+00:00`, is a time too.
 /// # Arguments
 /// * `text` - The text.
 /// # Returns
@@ -145,6 +149,17 @@ fn mask_times(text: &str) -> String {
             if bytes.get(end) == Some(&b'Z') {
                 out.push_str("TIME");
                 i = end + 1;
+                continue;
+            }
+            // A fraction of nine digits, the nanoseconds of a card, or an offset.
+            let nanos = end == i + SHAPE.len() + 10;
+            let offset = text[end..].starts_with("+00:00");
+            if nanos || offset {
+                if offset {
+                    end += "+00:00".len();
+                }
+                out.push_str("TIME");
+                i = end;
                 continue;
             }
         }

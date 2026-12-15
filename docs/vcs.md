@@ -538,7 +538,7 @@ gos v source list
 `source add` reads the Git repository and writes nothing into it. It prints the registry ID of the
 entry. Then it prints the lines to add to `.git/info/exclude`, so that Git does not see the files of
 Gossil and the working files that the compartments claim. Do not add them to `.gitignore`, which Git
-commits. The entry is private, so a stock clone does not get it. The
+commits. A new entry is private, so a stock clone does not get it. The
 [command reference](cli.md#register-a-git-repository) gives the refusals.
 
 A location of an entry is a folder of this machine that holds a worktree of its Git
@@ -554,6 +554,19 @@ gos v source forget REG_ID --path ../hello-two
 current change, and each `gos v change` command takes the location of the current folder. `forget`
 keeps the entry and every record. Locations are local to this machine, so no clone gets them. The
 [command reference](cli.md#add-or-forget-a-location-of-an-entry) gives the options and the refusals.
+
+To let a stock clone know the Git repository by its registry ID, publish the entry:
+
+```sh
+gos v source publish REG_ID --dry-run
+gos v source publish REG_ID
+```
+
+The dry run lists each artifact and field that would become public, and writes nothing. The publish
+makes public the ticket of the entry, the payload of its declaration and the attachment that carries
+it, so a clone, a pull or a push carries them. Each location, change, point and task stays private. No
+command makes the entry private again. The [command reference](cli.md#publish-an-entry) gives the
+table of what becomes public and the refusals.
 
 `gos v change start` then names the change of a task with the repository as its source, as the
 [command reference](cli.md#start-the-change-of-a-task) says. When the work is committed to Git,

@@ -222,6 +222,11 @@ const CASES: &[Case] = &[
         Kind::Write,
     ),
     case(
+        &["v", "source", "publish", "{entry}", "--dry-run"],
+        Kind::Dry,
+    ),
+    case(&["v", "source", "publish", "{entry}"], Kind::Write),
+    case(
         &["v", "compartment", "new", "sweep", "--path", "sweep/*"],
         Kind::Write,
     ),

@@ -1,4 +1,4 @@
-//! Store and replay private Gest task and project tickets in a catalog 23 repository.
+//! Store and replay private Gest task and project tickets in a catalog 24 repository.
 //!
 //! See the [issue ticket guide](https://rahuldave.com/gossil/issue-ticket.html) for
 //! the rows, the limits of this build and a library example.
@@ -132,6 +132,18 @@ const NO_PROJECT: &str = "a stored task names a project that the repository does
 /// Each lookup uses an index or a primary key. No index reaches `mlink.pmid` or
 /// `plink.baseid`, so only the full proof refuses a row that names the artifact there.
 const ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private p JOIN g_private_ledger g ON g.rid=p.rid WHERE p.rid=?3),(SELECT count(*) FROM unsent WHERE rid=?3 AND NOT EXISTS(SELECT 1 FROM mlink m JOIN private p ON p.rid=m.mid JOIN event e ON e.objid=m.mid WHERE m.fid=?3 AND e.type='ci'))+(SELECT count(*) FROM unclustered WHERE rid=?3)+(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink m WHERE m.fid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM mlink m WHERE m.pid=?3 AND NOT EXISTS(SELECT 1 FROM private p JOIN event e ON e.objid=p.rid WHERE p.rid=m.mid AND e.type='ci'))+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)";
+
+/// Counts the rows of the creation of a published Git entry that its proof reads by index,
+/// as [`ISSUE_ROWS`] counts them for a private issue.
+///
+/// The result is 1, 1, 0 and 0 for the creation `?3` of the ticket `?4`, whose tag `?1`
+/// with ID `?2` has one `tagxref` row. The third count is the `private` row and the row of
+/// the private ledger, and a published artifact has neither. The last count adds the
+/// rows of `leaf`, `phantom`, `orphan`, `backlink`, `mlink`, `plink` and `cherrypick` that
+/// name the creation, and each attachment of the ticket other than a public carrier of its
+/// declaration with a public payload. `unsent` and `unclustered` may hold the creation, as
+/// `fossil publish` leaves it, and a stock push or cluster takes it out of them.
+const PUBLIC_ISSUE_ROWS: &str = "SELECT (SELECT count(*) FROM tag WHERE tagname=?1),(SELECT count(*) FROM tagxref WHERE tagid=?2),(SELECT count(*) FROM private WHERE rid=?3)+(SELECT count(*) FROM g_private_ledger WHERE rid=?3),(SELECT count(*) FROM leaf WHERE rid=?3)+(SELECT count(*) FROM phantom WHERE rid=?3)+(SELECT count(*) FROM orphan WHERE rid=?3)+(SELECT count(*) FROM backlink WHERE srcid=?3 AND srctype<>2)+(SELECT count(*) FROM attachment a WHERE a.target=?4 AND NOT (NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND NOT EXISTS(SELECT 1 FROM blob s JOIN private p ON p.rid=s.rid WHERE s.uuid=a.src) AND EXISTS(SELECT 1 FROM blob s WHERE s.uuid=a.src) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=?4 AND k.gossil_kind='artifact' AND k.gossil_paths IS NULL AND k.gossil_declaration='\"'||a.src||'\"' AND a.filename='gossil-compartment-'||a.src||'.json')))+(SELECT count(*) FROM mlink WHERE mid=?3)+(SELECT count(*) FROM mlink WHERE fid=?3)+(SELECT count(*) FROM mlink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE pid=?3)+(SELECT count(*) FROM plink WHERE cid=?3)+(SELECT count(*) FROM cherrypick WHERE parentid=?3 OR childid=?3)";
 
 /// The refusal of every ticket shape other than one private task or project creation.
 const UNSUPPORTED: &str =
@@ -1049,6 +1061,9 @@ pub(super) struct ArtifactEntity {
     pub(super) paths: Option<Vec<String>>,
     /// The RID and the native name of each artifact of the ticket, the creation first.
     pub(super) artifacts: Vec<(i64, String)>,
+    /// Whether the creation is public, which only a Git entry that `gos v source publish`
+    /// published is.
+    pub(super) public: bool,
 }
 
 /// The facts of the issues that the full proof keeps.
@@ -1066,6 +1081,10 @@ pub(super) struct AdmittedIssues {
     /// The RID, the native name and the receipt of each ticket change, which has one
     /// `event` row and one `tagxref` row of the tag of its ticket.
     pub(super) changes: Vec<(i64, String, i64)>,
+    /// The RID of each artifact of a published Git entry, its creation, its payload and
+    /// its carrier, sorted. Each is public, and each other artifact of an issue or a record
+    /// is private.
+    pub(super) published: Vec<i64>,
 }
 
 impl AdmittedIssues {
@@ -1624,6 +1643,14 @@ impl WriteTransaction<'_> {
                         project_ids.extend(creation.typed_values().remove(0).as_text().cloned());
                     }
                     IssueRecord::Artifact(artifact) => {
+                        let public = bounded_scalar(
+                            self,
+                            "SELECT NOT EXISTS(SELECT 1 FROM private WHERE rid=?1)",
+                            vec![Value::Integer(*rid)],
+                            work,
+                        )
+                        .await?
+                            == 1;
                         let entity = ArtifactEntity {
                             rid: *rid,
                             gest_id: artifact.gest_id.to_string(),
@@ -1631,6 +1658,7 @@ impl WriteTransaction<'_> {
                             declaration: creation.declaration(),
                             paths: creation.paths(),
                             artifacts,
+                            public,
                         };
                         entities.insert(creation.ticket_id.clone(), entity);
                     }
@@ -1705,6 +1733,7 @@ impl WriteTransaction<'_> {
             &principal.repository,
             &project_ids,
             &records.compartments,
+            &records.published,
             row_bytes,
             work,
         )
@@ -1724,6 +1753,7 @@ impl WriteTransaction<'_> {
             rows,
             records: records.facts,
             changes,
+            published: records.published_rids,
         })
     }
 
@@ -1735,6 +1765,7 @@ impl WriteTransaction<'_> {
     ///   `g_storage` first.
     /// * `projects` - The Gest ID of each admitted project.
     /// * `registry` - The expected row of each declared registry entry, in column order.
+    /// * `published` - The registry ID of each published Git entry.
     /// * `row_bytes` - The ceiling of the bytes of one row.
     /// * `work` - The operation's content ledger.
     /// # Returns
@@ -1747,6 +1778,7 @@ impl WriteTransaction<'_> {
         host: &str,
         projects: &[String],
         registry: &[Vec<Value>],
+        published: &BTreeSet<String>,
         row_bytes: usize,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
@@ -1772,7 +1804,8 @@ impl WriteTransaction<'_> {
                 .map(String::as_str),
         )?;
         // D3 and point s: the config row of each compartment, and one owner of each pattern.
-        self.check_compartment_config(&expected, work).await?;
+        self.check_compartment_config(&expected, published, work)
+            .await?;
         self.refuse_equal_patterns(work).await
     }
 
@@ -2097,10 +2130,29 @@ impl WriteTransaction<'_> {
         };
         let one = Value::Integer(1);
         let all = Value::Integer(artifacts.len() as i64);
+        // Only the one creation of a Git entry that `gos v source publish` published is
+        // public, and the checks below prove that kind once the creation is read.
+        let public = bounded_rows(
+            self,
+            "SELECT NOT EXISTS(SELECT 1 FROM private WHERE rid=?1)",
+            vec![Value::Integer(rid)],
+            1,
+            64,
+            work,
+        )
+        .await?
+            == vec![vec![one.clone()]];
+        if public && artifacts.len() != 1 {
+            return Err(differs());
+        }
         for (other, rid, _, receipt) in &artifacts {
             let counts = bounded_rows(
                 self,
-                ISSUE_ROWS,
+                if public {
+                    PUBLIC_ISSUE_ROWS
+                } else {
+                    ISSUE_ROWS
+                },
                 vec![
                     Value::Text(tag.clone()),
                     Value::Integer(tagid),
@@ -2112,14 +2164,9 @@ impl WriteTransaction<'_> {
                 work,
             )
             .await?;
+            let held = Value::Integer(i64::from(!public));
             if *other != tagid
-                || counts
-                    != vec![vec![
-                        one.clone(),
-                        all.clone(),
-                        one.clone(),
-                        Value::Integer(0),
-                    ]]
+                || counts != vec![vec![one.clone(), all.clone(), held, Value::Integer(0)]]
             {
                 return Err(differs());
             }
@@ -2167,6 +2214,15 @@ impl WriteTransaction<'_> {
             .collect();
         if creation.changes.len().saturating_add(1) != artifacts.len()
             || receipts.len() != artifacts.len()
+        {
+            return Err(differs());
+        }
+        // A public creation is the creation of a Git entry, which holds a declaration and no
+        // path patterns.
+        if public
+            && !(matches!(creation.record, IssueRecord::Artifact(_))
+                && creation.declaration().is_some()
+                && creation.paths().is_none())
         {
             return Err(differs());
         }
