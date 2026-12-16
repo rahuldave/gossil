@@ -480,6 +480,13 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 <td>The entry is a private Gest artifact that holds the label, with a private attachment that carries the anchor commits. The root stays in the Gossil tables. Gossil writes nothing into Git.</td>
 </tr>
 <tr>
+<td><code>gos v source publish</code> of a Git entry</td>
+<td>the public part</td>
+<td>nothing private</td>
+<td>destroys Gossil tables</td>
+<td>The clone gets the ticket of the entry, the payload of its declaration and the attachment that carries it, so it holds the label, the registry ID and the anchor commits. Each location, change, point and task stays private. A clone has no Gossil tables, so <code>gos</code> does not open it.</td>
+</tr>
+<tr>
 <td>A second checkout from <code>gos v open</code>, and <code>gos v close</code> of it</td>
 <td>nothing</td>
 <td>nothing private</td>
