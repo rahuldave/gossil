@@ -1575,6 +1575,7 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         )),
         "{committed}"
     );
+    assert!(!committed.contains("checkin agent"), "{committed}");
     let code = fossil(
         &home,
         &[
@@ -1619,7 +1620,10 @@ fn stock_fossil_reads_a_change_and_no_clone_holds_one() {
         ],
     );
     let mut secrets: Vec<String> = rows.split_whitespace().map(str::to_owned).collect();
-    assert_eq!(secrets.len(), 45, "{rows}");
+    // The working copy at the root has no `.git`, so it shows no check-in C of the Git form
+    // that the worktree wrote, and its commit point names no C (slice 1 of the compartment
+    // branches amendment).
+    assert_eq!(secrets.len(), 44, "{rows}");
     secrets.extend([
         key,
         git_key,

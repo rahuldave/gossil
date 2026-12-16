@@ -529,9 +529,15 @@ fn the_hook_never_fails_a_commit() {
 #[test]
 fn bind_head_refuses_each_bad_state() {
     let fixture = Fixture::new(true);
-    // Two edits of one working file: another working copy records the plan first.
+    // Two edits of one working file: another working copy records the plan first. It too
+    // lies over a Git worktree, so that its notes are on the one branch of the compartment
+    // beside Git, which a take-in brings in.
     let other = fixture.home.join("other");
     std::fs::create_dir(&other).unwrap();
+    git(&fixture.home, &other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("o.txt"), "o\n").unwrap();
+    git(&fixture.home, &other, &["add", "o.txt"]);
+    git(&fixture.home, &other, &["commit", "-q", "-m", "other"]);
     gos_in(
         &fixture.home,
         &other,

@@ -110,8 +110,12 @@ pub(super) struct OwnTag {
     pub(super) receipt: i64,
     /// Its date.
     pub(super) julian: f64,
-    /// The name of the tag, `closed` or `sym-NAME`.
+    /// The name of the tag, `closed`, `sym-NAME`, or `gossil-code` or `gossil-git` of
+    /// the code card of a C.
     pub(super) tagname: String,
+    /// The value of the row: the hash or the Git commit of a code card, and no value for
+    /// each other card.
+    pub(super) value: Option<String>,
     /// The order key of the new `tag` row within the receipt. It is the RID for a public
     /// check-in of any writer, which Fossil's rules check, and whose tags may take their
     /// IDs in any order within the receipt. It is minus the RID for a private check-in of
@@ -742,16 +746,23 @@ impl WriteTransaction<'_> {
         // control artifact may replace, so the proof compares them after it admits the
         // control artifacts.
         let close = parents.branch.is_some_and(|branch| branch.close);
-        for tagname in close
-            .then(|| "closed".to_owned())
+        for (tagname, value) in close
+            .then(|| ("closed".to_owned(), None))
             .into_iter()
-            .chain(walked.tags.iter().map(|tag| format!("sym-{tag}")))
+            .chain(
+                walked
+                    .code
+                    .iter()
+                    .map(|(kind, value)| (kind.tag().to_owned(), Some(value.clone()))),
+            )
+            .chain(walked.tags.iter().map(|tag| (format!("sym-{tag}"), None)))
         {
             replay.own_tags.push(OwnTag {
                 rid: commit.rid,
                 receipt: commit.receipt,
                 julian: commit.julian,
                 tagname,
+                value,
                 order: if walked.fossil_rules {
                     commit.rid
                 } else {

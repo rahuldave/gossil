@@ -844,9 +844,13 @@ pub(super) fn check_point(
                         })
                     })
                 } else if facts.natives.contains(compartment) {
-                    let branch = super::compartment_branch::branch_name(compartment);
                     stored.is_some_and(|held| {
-                        held.private && held.branch.as_deref() == Some(branch.as_str())
+                        held.private
+                            && held
+                                .branch
+                                .as_deref()
+                                .and_then(super::compartment_branch::compartment_id)
+                                == Some(compartment.as_str())
                     })
                 } else {
                     return refuse(format!(

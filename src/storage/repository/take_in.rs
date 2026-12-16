@@ -1,12 +1,16 @@
-//! Take the later check-ins C of each compartment into a working copy.
+//! Take the target C of each compartment into a working copy.
 //!
-//! All working copies share the branch of a compartment (point 6 of the compartment
-//! addressing amendment). When another working copy records a later C, this working copy
-//! still shows an older one, or none. A commit, a plain `update` and the first update of
-//! `open` bring each such compartment to the tip of its branch. Each of them writes each
-//! working file that differs between the C that the working copy shows and the tip. They
-//! write through the journal of the update engine, so the next write command finishes a
-//! take-in that stopped in the middle.
+//! The target of a compartment is the C that the working copy should show. In Gossil alone
+//! it is the paired C of the head, the newest C whose code card names the head or else the
+//! paired C of its first parent (slice 1 of the compartment branches amendment). Over a Git
+//! worktree it is the tip of the one branch of the compartment, which all working copies
+//! share. When another working copy records a later C, this working copy still shows an
+//! older one, or none. A commit, a plain `update` and the first update of `open` bring each
+//! such compartment to its target.
+//!
+//! Each of them writes each working file that differs between the C that the working copy
+//! shows and the target. They write through the journal of the update engine, so the next
+//! write command finishes a take-in that stopped in the middle.
 //!
 //! Until merge exists, the take-in refuses two edits of one working file, a working file
 //! that this working copy changed and that the later check-ins changed too. It also refuses
@@ -36,7 +40,7 @@ pub struct TakenIn {
     pub name: String,
     /// The check-in C that the working copy showed, or `None` before its first.
     pub from: Option<String>,
-    /// The tip of the branch of the compartment, which the working copy shows after.
+    /// The target C of the compartment, which the working copy shows after.
     pub to: String,
     /// Each working file that the take-in writes or removes, in path order.
     pub changes: Vec<FileChange>,
@@ -55,7 +59,8 @@ pub(super) struct TakeIn {
     pub(super) shown: Vec<RecordedFile>,
     /// The hash of that C, or `None`.
     pub(super) shown_hash: Option<String>,
-    /// The tip of the branch.
+    /// The target C. It is the paired C of the head in Gossil alone, or the tip of the
+    /// branch over a Git worktree.
     pub(super) tip: RecordedCommit,
     /// The journal rows.
     pub(super) steps: Vec<Step>,
@@ -112,7 +117,7 @@ fn differs(before: &[RecordedFile], after: &[RecordedFile], path: &str) -> bool 
 /// # Arguments
 /// * `command` - The command that refuses, such as `commit`.
 /// * `name` - The name of the compartment.
-/// * `tip` - The hash of the tip of its branch.
+/// * `tip` - The hash of the target C of the compartment.
 /// * `edits` - One line for each working file, as the update engine names it.
 /// # Returns
 /// The refusal.
@@ -132,7 +137,7 @@ pub(super) fn two_edits(command: &str, name: &str, tip: &str, edits: &[String]) 
 /// command. The working copy keeps its C, and a commit of the code goes on.
 /// # Arguments
 /// * `compartment` - What the working copy shows of the compartment.
-/// * `tip` - The tip of its branch.
+/// * `tip` - The C that the compartment should show, its target.
 /// * `code` - Each path that the working copy tracks as code, before and after the
 ///   command.
 /// # Returns
@@ -175,6 +180,57 @@ pub(super) fn held_back(
     })
 }
 
+/// Refuse a commit that changes a code path that the target of a held compartment holds.
+/// A commit of such a path would record notes on the code branch (CBR-06, CBR-T26). An rm
+/// of the path ends the state, so only an edit or an add is refused.
+/// # Arguments
+/// * `compartment` - What the working copy shows of the compartment.
+/// * `tip` - The C that the compartment should show.
+/// * `code` - The paths that the working copy tracks as code.
+/// * `trees` - The code tree of the head, and the code tree that the commit records.
+/// # Returns
+/// Success when the compartment is not held, or the commit changes no such path.
+/// # Errors
+/// Names the path, the C of the compartment and the reason it is held.
+pub(super) fn refuse_held_edit(
+    compartment: &ShownCompartment,
+    tip: &RecordedCommit,
+    code: &BTreeSet<String>,
+    trees: (&[RecordedFile], &[RecordedFile]),
+) -> Result<(), StorageError> {
+    let Some(stays) = held_back(compartment, tip, code) else {
+        return Ok(());
+    };
+    let before: BTreeMap<&str, &RecordedFile> = trees
+        .0
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let after: BTreeMap<&str, &RecordedFile> = trees
+        .1
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let edited = |path: &String| match (before.get(path.as_str()), after.get(path.as_str())) {
+        (Some(old), Some(new)) => old.hash != new.hash || old.mode != new.mode,
+        (old, new) => old.is_none() && new.is_some(),
+    };
+    let Some(path) = tip
+        .files
+        .iter()
+        .filter_map(|file| code_clash(&file.path, code))
+        .find(edited)
+    else {
+        return Ok(());
+    };
+    Err(StorageError::state(format!(
+        "commit refuses the change of {path:?}: the compartment {} stays at {}, because {}. A commit of the change would record notes on the code branch. Run gos v revert --path {path:?} to drop the change, or gos v rm --path {path:?} and commit to end the state, which keeps the working file, then delete or move the working file before gos v update takes the notes in; nothing was changed",
+        compartment.name,
+        stays.from.as_deref().unwrap_or("no check-in"),
+        stays.held.as_deref().unwrap_or_default()
+    )))
+}
+
 /// Refuse a step that writes a working file at a reserved name of the repository
 /// database, before any write. The writer refuses such a name too, but only after the
 /// plan, and a refusal there would block the command.
@@ -208,7 +264,7 @@ pub(super) fn refuse_reserved<'a>(
 /// * `code` - Each path that the working copy tracks as code.
 /// # Returns
 /// The path of the code, or `None`.
-fn code_clash(path: &str, code: &BTreeSet<String>) -> Option<String> {
+pub(super) fn code_clash(path: &str, code: &BTreeSet<String>) -> Option<String> {
     if code.contains(path) {
         return Some(path.to_owned());
     }
@@ -231,7 +287,7 @@ fn code_clash(path: &str, code: &BTreeSet<String>) -> Option<String> {
 }
 
 /// Plan the take-in of one compartment: the working files that differ between the C
-/// that the working copy shows and the tip of its branch.
+/// that the working copy shows and its target C.
 ///
 /// It refuses an edit of a working file that the take-in changes, a path of the tip that
 /// the working copy holds as code, a working file that `gos v purge` removed, and an
@@ -239,7 +295,8 @@ fn code_clash(path: &str, code: &BTreeSet<String>) -> Option<String> {
 /// # Arguments
 /// * `pass` - The pass over the working copy.
 /// * `compartment` - What the working copy shows of the compartment.
-/// * `tip` - The tip of its branch.
+/// * `tip` - The target C, the paired C of the head in Gossil alone, or the tip of the
+///   branch over a Git worktree.
 /// * `states` - The state of each tracked path, by status's rule.
 /// * `code` - Each path that the working copy holds as code, before and after the
 ///   command.
@@ -274,7 +331,7 @@ pub(super) fn plan_take_in(
 /// Plan the move of one compartment from the C that the working copy shows to another C
 /// of its branch.
 ///
-/// The other C is the tip of the branch for a take-in, or the C that
+/// The other C is the target C for a take-in, or the C that
 /// `update --compartment NAME VERSION` names.
 ///
 /// It refuses an edit of a working file that the move changes, with `refusal`, and the
@@ -414,6 +471,21 @@ pub(super) fn tree_on_tip(
     tree.into_values().collect()
 }
 
+/// Give the empty target of a move to a version with no paired C, with no hash and no file.
+/// # Returns
+/// The target, whose empty hash [`WriteTransaction::take_in_rows`] reads as no C.
+pub(super) fn no_check_in() -> RecordedCommit {
+    RecordedCommit {
+        rid: 0,
+        hash: String::new(),
+        date: Vec::new(),
+        julian: 0.0,
+        receipt: 0,
+        files: Vec::new(),
+        parents: Vec::new(),
+    }
+}
+
 impl WriteTransaction<'_> {
     /// Read the tip of each compartment whose branch is ahead of the C that the working
     /// copy shows, with its working part only.
@@ -438,6 +510,11 @@ impl WriteTransaction<'_> {
         let mut behind = Vec::new();
         for compartment in shown {
             let Some(tip) = &compartment.tip else {
+                // A working copy that shows a C while the head has no paired C moves to no
+                // C: the move removes the working files of the compartment (CBR-06).
+                if compartment.shown.is_some() {
+                    behind.push((compartment, no_check_in()));
+                }
                 continue;
             };
             if compartment.shown.as_ref().map(|commit| &commit.hash) == Some(tip) {
@@ -530,6 +607,17 @@ impl WriteTransaction<'_> {
                 }
             }
         }
+        // A move to no C deletes the row of the compartment, and keeps the version of
+        // each pending add.
+        if head.is_empty() {
+            self.recording_execute(
+                "DELETE FROM g_checkout_compartment WHERE checkout_id=?1 AND compartment_id=?2",
+                vec![id(), Value::Text(take.id.clone())],
+                work,
+            )
+            .await?;
+            return Ok(());
+        }
         self.recording_execute(
             "UPDATE g_vfile SET vid=?1 WHERE checkout_id=?2 AND compartment=?3",
             vec![Value::Integer(vid), id(), Value::Text(take.id.clone())],
@@ -579,6 +667,7 @@ mod tests {
             shown: Some(commit(Vec::new())),
             tip: None,
             captured: Vec::new(),
+            card: None,
         };
         let code: BTreeSet<String> = ["docs".to_owned()].into();
         let mut purged = file("p", "1");
@@ -605,6 +694,47 @@ mod tests {
                 .ends_with("holds \"docs/x\", and this working copy tracks \"docs\" as code")
         );
         assert_eq!(reason(vec![file("doc", "1")]), None);
+    }
+
+    /// A commit that edits or adds a code path that the target of a held compartment holds
+    /// is refused, by the path. An rm, an unchanged path and a compartment that is not held
+    /// pass.
+    #[test]
+    fn a_commit_may_not_change_a_code_path_that_held_notes_hold() {
+        let commit = |files: Vec<RecordedFile>| RecordedCommit {
+            rid: 7,
+            hash: "t".repeat(64),
+            date: Vec::new(),
+            julian: 0.0,
+            receipt: 0,
+            files,
+            parents: Vec::new(),
+        };
+        let compartment = ShownCompartment {
+            id: "k".repeat(32),
+            name: "notes".into(),
+            shown: None,
+            tip: None,
+            captured: Vec::new(),
+            card: None,
+        };
+        let code: BTreeSet<String> = ["n/p.md".to_owned()].into();
+        let tip = commit(vec![file("n/p.md", "1")]);
+        let old = [file("n/p.md", "2")];
+        let refuse =
+            |after: &[RecordedFile]| refuse_held_edit(&compartment, &tip, &code, (&old, after));
+        let error = refuse(&[file("n/p.md", "3")]).unwrap_err().to_string();
+        assert!(
+            error.contains("commit refuses the change of \"n/p.md\": the compartment notes stays at no check-in"),
+            "{error}"
+        );
+        assert!(refuse(&old).is_ok());
+        assert!(refuse(&[]).is_ok());
+        assert!(refuse_held_edit(&compartment, &tip, &code, (&[], &old)).is_err());
+        let free: BTreeSet<String> = BTreeSet::new();
+        assert!(
+            refuse_held_edit(&compartment, &tip, &free, (&old, &[file("n/p.md", "3")])).is_ok()
+        );
     }
 
     /// A path of the code clashes with the same path, a path below it and a folder of it,

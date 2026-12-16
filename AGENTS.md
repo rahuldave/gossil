@@ -28,7 +28,7 @@ Read and follow @.agents/instructions/prose.md
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
-  creation in a catalog 24 repository and reads it again; its guide is
+  creation in a catalog 25 repository and reads it again; its guide is
   `docs/issue-ticket.md`, and `just issue-ticket-interop` checks it with stock
   Fossil. `LocalOwnerRepository::open` admits these tickets beside private check-ins.
   Its `init_private_project` also binds one project to the registered checkout
@@ -48,7 +48,7 @@ Read and follow @.agents/instructions/prose.md
   `issue init` the row `issues`. This build writes the kinds `compartment`,
   `logical_change`, `planned_for`, `change_version`, `change_point`, `change_done` and the
   `implements` role of `issue_change_link`, with the withdrawal of a point in
-  `g_change_supersedes`. Each table of catalog 24
+  `g_change_supersedes`. Each table of catalog 25
   that they do not fill stays
   required-empty. `just record-oracle` checks an
   entry with stock Fossil.
@@ -322,8 +322,8 @@ with three checkouts, and `just checkout-oracle` compares two checkouts with two
 `fossil open` of the pinned Fossil. The design is
 `multi-checkout-amendment.md` of the specification.
 
-New repositories start at catalog 24, the newest catalog. Every command refuses a
-repository at catalog 2, or at catalog 4 to 23, with exit 78 and a message to create a
+New repositories start at catalog 25, the newest catalog. Every command refuses a
+repository at catalog 2, or at catalog 4 to 24, with exit 78 and a message to create a
 new repository; there is no migration. Initialization writes the `ticket-table`
 config row, so a stock `fossil rebuild` keeps the Gest ticket columns. It also
 writes the `hash-policy` row as `fossil init` does, so a Fossil read writes nothing. That
@@ -331,8 +331,8 @@ rebuild drops every `g_` table, and then every command exits 78 with a message
 to restore a backup with `gos v backup --restore`.
 
 Bound catalog1 creation and bounded private content operations remain supported.
-Generic private content writes refuse catalog 24. The metered private put admits
-only catalog 24, and the issue ticket writer and the record store are its two
+Generic private content writes refuse catalog 25. The metered private put admits
+only catalog 25, and the issue ticket writer and the record store are its two
 callers. A fresh open admits the private ticket rows and the project binding that
 the issue ticket writer writes.
 
@@ -340,31 +340,65 @@ One branch per working copy. A working copy has one head, the check-in that it i
 at, public or private, and its branch is the branch of that head. The head lives in
 `g_checkout.head`.
 
-No working file has a scope, and catalog 24 has no table that holds one. The design
+No working file has a scope, and catalog 25 has no table that holds one. The design
 is the section "Owner decisions of 2026-12-08 (one branch per working copy)" of
 `compartment-addressing-amendment.md` of the specification.
 
-Compartment branches: `add` tracks a path that a pattern of a private compartment claims
-for that compartment, in the column `compartment` of `g_vfile`. A commit records the code
-on the branch of the head, and the working files of each changed compartment in a private
-check-in C on `gossil-compartment/ID`, in one transaction, in `record_tracked_files` of
-`recording.rs`. The first C follows the shared root; each later C follows the C before it.
-`src/storage/repository/compartment_branch.rs` holds the branch name, the rows of
-`g_checkout_compartment` that name the C that a working copy shows, and
-`validate_compartment_rows`, which each write and the proof run. `branch_facts` in
-`recorded_history.rs` proves each C.
+Compartment branches: slice 1 of `compartment-branches-amendment.md` of the specification.
+`add` tracks a path that a pattern of a private compartment claims for that compartment, in the
+column `compartment` of `g_vfile`. A commit records the code on the branch of the head, and the
+working files of each changed compartment in a private check-in C, in one transaction, in
+`record_tracked_files` of `recording.rs`.
 
-Take-in: `src/storage/repository/take_in.rs` brings a working copy to the tip of a
-compartment that another working copy moved. `open` of a new working copy and a plain
-`update` take each compartment to its tip in `update_checkout` of `update.rs`; `update
-VERSION` moves the code only. A commit takes in each behind compartment in the transaction
-of the commit, writes its C on the tip, and writes the working files through the update
-journal after the commit, so the next write finishes a take-in that stopped. `plan_take_in` runs
-`build_plan` of the update engine, which refuses two edits of one working file
-(`two_edits`) and an untracked working file in the way. `held_back` keeps a compartment at its C when its tip
-holds a path of the code, or a path below or above one; the command goes on with a note. The key `undo_compartments` of `g_vvar`
-names the C that each compartment showed before an update, for `undo` and `redo`, and
-`check_undo_state` in `undo.rs` proves it.
+In Gossil alone (no `.git` at the root) each C holds the
+code card `T +gossil-code * HASH`, which names the new code check-in or else the head, and goes on
+`gossil-compartment/ID/CODEBRANCH` (`code_branch_name`). The paired C of a code check-in X is the
+newest C that names X, else the paired C of the first parent of X (`paired_c` in
+`compartment_branch.rs`). A C follows the paired C of the head, or the shared root.
+
+A commit of the
+notes alone names the head, so the head must be the open leaf of its branch (`would fork`).
+`commit --branch NAME` with notes alone writes a private code check-in with the tree of its parent.
+`--scope shared` there exits 69 (`NOTES_SHARED`). Before a C that names X, `write_pins` writes a pin C
+for each child of X on another branch that no C of the compartment names (CBR-05a). Each writer of a C
+leaves out the purged paths.
+
+Beside Git each C goes on `gossil-compartment/ID`, follows its tip, and
+holds `T +gossil-git * OID` of `HEAD` (`git_head_oid`; an unborn `HEAD` exits 78).
+
+`require_ready_checkout` refuses each write when the root gained or lost `.git` against the card of a
+shown C (`refuse_card_change`). The table `g_code_card` derives the card of each C; `store_code_card`
+writes it, `c_facts` in `recorded_history.rs` proves rules P1 to P5 for each C, and `CARD_ROWS` in
+`verification.rs` refuses a row of no C.
+
+`line_tips` admits several open leaves of
+`gossil-compartment/ID/NAME` (`fork_of_notes`), and `walk_lines` ends such a line where it joins
+another. `compartment_rows` gives the target of each compartment, the paired C of the head or the Git
+tip, by `checkout_targets`; `validate_compartment_rows`, which the proof runs, finds none.
+`tests/compartment_branches_cli.rs` holds the cases, and `just tutorial-fossil` runs its ignored
+oracles with the pinned Fossil.
+
+Take-in: `src/storage/repository/take_in.rs` brings a working copy to the target of a
+compartment. In Gossil alone the target is the paired C of the head, and over a Git worktree the tip.
+In Gossil alone `update`, `checkout` and `open` move the code and every compartment to the paired C
+of the version in one plan (`update_checkout` of `update.rs`). A version with no paired C removes the
+working files of the compartment (`no_check_in`), and `point:PREFIX` moves the code to its code
+member, with a note when a member C differs. `update --compartment` and `checkout --compartment` exit
+69 there. Over a Git worktree `update VERSION` moves the code only.
+
+A version whose code holds a working file of a compartment takes it as code and moves that
+compartment to no C, and a commit refuses an edit of it while the paired C holds it, also with
+`--compartment main` (CBR-T26). A move that leaves a compartment at no C, by a version with no paired
+C or into that held state, refuses a pending add of a working file of the compartment by name, before
+any write, as it refuses a pending add of the code.
+
+A commit takes in each behind compartment in the transaction of the commit, writes its C on the tip,
+and writes the working files through the update journal after the commit, so the next write finishes
+a take-in that stopped. `plan_take_in` runs `build_plan` of the update engine, which refuses two edits
+of one working file (`two_edits`) and an untracked working file in the way. `held_back` keeps a
+compartment at its C when its tip holds a path of the code, or a path below or above one; the command
+goes on with a note. The key `undo_compartments` of `g_vvar` names the C that each compartment showed
+before an update, for `undo` and `redo`, and `check_undo_state` in `undo.rs` proves it.
 
 Over a Git worktree add takes only the paths of the compartments, and commit refuses a
 change of the code (`GIT_CODE`). `tests/compartment_add_cli.rs` and `tests/compartment_take_in_cli.rs` hold the cases, and
@@ -375,8 +409,13 @@ push with the pinned Fossil.
 
 Capture: `gos v capture --from PATH --as NAME [--compartment NAME]`, in `src/vcs_capture.rs`,
 builds slice 1 of step 7. `capture_from` in `src/storage/repository/capture_from.rs` records each
-regular file of PATH at `.gossil/capture/NAME/REL` in a new C on the tip of the branch of the
-compartment, and keeps every other path of the tip. `tracking/capture/outside.rs` walks PATH by
+regular file of PATH at `.gossil/capture/NAME/REL` in a new C, and keeps every other path of the C
+that it follows, less each path that a purge removed. In Gossil alone the new C names the head and
+follows its paired C, after the pin C of `write_pins`. As a commit does, the capture adds the new C
+and each pin C to the generation (CBR-05a). Over a Git worktree it follows the tip of
+`gossil-compartment/ID`.
+
+`tracking/capture/outside.rs` walks PATH by
 descriptor, skips symbolic links and special files, and refuses a working copy by path and by device
 and inode, the SQLite file, a Fossil repository by its header, and `.gossil`. `Fence::add_root` in
 `outside.rs` counts a stored device and inode while the root still has it. For a moved root it counts
@@ -386,7 +425,7 @@ is read.
 A captured path is no working file. `working_part` and `captured` in `compartment_branch.rs` leave it
 out of each map of a C to a working copy, such as the rows, the take-in, update, status, the diff with
 the working files and rule 5 of purge. `with_captured` makes each commit keep the captured paths of the
-parent C.
+parent C, and the commit then leaves out each path that a purge removed.
 
 `checked_name` in `tracking/capture.rs` admits a captured path in `cat`, `diff` and `purge`, and in
 the manifest of a check-in C. `may_hold_captures` in `recorded_history.rs` is the one rule of which
@@ -394,9 +433,9 @@ check-in may hold a captured path. Only a private check-in on a branch `gossil-c
 one. `manifest_files` refuses it in each other manifest as an invalid tracking path, as Gossil 0.69.0
 did. So `verify` and each write refuse a stock commit of such a path, and name the arrivals.
 
-Capture writes no working file. It moves the working copy to the new C only when the working part of the tip is the
-part that the working copy shows. It then also moves the `vid` of its saved undo rows, unless the
-`undo_compartments` row of `g_vvar` names the compartment.
+Capture writes no working file. It moves the working copy to the new C only when the working part
+of the tip is the part that the working copy shows. It then also moves the `vid` of its saved undo
+rows, unless the `undo_compartments` row of `g_vvar` names the compartment.
 `tests/capture_cli.rs` holds the cases, and the ignored
 `stock_fossil_reads_a_capture_and_no_clone_holds_one` of `tests/vcs_compartment_cli.rs` checks a
 rebuild, an open at a C, both clone forms and a push.
@@ -423,9 +462,20 @@ never replaces an entry, and a stop removes it by descriptor.
 Compartment reads: `status`, `diff`, `cat`, `timeline` and `log` read the code and each
 compartment that the working copy shows (D1). Each takes `--compartment NAME`, where `main`
 names the code. `src/storage/repository/compartment_read.rs` holds `ReadScope`,
-`checkout_status`, `read_version` and `part_at`. A version names a check-in of one part. Each
-other part takes the C that the same commit wrote, found by its receipt, or else its newest
-check-in up to that date.
+`checkout_status`, `read_version` and `part_at`. A version names a check-in of one part. In Gossil
+alone each other part goes by the code card, from a C to its code check-in and from a code
+check-in to its paired C. Over a Git worktree each other part takes the C that the same commit
+wrote, found by its receipt, or else its newest check-in up to that date.
+
+In Gossil alone `timeline --compartment K [-r VERSION]` lists the first-parent chain of K from the
+paired C (`chain_start` and `c_chain` in `reading.rs`), and each C of a timeline carries the key
+`code`. `branch list` leaves out the compartment branches.
+
+`revert -r V` writes the code of V and the paired C of V into each part, and with
+`--compartment K` and no path every working file of K (`KEPT` for a path that V lacks).
+`purge files` of a path of a C on `gossil-compartment/ID/NAME` exits 69 until slice 3, when the
+selection covers that compartment: no option, or `--compartment NAME`. `--branch B` and `--compartment
+main` purge the versions of the code and keep each C.
 
 `walk_recorded_lines` of `recorded_history.rs` walks the code
 or one branch of a compartment for `recorded_timeline_part` of `reading.rs`. The reads stay
@@ -942,11 +992,20 @@ public attachment on a private task, and refuses the SQLite file with a recovery
 backup and loses the work since then. So 0.80 refuses marker 24, and each command of 0.81.0 refuses
 catalog 23. The developer made the call in step 9, slice 5, and it is still to be confirmed.
 
-Each command refuses every SQLite file at catalog 7 to 23, by its marker or its schema
+Catalog 25 changes the check of the marker of `g_storage`, which names catalog 25, and adds the
+table `g_code_card(rid, compartment_id, kind, code)` and its index `g_code_card_code`. Gossil 0.82.0
+writes the code card on each C and pairs the notes with the code. Gossil 0.81.0 would read a C on
+`gossil-compartment/ID/NAME` as no compartment branch and take its notes into the wrong working copy.
+So 0.81 refuses marker 25, and each command of 0.82.0 refuses catalog 24 with exit 78 (CBR-08).
+`the_catalog_24_of_0_81_is_refused_with_exit_78` builds catalog 24 from
+`tests/fixtures/catalog24-from-25.sql`, and
+`gossil_0_81_refuses_a_catalog_25_file_by_its_marker_and_fingerprint` checks the other direction.
+
+Each command refuses every SQLite file at catalog 7 to 24, by its marker or its schema
 fingerprint, with exit 78 and a message to create a new repository.
 
 `the_catalog_23_of_0_80_is_refused_with_exit_78` in `tests/catalog_line.rs`
-builds catalog 23 from `tests/fixtures/catalog23-from-24.sql`, and
+applies `tests/fixtures/catalog23-from-24.sql` after it, and
 `gossil_0_80_refuses_a_catalog_24_file_by_its_marker_and_fingerprint` checks the marker
 and the fingerprint that 0.80 refuses. `the_catalog_22_of_0_78_is_refused_with_exit_78`
 applies `tests/fixtures/catalog22-from-23.sql` after it, and
@@ -997,8 +1056,9 @@ applies `tests/fixtures/catalog10-from-11.sql` after it.
 Purge: `gos v purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes]`,
 `purge list` and `purge --finish`, in `src/vcs_purge.rs`, build slice 1 of `purge-amendment.md` of
 the specification, and its purge of a path of a compartment. A part is the code or one native
-compartment, by the branch `gossil-compartment/ID` of a check-in (`part_of` in `purge.rs`). With no
-option, the commits of one part must name each path, else the purge refuses and names the parts.
+compartment, by the branch `gossil-compartment/ID` or `gossil-compartment/ID/NAME` of a check-in
+(`part_of` in `purge.rs`). With no option, the commits of one part must name each path, else the
+purge refuses and names the parts.
 
 `--compartment NAME`, `main` for the code, may be repeated, and `--branch` refuses a compartment
 branch. `refuse_shown` names, for each working copy that shows a selected commit, tracks a removed
@@ -1124,7 +1184,7 @@ it as its table `user`, so each stock command that opens the file as a
 repository exits with `not a valid repository`. Both take only `--repository`,
 and `lock` also takes `--status`, which prints the state and changes nothing.
 A new repository is unlocked, and `gos v info` prints `fossil-lock`. The
-catalog admits catalog 24 with and without that exact trigger, by two
+catalog admits catalog 25 with and without that exact trigger, by two
 fingerprints, and refuses every other trigger.
 
 The section "Decision" of `fossil-boundary-amendment.md` of the specification
@@ -1353,7 +1413,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.81.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.82.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

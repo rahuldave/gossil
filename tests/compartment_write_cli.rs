@@ -5,7 +5,9 @@
 //! every compartment that the working copy shows. `--compartment main` limits a command
 //! to the code, and `--compartment NAME` to one compartment. Each other part keeps its
 //! working files and its tracked rows, and one `undo` takes back exactly what the limited
-//! command changed.
+//! command changed. In Gossil alone `update --compartment` and `checkout --compartment`
+//! exit 69, since a move of one part would leave the others off the notes of their
+//! version. Beside Git they still move one part, so their cases run over a Git worktree.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -101,6 +103,40 @@ impl Fixture {
         ));
     }
 
+    /// Make the SQLite file, record two check-ins of the code `a.txt`, then make the root
+    /// of `one` a Git worktree and record two check-ins of `.agents/notes.md`. Run `pre`
+    /// in `one` before the root holds `.git`, since add takes no path of the code there.
+    /// # Returns
+    /// The fixture, and the two check-ins of the code and the two C, as
+    /// [`Fixture::two_commits`] gives them.
+    fn beside_git(pre: impl FnOnce(&Self)) -> (Self, [String; 4]) {
+        let f = Self::new();
+        write(&f.one, "a.txt", "code 1\n");
+        f.ok(&["v", "add", "--path", "a.txt"]);
+        let s1 = hash_of(
+            f.ok(&["v", "commit", "-m", "code 1"])
+                .lines()
+                .next()
+                .unwrap(),
+        );
+        write(&f.one, "a.txt", "code 2\n");
+        let s2 = hash_of(
+            f.ok(&["v", "commit", "-m", "code 2"])
+                .lines()
+                .next()
+                .unwrap(),
+        );
+        pre(&f);
+        git_worktree(&f.one);
+        write(&f.one, ".agents/notes.md", "notes 1\n");
+        f.ok(&["v", "add", "--path", ".agents/notes.md"]);
+        let first = f.ok(&["v", "commit", "-m", "first", "--compartment", "agent"]);
+        write(&f.one, ".agents/notes.md", "notes 2\n");
+        let second = f.ok(&["v", "commit", "-m", "second", "--compartment", "agent"]);
+        let hashes = [s1, c_of(&first, "agent"), s2, c_of(&second, "agent")];
+        (f, hashes)
+    }
+
     /// The first two commits of the fixture. The first records `a.txt` and
     /// `.agents/notes.md`, the second an edit of each.
     /// # Returns
@@ -120,6 +156,38 @@ impl Fixture {
             c_of(&second, "agent"),
         ]
     }
+}
+
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .expect("not-run: no git executable on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Make a folder a Git worktree with one commit of the file `README`.
+fn git_worktree(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    std::fs::write(dir.join(".git/info/exclude"), ".gossil/\n.agents/\n").unwrap();
+    std::fs::write(dir.join("README"), "r\n").unwrap();
+    git(dir, &["add", "README"]);
+    git(dir, &["commit", "-q", "-m", "one"]);
 }
 
 /// Write a working file, with its folders.
@@ -287,13 +355,13 @@ fn commit_of_a_compartment_refuses_branch_tag_and_close() {
     f.verify();
 }
 
-/// `revert --compartment NAME` drops the edits of that part only, refuses a path of
-/// another part by name, and refuses `-r` for a compartment. `undo` takes it back, and
-/// `redo` again.
+/// `revert --compartment NAME` drops the edits of that part only, and refuses a path of
+/// another part by name. `undo` takes it back, and `redo` again. With `-r VERSION` it
+/// writes the working files of that part from the C of the version.
 #[test]
 fn revert_drops_the_edits_of_one_part_and_undo_takes_it_back() {
     let f = Fixture::new();
-    f.two_commits();
+    let [s1, ..] = f.two_commits();
     write(&f.one, "a.txt", "code 3\n");
     write(&f.one, ".agents/notes.md", "notes 3\n");
     let out = f.ok(&["v", "revert", "--compartment", "agent"]);
@@ -303,11 +371,6 @@ fn revert_drops_the_edits_of_one_part_and_undo_takes_it_back() {
     assert_eq!(
         error,
         "\"a.txt\" is a working file of main, and --compartment agent covers only the working files of agent; nothing was changed\n"
-    );
-    let error = f.refused(&["v", "revert", "--compartment", "agent", "-r", "trunk"]);
-    assert!(
-        error.starts_with("revert -r takes a version of the code"),
-        "{error}"
     );
     f.ok(&["v", "undo"]);
     assert_eq!(files(&f), ["code 3\n", "notes 3\n"]);
@@ -329,6 +392,12 @@ fn revert_drops_the_edits_of_one_part_and_undo_takes_it_back() {
         "--path",
         "a.txt",
     ]);
+    assert_eq!(files(&f), ["code 2\n", "notes 3\n"]);
+    // A revert of a compartment with -r takes its working files from the C of the version,
+    // and keeps the code.
+    f.ok(&["v", "revert", "--compartment", "agent", "-r", &s1]);
+    assert_eq!(files(&f), ["code 2\n", "notes 1\n"]);
+    f.ok(&["v", "undo"]);
     assert_eq!(files(&f), ["code 2\n", "notes 3\n"]);
     f.verify();
 }
@@ -382,14 +451,13 @@ fn undo_of_one_part_takes_back_only_a_saved_state_of_that_part() {
     f.verify();
 }
 
-/// `update --compartment NAME VERSION` moves that compartment alone to a C of its branch,
-/// and keeps the code with its edits. With no version, or `tip`, it moves it to the tip.
-/// One `undo` takes the move back. A version of the code, and a name that matches no C
-/// of the branch, are refused.
+/// Beside Git, `update --compartment NAME VERSION` moves that compartment alone to a C of
+/// its branch, and keeps the code with its edits. With no version, or `tip`, it moves it
+/// to the tip. One `undo` takes the move back. A version of the code, and a name that
+/// matches no C of the branch, are refused.
 #[test]
 fn update_of_one_compartment_moves_it_alone() {
-    let f = Fixture::new();
-    let [s1, c1, s2, c2] = f.two_commits();
+    let (f, [s1, c1, s2, c2]) = Fixture::beside_git(|_| {});
     write(&f.one, "a.txt", "code 3\n");
     let out = f.ok(&["v", "update", "--compartment", "agent", &c1[..12]]);
     assert!(
@@ -435,13 +503,13 @@ fn update_of_one_compartment_moves_it_alone() {
     f.verify();
 }
 
-/// `update --compartment NAME` with `current`, the C that the working copy shows, or a
-/// compartment with no check-in changes nothing. `undo --compartment NAME` takes back an
-/// update of that compartment alone, and `undo --compartment main` refuses it.
+/// Beside Git, `update --compartment NAME` with `current`, the C that the working copy
+/// shows, or a compartment with no check-in changes nothing. `undo --compartment NAME`
+/// takes back an update of that compartment alone, and `undo --compartment main` refuses
+/// it.
 #[test]
 fn update_of_one_compartment_that_is_there_changes_nothing() {
-    let f = Fixture::new();
-    let [_, c1, _, c2] = f.two_commits();
+    let (f, [_, c1, _, c2]) = Fixture::beside_git(|_| {});
     for version in ["current", c2.as_str()] {
         let out = f.ok(&["v", "update", "--compartment", "agent", version]);
         assert!(out.contains("Already up-to-date"), "{version}: {out}");
@@ -491,13 +559,12 @@ fn update_of_one_compartment_that_is_there_changes_nothing() {
     f.verify();
 }
 
-/// `undo --compartment main` after `update --compartment main` takes back the move of the
-/// code, and keeps a pending add that a later `add` made in a compartment. A revert of a
-/// pending add of a compartment counts as a change of that compartment.
+/// Beside Git, `undo --compartment main` after `update --compartment main` takes back the
+/// move of the code, and keeps a pending add that a later `add` made in a compartment. A
+/// revert of a pending add of a compartment counts as a change of that compartment.
 #[test]
 fn undo_of_one_part_keeps_a_later_add_of_another_part() {
-    let f = Fixture::new();
-    let [s1, ..] = f.two_commits();
+    let (f, [s1, ..]) = Fixture::beside_git(|_| {});
     f.ok(&["v", "update", "--compartment", "main", &s1]);
     write(&f.one, ".agents/w.md", "w\n");
     f.ok(&["v", "add", "--path", ".agents/w.md"]);
@@ -548,15 +615,15 @@ fn a_path_that_moved_to_another_part_stops_a_partial_undo() {
     f.verify();
 }
 
-/// `update --compartment NAME` keeps each row of the code: a pending add and an rm mark
-/// survive the move and its undo.
+/// Beside Git, `update --compartment NAME` keeps each row of the code: a pending add and an
+/// rm mark, made before the root held `.git`, survive the move and its undo.
 #[test]
 fn update_of_one_compartment_keeps_the_rows_of_the_code() {
-    let f = Fixture::new();
-    let [_, c1, ..] = f.two_commits();
-    write(&f.one, "new.txt", "new\n");
-    f.ok(&["v", "add", "--path", "new.txt"]);
-    f.ok(&["v", "rm", "--path", "a.txt"]);
+    let (f, [_, c1, ..]) = Fixture::beside_git(|f| {
+        write(&f.one, "new.txt", "new\n");
+        f.ok(&["v", "add", "--path", "new.txt"]);
+        f.ok(&["v", "rm", "--path", "a.txt"]);
+    });
     let code = ["D\t\"a.txt\"", "A\t\"new.txt\""];
     f.ok(&["v", "update", "--compartment", "agent", &c1]);
     assert_eq!(status(&f, &f.one, &["--compartment", "main"]), code);
@@ -567,9 +634,9 @@ fn update_of_one_compartment_keeps_the_rows_of_the_code() {
     f.verify();
 }
 
-/// A write of one part leaves a second compartment that is behind its tip at its C: a
-/// commit of `agent`, a commit of the code and an update of `agent` take in no other
-/// compartment, and the commit of the code is not refused.
+/// A write of one part leaves a second compartment that is behind at its C: a commit of
+/// `agent` and a commit of the code take in no other compartment, and the commit of the
+/// code is not refused.
 #[test]
 fn a_write_of_one_part_leaves_another_compartment_behind() {
     let f = Fixture::new();
@@ -587,7 +654,6 @@ fn a_write_of_one_part_leaves_another_compartment_behind() {
     f.ok(&["v", "commit", "-m", "agent", "--compartment", "agent"]);
     write(&f.one, "a.txt", "code 3\n");
     f.ok(&["v", "commit", "-m", "code", "--compartment", "main"]);
-    f.ok(&["v", "update", "--compartment", "agent"]);
     assert_eq!(status(&f, &f.one, &["--compartment", "beta"])[0], heading);
     assert_eq!(
         std::fs::read_to_string(f.one.join("notes/b.md")).unwrap(),
@@ -596,11 +662,11 @@ fn a_write_of_one_part_leaves_another_compartment_behind() {
     f.verify();
 }
 
-/// `update --compartment main` moves the code only, and leaves each compartment at its C.
+/// Beside Git, `update --compartment main` moves the code only, and leaves each compartment
+/// at its C.
 #[test]
 fn update_of_main_moves_the_code_alone() {
-    let f = Fixture::new();
-    let [s1, c1, _, c2] = f.two_commits();
+    let (f, [s1, c1, _, c2]) = Fixture::beside_git(|_| {});
     f.ok(&["v", "update", "--compartment", "agent", &c1]);
     f.ok(&["v", "update", "--compartment", "main", &s1]);
     assert_eq!(files(&f), ["code 1\n", "notes 1\n"]);
@@ -613,12 +679,27 @@ fn update_of_main_moves_the_code_alone() {
     f.verify();
 }
 
-/// `checkout --compartment NAME VERSION` moves that compartment alone, names the C that it
-/// moved to, and clears the saved state, as checkout does.
+/// Beside Git, `revert --compartment NAME -r VERSION` is refused before any write, since
+/// a version names the code and a compartment there goes back only to the C that the
+/// working copy shows.
+#[test]
+fn revert_of_a_compartment_with_a_version_is_refused_beside_git() {
+    let (f, [s1, ..]) = Fixture::beside_git(|_| {});
+    write(&f.one, ".agents/notes.md", "notes 3\n");
+    let error = f.refused(&["v", "revert", "--compartment", "agent", "-r", &s1]);
+    assert!(
+        error.starts_with("revert -r takes a version of the code"),
+        "{error}"
+    );
+    assert_eq!(files(&f), ["code 2\n", "notes 3\n"]);
+    f.verify();
+}
+
+/// Beside Git, `checkout --compartment NAME VERSION` moves that compartment alone, names
+/// the C that it moved to, and clears the saved state, as checkout does.
 #[test]
 fn checkout_of_one_compartment_moves_it_alone() {
-    let f = Fixture::new();
-    let [_, c1, _, _] = f.two_commits();
+    let (f, [_, c1, _, _]) = Fixture::beside_git(|_| {});
     write(&f.one, "a.txt", "code 3\n");
     let out = f.ok(&["v", "checkout", "--compartment", "agent", &c1]);
     assert_eq!(out, format!("compartment:  agent at {}\n", &c1[..40]));
@@ -626,6 +707,34 @@ fn checkout_of_one_compartment_moves_it_alone() {
     let error = f.refused(&["v", "undo"]);
     assert!(error.contains("nothing to undo"), "{error}");
     f.ok(&["v", "co", "--compartment=agent", "--latest"]);
+    assert_eq!(files(&f), ["code 3\n", "notes 2\n"]);
+    f.verify();
+}
+
+/// In Gossil alone `update --compartment NAME` and `checkout --compartment NAME`, `main`
+/// included, exit 69 and name `cat -r` and `revert -r`, before any write.
+#[test]
+fn a_move_of_one_part_is_gone_in_gossil_alone() {
+    let f = Fixture::new();
+    let [s1, c1, ..] = f.two_commits();
+    write(&f.one, "a.txt", "code 3\n");
+    let before = std::fs::read(&f.repo).unwrap();
+    for args in [
+        &["v", "update", "--compartment", "agent", &c1][..],
+        &["v", "update", "--compartment", "agent"],
+        &["v", "update", "--compartment", "main", &s1],
+        &["v", "checkout", "--compartment", "agent", &c1],
+        &["v", "checkout", "--compartment", "main", &s1],
+    ] {
+        let out = f.run(&f.one, args);
+        assert_eq!(out.status.code(), Some(69), "{args:?}: {out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            error.contains("gos v cat -r VERSION") && error.contains("gos v revert -r VERSION"),
+            "{args:?}: {error}"
+        );
+    }
+    assert_eq!(std::fs::read(&f.repo).unwrap(), before);
     assert_eq!(files(&f), ["code 3\n", "notes 2\n"]);
     f.verify();
 }
@@ -684,10 +793,20 @@ fn the_attached_form_works_on_every_command() {
         &["v", "revert", "--compartment=agent"],
         &["v", "undo", "--compartment=agent"],
         &["v", "redo", "--compartment=agent"],
-        &["v", "update", "--compartment=agent", &c1],
-        &["v", "checkout", "--compartment=agent", "--latest"],
     ] {
         f.ok(args);
+    }
+    // In Gossil alone a move of one part reads the attached form, then exits 69.
+    for args in [
+        &["v", "update", "--compartment=agent", &c1][..],
+        &["v", "checkout", "--compartment=agent", "--latest"],
+    ] {
+        let out = f.run(&f.one, args);
+        assert_eq!(out.status.code(), Some(69), "{args:?}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--compartment is gone in Gossil alone"),
+            "{args:?}: {out:?}"
+        );
     }
     write(&f.one, ".agents/notes.md", "notes 4\n");
     f.ok(&["v", "commit", "-m", "x", "--compartment=agent"]);
@@ -698,9 +817,7 @@ fn the_attached_form_works_on_every_command() {
 /// refuses a change of the code (decision 9).
 #[test]
 fn over_a_git_worktree_a_commit_of_main_refuses_the_code() {
-    let f = Fixture::new();
-    f.two_commits();
-    std::fs::create_dir(f.one.join(".git")).unwrap();
+    let (f, _) = Fixture::beside_git(|_| {});
     write(&f.one, "a.txt", "code 3\n");
     write(&f.one, ".agents/notes.md", "notes 3\n");
     let out = f.ok(&["v", "commit", "-m", "agent", "--compartment", "agent"]);

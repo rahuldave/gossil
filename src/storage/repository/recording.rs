@@ -9,8 +9,8 @@ use super::recorded_history::{
 };
 use super::recording_deltas::{DeltaPlan, deltify_check_in};
 use super::recording_manifest::{
-    BranchStart, ManifestFile, ManifestParent, PrivateManifestSpec, PrivateParents,
-    build_private_manifest, check_private_manifest_floor,
+    BranchStart, CardKind, CodeCard, ManifestFile, ManifestParent, PrivateManifestSpec,
+    PrivateParents, build_private_manifest, check_private_manifest_floor,
 };
 use super::signature;
 use super::tracking::{TrackingLimits, capture};
@@ -574,9 +574,15 @@ impl LocalOwnerRepository {
                 Err(error) if !code_options => (None, None, Some(error)),
                 Err(error) => return Err(error),
             };
-            // A commit of one compartment writes no code check-in, so the code branch
-            // cannot refuse it.
-            let deferred = deferred.filter(|_| code_in);
+            // Over a Git worktree a commit of one compartment writes no code check-in, so
+            // the code branch cannot refuse it. In Gossil alone each C names the head when
+            // the code does not change, so the head must be the open leaf of its branch
+            // (CBR-04).
+            // In Gossil alone each compartment should show the paired C of the head, and
+            // over a Git worktree the tip of its one branch (CBR-06, CBR-09).
+            let targets = tx.checkout_targets(checkout, &mut work).await?;
+            let alone = targets == super::compartment_branch::Targets::Alone;
+            let deferred = deferred.filter(|_| code_in || alone);
             let public = branch_mode.is_none();
             // The tracked rows hold the tree of the head.
             tx.validate_recorded_tracking(checkout, &head, walk.generation, walk.pending, limits, &mut work).await?;
@@ -589,11 +595,15 @@ impl LocalOwnerRepository {
             // C of that compartment that the working copy shows, and that C is the tip of
             // the branch of the compartment. A commit of one part records, and takes in,
             // only the compartments of that part.
-            let mut shown = tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
+            let mut shown = tx.compartment_rows(&self.principal, checkout, targets, limits, &mut work, &mut parse).await?;
+            super::compartment_branch::refuse_git_change(&shown, targets)?;
             // What the working copy shows of every compartment before the commit, for the
             // members of a point, the compartments that the commit does not cover included.
             let every: Vec<(String, Option<String>)> = shown.iter().map(|compartment| (compartment.id.clone(), compartment.shown.as_ref().map(|commit| commit.hash.clone()))).collect();
-            shown.retain(|compartment| covers(Some(&compartment.id)));
+            // The compartments that the commit does not cover, which still hold back a
+            // change of the code (CBR-06).
+            let uncovered: Vec<super::compartment_branch::ShownCompartment>;
+            (shown, uncovered) = shown.into_iter().partition(|compartment| covers(Some(&compartment.id)));
             // The commit of one part reads only its working files, and stores a new racy
             // stamp. So no row of another part may keep a time that the new stamp would
             // trust before a command reads its working file.
@@ -684,7 +694,7 @@ impl LocalOwnerRepository {
             // The size of the manifest follows from the paths, so a manifest that cannot
             // fit is refused here, before the first file is read.
             if deferred.is_none() && code_in {
-                check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},code_paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
+                check_private_manifest_floor(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags,code:None},code_paths.iter().map(|path|(path.as_str(),current.get(path.as_str()).map(|old|old.hash.as_str()))).collect::<std::collections::BTreeMap<_,_>>().into_iter(),limits.parser.input_bytes)?;
             }
             let bindings = bounded_rows(&mut tx,"SELECT root_device,root_inode FROM g_checkout_owner WHERE checkout_id=?1",vec![Value::Text(checkout.into())],1,128,&mut work).await?;
             let [row] = bindings.as_slice() else { return Err(StorageError::state("recording root binding unavailable")); };
@@ -884,7 +894,7 @@ impl LocalOwnerRepository {
                 Some(id) => { owned_files.entry(id.clone()).or_default().push(file.clone()); false }
                 None => true,
             });
-            let changed = code_in && (files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode));
+            let mut changed = code_in && (files.len()!=primary.files.len() || files.iter().zip(&primary.files).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode));
             // The paths of each compartment that `rm` marked.
             let mut owned_marked: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
             for path in &removed {
@@ -901,6 +911,19 @@ impl LocalOwnerRepository {
                 let before = shown.iter().find(|c| c.id == id).and_then(|c| c.shown.as_ref()).map_or(&[][..], |commit| commit.files.as_slice());
                 read.len()!=before.len() || read.iter().zip(before).any(|(a,b)|a.path!=b.path || a.hash!=b.hash || a.mode!=b.mode)
             };
+            // A change of a code path that the notes of a held compartment hold is a
+            // change of that compartment: a commit of it would record the notes on the code
+            // branch (CBR-06, CBR-T26). Every compartment counts, also one that the commit
+            // does not cover. An rm of the path ends the state, so only an edit or an add
+            // stops.
+            if alone && code_in && changed {
+                let code: BTreeSet<String> = rows.keys().filter(|path| !owners.contains_key(*path)).cloned().collect();
+                let mut targets = tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse).await?;
+                targets.extend(tx.behind_tips(&self.principal, &uncovered, limits, &mut work, &mut parse).await?);
+                for (compartment, tip) in targets {
+                    super::take_in::refuse_held_edit(compartment, &tip, &code, (&primary.files, &files))?;
+                }
+            }
             let behind = if changed || shown.iter().any(|c| own_change(&c.id)) {
                 tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse).await?
             } else {
@@ -949,9 +972,21 @@ impl LocalOwnerRepository {
                 return Err(StorageError::state(GIT_CODE));
             }
             // A refusal of the code branch stands when the code changed, and when nothing
-            // else changed, as it did before compartments.
-            if let Some(error) = deferred && (changed || owned_changes.is_empty()) {
+            // else changed, as it did before compartments. In Gossil alone it stands for a
+            // commit of the notes alone too, which writes a C that names the head (CBR-04).
+            if let Some(error) = deferred && (changed || owned_changes.is_empty() || alone) {
                 return Err(error);
+            }
+            // `--branch NAME` with a change of the notes alone writes a private code
+            // check-in with the tree of its parent, as `fossil commit --private --branch
+            // NAME --allow-empty` does, so that the notes start the new branch (CBR-05).
+            // A public code check-in with no change would publish its comment, so
+            // `--scope shared` refuses.
+            if alone && code_in && new_branch.is_some() && !changed && !owned_changes.is_empty() {
+                if shared_start {
+                    return Err(StorageError::unsupported(NOTES_SHARED));
+                }
+                changed = true;
             }
             // --branch, --tag and --close name the check-in of the code, which a commit of
             // the compartments alone does not write.
@@ -966,7 +1001,7 @@ impl LocalOwnerRepository {
                 // A manifest with no file checks the actor, the comment and the date as
                 // the full one does, so malformed metadata never passes. Its cost does
                 // not grow with the tracked files.
-                let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},&mut work,limits.parser.input_bytes)?;
+                let bytes = build_private_manifest(&PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags,code:None},&mut work,limits.parser.input_bytes)?;
                 work.charge_decoded(bytes.len())?;
                 parse_check_in(&mut tx, bytes, (shared_root.julian, after), &mut parse, &mut work).await?;
                 // As Fossil's vfile_check_signature does, store the new time of each
@@ -1028,7 +1063,7 @@ impl LocalOwnerRepository {
             let mut code_name = None;
             if changed {
                 let commit = NewCheckIn {
-                    spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags},
+                    spec: PrivateManifestSpec{parents,files:&[],actor:request.actor,comment:request.comment,date:request.date,branch:&branch,tags,code:None},
                     files: &files,
                     parents: match &branch_mode {
                         Some(commit) => Parents{root:&shared_root,primary,included:None,private:true,branch:Some(BranchParent{extra:&[],name:&commit.name,cancel:commit.cancel.as_deref(),start:commit.cancel.is_some(),origin:(0,0.0),close})},
@@ -1046,28 +1081,56 @@ impl LocalOwnerRepository {
             // The C that the commit recorded on the tip of each compartment that it takes
             // in.
             let mut recorded_on_tip: std::collections::BTreeMap<String, (i64, String)> = std::collections::BTreeMap::new();
+            // The code check-in that each new C names: the new one, or the head when the
+            // code did not change (CBR-02), and the branch of that check-in, whose
+            // compartment branch takes the C (CBR-01).
+            let named: (i64, String) = code_name.as_ref().map_or_else(|| (head.rid, head.hash.clone()), |(rid, name)| (*rid, name.clone()));
+            let named_branch = if code_name.is_some() { branch.clone() } else { head_branch.clone() };
+            // Over a Git worktree each C records the Git commit of HEAD (CBR-09).
+            let git_head = if !alone && !owned_changes.is_empty() { Some(git_head_oid(&before.registered_root)?) } else { None };
             for (compartment, tree) in &owned_changes {
-                let branch = super::compartment_branch::branch_name(&compartment.id);
-                // The first C follows the shared root and cancels `trunk`, as the first W
-                // of `fossil commit --private --branch` from the root does. A later C
-                // follows the tip of the branch, which the working copy shows, or takes
-                // in first.
+                // In Gossil alone the C goes on the compartment branch of the code branch, and
+                // over a Git worktree on the one branch of the compartment.
+                let branch = if alone {
+                    super::compartment_branch::code_branch_name(&compartment.id, &named_branch)
+                } else {
+                    super::compartment_branch::branch_name(&compartment.id)
+                };
+                // The C follows the paired C of the head, which the working copy shows or
+                // takes in first, or the shared root when there is none.
                 let take = takes.iter().find(|take| take.id == compartment.id);
                 // The parent C whole: the take-in and the working copy hold its working
                 // part only, and the new C keeps each captured path of it.
-                let (first, cancel) = match (take, &compartment.shown) {
-                    (Some(take), _) => (tx.recorded_version(&self.principal, &take.tip.hash, limits, &mut work, &mut parse).await?, None),
-                    (None, Some(_)) => (compartment.whole().ok_or(StorageError::state("recording compartment rows differ"))?, None),
-                    (None, None) => (shared_root.clone(), Some("trunk")),
+                let first = match (take, &compartment.shown) {
+                    (Some(take), _) if take.tip.hash.is_empty() => shared_root.clone(),
+                    (Some(take), _) => tx.recorded_version(&self.principal, &take.tip.hash, limits, &mut work, &mut parse).await?,
+                    (None, Some(_)) => compartment.whole().ok_or(StorageError::state("recording compartment rows differ"))?,
+                    (None, None) => shared_root.clone(),
                 };
+                // Before a C that names the head, each child of the head on another branch
+                // keeps the notes that it started with (CBR-05a).
+                if alone && code_name.is_none() {
+                    let pin = Pin { compartment: (&compartment.id, &compartment.name), x: (head.rid, &head.hash), paired: &first, actor: request.actor, date: request.date, receipt };
+                    written += tx.write_pins(&self.principal, &pin, &shared_root, written, limits, &mut work, &mut parse).await?;
+                }
+                // The first C of a compartment branch carries the T cards of `fossil commit
+                // --private --branch` and cancels the branch of its parent.
+                let cancel = c_cancel(&mut tx, &first, &shared_root, &branch, width, &mut work).await?;
+                let cancel = cancel.as_deref();
                 let tree = &super::compartment_branch::with_captured(tree, &first.files);
+                // Each writer of a C leaves out each path that a purge removed.
+                let tree: &Vec<RecordedFile> = &tree.iter().filter(|file| file.rid != 0).cloned().collect();
                 let date = if written == 0 {
                     String::from_utf8(request.date.to_vec()).map_err(|e| StorageError::caused("recording date UTF-8", e))?
                 } else {
                     crate::date_option::after_newest(0, tx.latest_event_date(&mut work).await?, true).map_err(StorageError::state)?
                 };
                 let latest = latest_checkin(&mut tx, &mut work).await?;
-                let spec = PrivateManifestSpec{parents:PrivateParents::Branch{first:manifest_parent(&first),start:cancel.map(|cancel| BranchStart{cancel:Some(cancel)}),close:false},files:&[],actor:request.actor,comment:request.comment,date:date.as_bytes(),branch:&branch,tags:&[]};
+                let card = match &git_head {
+                    Some(oid) => CodeCard { kind: CardKind::Git, value: oid },
+                    None => CodeCard { kind: CardKind::Code, value: &named.1 },
+                };
+                let spec = PrivateManifestSpec{parents:PrivateParents::Branch{first:manifest_parent(&first),start:cancel.map(|cancel| BranchStart{cancel:Some(cancel)}),close:false},files:&[],actor:request.actor,comment:request.comment,date:date.as_bytes(),branch:&branch,tags:&[],code:Some(card)};
                 let commit = NewCheckIn {
                     spec,
                     files: tree,
@@ -1216,7 +1279,223 @@ impl LocalOwnerRepository {
     }
 }
 
+/// Read the full ID of the Git commit that `HEAD` names, for the card of a C over a Git
+/// worktree (CBR-09).
+/// # Arguments
+/// * `root` - The root of the working copy, which holds `.git`.
+/// # Returns
+/// The ID, in lowercase hex.
+/// # Errors
+/// Refuses an unborn `HEAD` with exit 78 and names `git commit`, and gives each failure of
+/// the read.
+pub(super) fn git_head_oid(root: &Path) -> Result<String, StorageError> {
+    use crate::git_reader::{GitRepository, Head, Limits};
+    let read =
+        |error| StorageError::caused("commit could not read HEAD of the Git worktree", error);
+    let git = GitRepository::open(root, Limits::STANDARD).map_err(read)?;
+    match git.head().map_err(read)? {
+        Head::Branch { tip: Some(id), .. } | Head::Detached(id) => Ok(id.to_hex()),
+        Head::Branch { name, tip: None } => Err(StorageError::unusable(format!(
+            "commit refuses the changes of the compartments: HEAD of the Git worktree at {} names the branch {} with no commit yet, and each check-in of a compartment over a Git worktree records the commit of HEAD. Run git commit first, then commit again; nothing was changed",
+            root.display(),
+            String::from_utf8_lossy(&name)
+        ))),
+    }
+}
+
+/// Give the cancel of the first C of a compartment branch: the branch of its parent, when
+/// the parent is the root or a C on another branch, as `fossil commit --private --branch`
+/// cancels it.
+/// # Arguments
+/// * `tx` - The transaction.
+/// * `first` - The parent of the C.
+/// * `root` - The shared root.
+/// * `branch` - The branch of the C.
+/// * `width` - The ceiling of one value.
+/// * `work` - The operation ledger.
+/// # Returns
+/// `trunk` after the root, the branch of a parent on another branch, or `None` when the
+/// C follows a C of its own branch.
+/// # Errors
+/// Refuses SQL failures.
+pub(super) async fn c_cancel(
+    tx: &mut WriteTransaction<'_>,
+    first: &RecordedCommit,
+    root: &RecordedCommit,
+    branch: &str,
+    width: usize,
+    work: &mut Budget,
+) -> Result<Option<String>, StorageError> {
+    if first.hash == root.hash {
+        return Ok(Some("trunk".to_owned()));
+    }
+    let parent = tx.checkin_branch(first.rid, width, work).await?;
+    Ok((parent.as_deref() != Some(branch)).then(|| parent.unwrap_or_default()))
+}
+
+/// What a writer of a C that names a code check-in X needs to pin the children of X
+/// (CBR-05a).
+pub(super) struct Pin<'a> {
+    /// The registry ID and the name of the compartment.
+    pub(super) compartment: (&'a str, &'a str),
+    /// The RID and the hash of X.
+    pub(super) x: (i64, &'a str),
+    /// The paired C of X before the write, whole, or the shared root when X has none.
+    pub(super) paired: &'a RecordedCommit,
+    /// The actor of the command.
+    pub(super) actor: &'a [u8],
+    /// The date of the first check-in of the command.
+    pub(super) date: &'a [u8],
+    /// The receipt of the command.
+    pub(super) receipt: i64,
+}
+
 impl WriteTransaction<'_> {
+    /// Write a pin C for each child of X on another branch that no C of the compartment
+    /// names, before a C that names X (CBR-05a).
+    ///
+    /// The pin C names the child, holds the tree of the paired C of X less each purged path,
+    /// and follows that C. When X has no paired C, it follows the root and holds no F card.
+    /// It goes on the compartment branch of the branch of the child. A child with no branch
+    /// gives no name, so it gets no pin C. A pin C triggers no pin of its own.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `pin` - The compartment, X and its paired C, and the facts of the command.
+    /// * `root` - The shared root.
+    /// * `written` - The count of check-ins that the command wrote before, which decides
+    ///   the date of the first pin C.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The count of pin C written, which the generation of the working copy counts.
+    /// # Errors
+    /// Gives the refusals of the reads and of the write of a check-in.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a pin takes its facts, the root and the ledgers"
+    )]
+    pub(super) async fn write_pins(
+        &mut self,
+        principal: &crate::storage::policy::Principal,
+        pin: &Pin<'_>,
+        root: &RecordedCommit,
+        written: i64,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut super::ParseWork,
+    ) -> Result<i64, StorageError> {
+        let width = limits.parser.input_bytes;
+        let (id, name) = pin.compartment;
+        let x_branch = if pin.x.1 == root.hash {
+            Some("trunk".to_owned())
+        } else {
+            self.checkin_branch(pin.x.0, width, work).await?
+        };
+        let children = bounded_rows(
+            self,
+            "SELECT p.cid,b.uuid FROM plink p JOIN blob b ON b.rid=p.cid WHERE p.pid=?1 AND p.isprim=1 ORDER BY p.cid",
+            vec![Value::Integer(pin.x.0)],
+            limits.parser.entries,
+            width,
+            work,
+        )
+        .await?;
+        let mut count = 0i64;
+        for row in &children {
+            let (child, child_hash) = super::compartment_branch::rid_and_hash(Some(row))?
+                .ok_or(StorageError::state("recording pin shape"))?;
+            // A child with no branch gives no name for a pin C. A child on the branch of X,
+            // a child on a reserved branch and a child that a C names take no pin.
+            let named = self
+                .newest_c_naming(id, &child_hash, i64::MAX, work)
+                .await?
+                .is_some();
+            let child_branch = self.checkin_branch(child, width, work).await?;
+            let Some(child_branch) = child_branch.filter(|branch| {
+                !named
+                    && Some(branch) != x_branch.as_ref()
+                    && !super::compartment_branch::reserved(branch)
+            }) else {
+                continue;
+            };
+            let branch = super::compartment_branch::code_branch_name(id, &child_branch);
+            let files: Vec<RecordedFile> = if pin.paired.hash == root.hash {
+                Vec::new()
+            } else {
+                pin.paired
+                    .files
+                    .iter()
+                    .filter(|file| file.rid != 0)
+                    .cloned()
+                    .collect()
+            };
+            let cancel = c_cancel(self, pin.paired, root, &branch, width, work).await?;
+            let cancel = cancel.as_deref();
+            let date = if written + count == 0 {
+                String::from_utf8(pin.date.to_vec())
+                    .map_err(super::update::because("recording date UTF-8"))?
+            } else {
+                crate::date_option::after_newest(0, self.latest_event_date(work).await?, true)
+                    .map_err(StorageError::state)?
+            };
+            let latest = latest_checkin(self, work).await?;
+            let comment = format!("Keep the notes of {name} at the start of {child_branch}");
+            let commit = NewCheckIn {
+                spec: PrivateManifestSpec {
+                    parents: PrivateParents::Branch {
+                        first: manifest_parent(pin.paired),
+                        start: cancel.map(|cancel| BranchStart {
+                            cancel: Some(cancel),
+                        }),
+                        close: false,
+                    },
+                    files: &[],
+                    actor: pin.actor,
+                    comment: comment.as_bytes(),
+                    date: date.as_bytes(),
+                    branch: &branch,
+                    tags: &[],
+                    code: Some(CodeCard {
+                        kind: CardKind::Code,
+                        value: &child_hash,
+                    }),
+                },
+                files: &files,
+                parents: Parents {
+                    root,
+                    primary: pin.paired,
+                    included: None,
+                    private: true,
+                    branch: Some(BranchParent {
+                        extra: &[],
+                        name: &branch,
+                        cancel,
+                        start: cancel.is_some(),
+                        origin: (0, 0.0),
+                        close: false,
+                    }),
+                },
+                after: pin.paired.julian.max(latest),
+                receipt: pin.receipt,
+                ready: None,
+            };
+            self.write_check_in(
+                principal,
+                commit,
+                None,
+                DeltaPlan::default(),
+                limits,
+                work,
+                parse,
+                PHASES,
+            )
+            .await?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
     /// Store, parse, project and deltify one check-in of a commit.
     ///
     /// The first public check-in of a branch other than `trunk` also writes the config
@@ -1309,6 +1588,14 @@ impl WriteTransaction<'_> {
             .ok_or(StorageError::state(
                 "recording manifest must own operation receipt",
             ))?;
+        // A check-in C keeps its code card in the derived table `g_code_card`, which the
+        // reads of the paired C use and the full proof replays.
+        if let Some(card) = commit.spec.code {
+            let id = super::compartment_branch::compartment_id(commit.spec.branch).ok_or(
+                StorageError::state("recording code card off a compartment branch"),
+            )?;
+            self.store_code_card(rid, id, card, work).await?;
+        }
         recording_boundary(stored)?;
         // The first public check-in of a branch other than `trunk` makes the branch
         // shared, so the config row of the branch says so, in the same transaction.
@@ -1939,6 +2226,10 @@ const GIT_CODE: &str = "commit refuses the changes of the code: the root of this
 /// compartment, which writes no check-in of the code.
 const PART_OPTIONS: &str = "commit refuses --branch, --tag and --close with --compartment NAME of a compartment: they name the check-in of the code, which a commit of one compartment does not write. Commit the code with --compartment main, or without --compartment";
 
+/// The refusal of `commit --branch NAME --scope shared` with a change of the notes alone
+/// (CBR-05), with status 69.
+const NOTES_SHARED: &str = "commit refuses --branch NAME --scope shared here: only working files of the compartments changed, and a public code check-in with no change would publish its comment, which speaks of private notes. Commit with --branch NAME alone to start a private branch, or change the code too";
+
 /// The refusal of `--branch`, `--tag` or `--close` in a commit that changes only the
 /// working files of the compartments.
 const CODE_OPTIONS: &str = "commit refuses --branch, --tag and --close here: they name the check-in of the code, and only working files of the compartments changed. Commit again without them";
@@ -2551,6 +2842,7 @@ mod rollback_controls {
                     date: b"2026-11-20T00:00:01",
                     branch: "feature",
                     tags: &[],
+                    code: None,
                 },
                 &mut work,
                 b.parser.input_bytes,
@@ -2906,6 +3198,7 @@ mod rollback_controls {
                 date: b"2026-11-20T00:00:01",
                 branch: "feature",
                 tags: &[],
+                code: None,
             },
             &mut work,
             b.parser.input_bytes,

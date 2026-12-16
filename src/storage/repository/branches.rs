@@ -376,6 +376,9 @@ impl LocalOwnerRepository {
             if request.private_only {
                 sql.push_str(" AND isprivate");
             }
+            // A branch of a compartment carries the notes of a branch of the code, and is
+            // no branch that a user names (CBR-01).
+            sql.push_str(" AND name NOT GLOB 'gossil-compartment/*'");
             let mut args = Vec::new();
             if let Some(glob) = request.glob {
                 sql.push_str(" AND (name GLOB ?1)");

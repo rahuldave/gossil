@@ -74,8 +74,8 @@ pub struct CaptureEntry {
     pub name: String,
     /// The name of the compartment.
     pub compartment: String,
-    /// The full hash of the tip of the branch of the compartment, which holds the
-    /// capture.
+    /// The full hash of the C that holds the capture: the paired C of the head in Gossil
+    /// alone, or the tip of the one branch of the compartment over a Git worktree.
     pub tip: String,
     /// The count of the files of the capture.
     pub files: usize,
@@ -563,7 +563,7 @@ impl LocalOwnerRepository {
                 ));
             }
             let parts = tx
-                .validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
+                .targeted_rows(&self.principal, checkout, limits, &mut work, &mut parse)
                 .await?;
             let picked = {
                 let mut read = ReadWork {
@@ -735,7 +735,7 @@ impl LocalOwnerRepository {
                 ));
             }
             let shown_parts = tx
-                .validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
+                .targeted_rows(&self.principal, checkout, limits, &mut work, &mut parse)
                 .await?;
             let mut entries = Vec::new();
             for part in shown_parts.iter().filter(|part| scope.covers(Some(&part.id))) {

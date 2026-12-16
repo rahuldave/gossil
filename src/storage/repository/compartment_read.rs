@@ -6,17 +6,22 @@
 //! `main` names the code, and the name of a native compartment names that compartment.
 //!
 //! A version names a check-in of one part, which is a check-in of a code branch or a
-//! check-in C of the branch of one compartment. With a version, each other part takes its
-//! commit at the date of that version (point j). That commit is the newest check-in of its
-//! chain of commits whose date is not later than the version, or the check-in that the
-//! same `gos v commit` wrote. One commit writes its check-ins under one receipt, so the
+//! check-in C of a branch of one compartment. In Gossil alone the code card ties the parts
+//! (CBR-02 and CBR-03 of the compartment branches amendment). A C gives the check-in of the
+//! code that its card names, and a check-in X of the code gives the paired C of X in each
+//! compartment.
+//!
+//! Over a Git worktree, each other part takes its commit at the date of that version
+//! (point j of the compartment addressing amendment). That commit is the newest check-in
+//! of its chain of commits whose date is not later than the version, or the check-in that
+//! the same `gos v commit` wrote. One commit writes its check-ins under one receipt, so the
 //! receipt finds a C that the commit of a code version wrote one millisecond after it.
 //!
 //! ## Recommendations
 //! Resolve `--compartment` through `WriteTransaction::read_scope` and each version through
 //! `read_version`, so that every read command reads the parts the same way.
 use super::change_at::PointVersion;
-use super::compartment_branch::{PREFIX, ShownCompartment, branch_name};
+use super::compartment_branch::{ShownCompartment, branch_name};
 use super::recorded_history::{RecordedCommit, bounded_rows};
 use super::update::{Line, columns, text_value};
 use super::version_name::{self, Name};
@@ -267,7 +272,7 @@ pub(super) async fn read_parts(
         });
     }
     match tx
-        .validate_compartment_rows(principal, checkout, limits, work, parse)
+        .targeted_rows(principal, checkout, limits, work, parse)
         .await
     {
         Ok(shown) => Ok(ReadParts {
@@ -533,7 +538,9 @@ pub(super) async fn read_version(
             let hash = text_value(hash, SHAPE)?;
             let branch = text_value(branch, SHAPE)?;
             // The query selects only branches that start with the prefix.
-            let owner = branch.strip_prefix(PREFIX).unwrap_or_default().to_owned();
+            let owner = super::compartment_branch::compartment_id(&branch)
+                .unwrap_or_default()
+                .to_owned();
             let commit = tx
                 .recorded_version(read.principal, &hash, read.limits, read.work, read.parse)
                 .await?;
@@ -641,7 +648,7 @@ async fn read_point(
 }
 
 /// Find each check-in C of one branch whose hash starts with a prefix.
-const C_OF_BRANCH: &str = "SELECT CAST(b.uuid AS BLOB) FROM blob b JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE substr(b.uuid,1,length(?1))=?1 AND x.value=?2 ORDER BY b.rid LIMIT 2";
+const C_OF_BRANCH: &str = "SELECT CAST(b.uuid AS BLOB) FROM blob b JOIN tagxref x ON x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE substr(b.uuid,1,length(?1))=?1 AND (x.value=?2 OR substr(x.value,1,length(?2)+1)=?2||'/') ORDER BY b.rid LIMIT 2";
 
 /// Resolve the version of `update --compartment NAME` or `checkout --compartment NAME`,
 /// a check-in C of the branch of that compartment (point l of the compartment addressing
@@ -782,7 +789,9 @@ const CODE_AT: &str = "WITH RECURSIVE chain(rid,hit) AS (SELECT ?1,(SELECT e.mti
 /// With no version, or with the version that the working copy is at, the code is at the
 /// head of the working copy, and a compartment at the C that the working copy shows. With
 /// a version of the part, the part is at it.
-/// With a version of another part, the part is at the date of that version.
+/// With a version of another part, the part goes by the code card in Gossil alone: the
+/// code is at the check-in that a C names, and a compartment at the paired C of a check-in
+/// of the code. Over a Git worktree the part is at the date of that version.
 ///
 /// The commit of a compartment holds its captured paths, which `cat` reads. A diff with
 /// the working files leaves them out.
@@ -835,6 +844,42 @@ pub(super) async fn part_at(
     {
         return Ok(compartment.whole());
     }
+    // In Gossil alone the code card ties the parts (CBR-02, CBR-03): a C gives the code
+    // check-in that it names, and a code check-in X gives the paired C of X.
+    let card = tx.code_card(version.commit.rid, read.work).await?;
+    let by_card = match &card {
+        Some((_, kind, _)) => *kind == super::recording_manifest::CardKind::Code,
+        // The code has no C, so no ID names a C of it.
+        None => {
+            tx.has_code_cards(owner.unwrap_or_default(), read.work)
+                .await?
+        }
+    };
+    if by_card {
+        let code = match &card {
+            Some((_, _, code)) => code.clone(),
+            None => version.commit.hash.clone(),
+        };
+        let hash = match part {
+            None => Some(code),
+            Some(compartment) => {
+                let rid = tx.checkin_rid(&code, read.work).await?;
+                tx.paired_c(&compartment.id, (rid, &code), i64::MAX, read.work)
+                    .await?
+                    .map(|(_, hash)| hash)
+            }
+        };
+        let Some(hash) = hash else {
+            return Ok(None);
+        };
+        if hash == line.walk.shared.hash {
+            return Ok(Some(line.walk.shared.clone()));
+        }
+        return tx
+            .recorded_version(read.principal, &hash, read.limits, read.work, read.parse)
+            .await
+            .map(Some);
+    }
     let (date, receipt) = date_and_receipt(tx, version.commit.rid, read.work).await?;
     let width = read.limits.parser.input_bytes;
     let rows = match part {
@@ -882,7 +927,7 @@ pub(super) async fn part_at(
 /// # Returns
 /// The name of the compartment, or `None` for a branch of the code.
 pub(super) fn compartment_of(branch: Option<&str>, names: &[(String, String)]) -> Option<String> {
-    let id = branch?.strip_prefix(PREFIX)?;
+    let id = super::compartment_branch::compartment_id(branch?)?;
     Some(
         names
             .iter()
@@ -898,7 +943,9 @@ pub struct CompartmentStatus {
     pub name: String,
     /// The check-in C that the working copy shows, or `None` before it shows one.
     pub shown: Option<String>,
-    /// The tip of the branch of the compartment, or `None` before its first C.
+    /// The C that the working copy should show: the paired C of the head in Gossil alone,
+    /// or the tip of the one branch of the compartment over a Git worktree. `None` when
+    /// there is no such C.
     pub tip: Option<String>,
     /// Why the working copy keeps the compartment at the C that it shows, when it is
     /// behind the tip and cannot take it in.
@@ -927,8 +974,9 @@ impl LocalOwnerRepository {
     ///
     /// It classifies each path as [`Self::checkout_changes`] does, but reads only the
     /// working files of the parts that `compartment` covers. For each compartment it gives
-    /// the C that the working copy shows, the tip of its branch, and why the working copy
-    /// keeps an older C, by the rule of a commit. It runs in one read snapshot.
+    /// the C that the working copy shows, its target, and why the working copy keeps
+    /// another C, by the rule of a commit. The target is the paired C of the head in
+    /// Gossil alone, and the tip of the one branch over a Git worktree. It runs in one read snapshot.
     /// # Arguments
     /// * `checkout` - Exact admitted checkout identity.
     /// * `hash_every_file` - Read and hash every file whose size equals its record.
@@ -1307,14 +1355,25 @@ mod tests {
     /// and each other branch gives none.
     #[test]
     fn a_branch_names_its_compartment() {
-        let names = vec![("id1".to_owned(), "agent".to_owned())];
+        let names = vec![(
+            "klmnopqrstuvwxyzklmnopqrstuvwxyz".to_owned(),
+            "agent".to_owned(),
+        )];
         assert_eq!(
-            compartment_of(Some("gossil-compartment/id1"), &names).as_deref(),
+            compartment_of(
+                Some("gossil-compartment/klmnopqrstuvwxyzklmnopqrstuvwxyz/trunk"),
+                &names
+            )
+            .as_deref(),
             Some("agent")
         );
         assert_eq!(
-            compartment_of(Some("gossil-compartment/x"), &names).as_deref(),
-            Some("x")
+            compartment_of(
+                Some("gossil-compartment/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"),
+                &names
+            )
+            .as_deref(),
+            Some("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")
         );
         assert_eq!(compartment_of(Some("trunk"), &names), None);
         assert_eq!(compartment_of(None, &names), None);

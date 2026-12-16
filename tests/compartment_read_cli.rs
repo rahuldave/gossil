@@ -262,14 +262,14 @@ fn status_groups_the_working_files_of_each_compartment() {
     f.verify();
 }
 
-/// `status` says when a compartment is behind the tip of its branch, and when the working
-/// copy keeps it behind because its tip holds a path of the code.
+/// `status` says when a compartment is behind: another working copy at the same head
+/// committed the notes alone, so the C of that head moved (CBR-06).
 #[test]
-fn status_notes_a_compartment_behind_its_tip_and_one_held_back() {
+fn status_notes_a_compartment_behind_its_tip() {
     let f = Fixture::new();
     let [_, c1, _, c2] = f.two_commits();
     let two = f.open("two");
-    // The working copy one records a later C.
+    // The working copy one records a later C at the same head.
     write(&f.one, ".agents/notes.md", "notes 3\n");
     let c3 = c_of(&f.ok(&["v", "commit", "-m", "third"]), "agent");
     let note = format!(
@@ -300,12 +300,55 @@ fn status_notes_a_compartment_behind_its_tip_and_one_held_back() {
             .any(|line| line.starts_with("NOTE"))
     );
     assert_ne!(c1, c3);
-    // A tip that holds a path of the code stays out, and status says why.
+    f.verify();
+}
+
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .expect("not-run: no git executable on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Make a folder a Git worktree with one commit, which Git keeps `.gossil` out of.
+fn git_worktree(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    std::fs::write(dir.join(".git/info/exclude"), ".gossil/\nnotes/\n").unwrap();
+    std::fs::write(dir.join("README"), "r\n").unwrap();
+    git(dir, &["add", "README"]);
+    git(dir, &["commit", "-q", "-m", "one"]);
+}
+
+/// Beside Git, `status` says when the working copy keeps a compartment behind the tip of
+/// its one branch, because the tip holds a path that the working copy tracks as code. A
+/// path that the code tracked before the root held `.git` gives that state.
+#[test]
+fn status_notes_a_compartment_held_back_beside_git() {
+    let f = Fixture::new();
     write(&f.one, "notes/x.md", "code\n");
     f.ok(&["v", "add", "--path", "notes/x.md"]);
     f.ok(&["v", "commit", "-m", "code notes"]);
+    git_worktree(&f.one);
     f.ok(&["v", "compartment", "new", "beta", "--path", "notes/*"]);
-    let three = f.open("three");
+    let three = f.home.join("three");
+    git_worktree(&three);
+    f.open("three");
     ok(f.run(&three, &["v", "update", &f.root_hash()]));
     write(&three, "notes/x.md", "private\n");
     ok(f.run(&three, &["v", "add", "--path", "notes/x.md"]));
@@ -532,9 +575,10 @@ fn cat_reads_each_path_from_its_part() {
     assert!(!f.run(&f.one, &["v", "update", &c1]).status.success());
 }
 
-/// `timeline` and `log` name the compartment of each entry. `--compartment NAME` lists
-/// the branch of that compartment only, with no shared root, and `--compartment main`
-/// the code only, with the shared root last. Pages count the entries of the part.
+/// `timeline` and `log` name the compartment of each entry, and the text names the code
+/// check-in of each C. `--compartment NAME` lists the chain of that compartment that ends
+/// at the C of the head, with no shared root, and `--compartment main` the code only, with
+/// the shared root last. Pages count the entries of the part.
 #[test]
 fn timeline_names_the_compartment_of_each_entry() {
     let f = Fixture::new();
@@ -600,7 +644,10 @@ fn timeline_names_the_compartment_of_each_entry() {
             .unwrap()
             .to_owned()
     };
-    assert!(line(&c2).ends_with(" compartment: agent)"), "{text}");
+    assert!(
+        line(&c2).ends_with(&format!(" compartment: agent code: {})", &s2[..10])),
+        "{text}"
+    );
     assert!(line(&s2).ends_with("(user: tester tags: trunk)"), "{text}");
 }
 
@@ -716,7 +763,7 @@ fn fossil(f: &Fixture, args: &[&str]) -> String {
 /// `fossil cat -R` gives the bytes of `gos v cat -r` at each check-in of each part,
 /// `fossil diff -R --from --to` the text of `gos v diff --from --to` of one part, and
 /// `fossil timeline` the check-ins of `gos v timeline`, each C on the branch of its
-/// compartment.
+/// compartment that follows `trunk`.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_what_the_reads_of_each_part_print() {
@@ -778,7 +825,7 @@ fn stock_fossil_reads_what_the_reads_of_each_part_print() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             let branch = match row["compartment"].as_str().unwrap() {
                 "main" => row["branch"].as_str().unwrap().to_owned(),
-                "agent" => format!("gossil-compartment/{id}"),
+                "agent" => format!("gossil-compartment/{id}/trunk"),
                 other => panic!("{other}"),
             };
             format!("{} {branch}", row["hash"].as_str().unwrap())
@@ -874,12 +921,12 @@ fn each_read_command_refuses_a_git_source() {
     }
 }
 
-/// A working copy at the shared root takes the code at the root for a C as the version,
-/// since the chain of commits of its head holds only the root.
+/// A C as the version takes the code at the check-in that its card names, also in a
+/// working copy at the shared root, whose chain of commits holds only the root.
 #[test]
-fn a_working_copy_at_the_root_reads_the_code_at_the_root_for_a_c() {
+fn a_working_copy_at_the_root_reads_the_code_that_the_card_of_a_c_names() {
     let f = Fixture::new();
-    let [_, c1, s2, _] = f.two_commits();
+    let [s1, c1, s2, _] = f.two_commits();
     let root = f.root_hash();
     let two = f.open("two");
     ok(f.run(&two, &["v", "update", &root]));
@@ -898,7 +945,7 @@ fn a_working_copy_at_the_root_reads_the_code_at_the_root_for_a_c() {
                 "main"
             ]
         )),
-        format!("COMPARTMENT main: from check-in {root} to check-in {s2}\nADDED   a.txt\n")
+        format!("COMPARTMENT main: from check-in {s1} to check-in {s2}\nCHANGED a.txt\n")
     );
 }
 

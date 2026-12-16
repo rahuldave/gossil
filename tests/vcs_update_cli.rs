@@ -513,8 +513,14 @@ fn revert_undo_and_redo_through_every_alias() {
         assert!(refused(c.verb("revert", &["--noundo"]), 69).contains("--noundo"));
         assert!(refused(c.verb("undo", &["--path", "a"]), 69).contains("FILES"));
         assert!(refused(c.verb("revert", &["--path", "zz"]), 1).contains("not tracked"));
+        // In Gossil alone `revert -r` with no path takes the whole tree of the version
+        // (answer 14 of the compartment branches amendment), and undo takes it back.
+        assert!(ok(c.verb("revert", &["-r", &versions[0]])).contains("REVERT   a\n"));
+        assert_eq!(std::fs::read(c.root.join("a")).unwrap(), b"one\n");
+        ok(c.verb("undo", &[]));
+        assert_eq!(files_of(&c.root), expected(V3));
         assert!(
-            refused(c.verb("revert", &["-r", &versions[0]]), 1)
+            refused(c.verb("revert", &["-r", &versions[0], "--path", "."]), 1)
                 .contains("directories or the entire tree")
         );
         assert_eq!(

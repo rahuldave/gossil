@@ -625,7 +625,25 @@ impl WriteTransaction<'_> {
                 "an update of this checkout did not finish; run any write command, such as gos v update, to finish it",
             ));
         }
-        Ok(())
+        // A root that gained or lost `.git` since the working copy showed a C refuses each
+        // write (CBR-09).
+        let rows = self
+            .query_bound(
+                "SELECT DISTINCT n.name,k.kind,(SELECT root FROM g_checkout WHERE checkout_id=?1) FROM g_checkout_compartment c JOIN blob b ON b.uuid=c.head JOIN g_code_card k ON k.rid=b.rid JOIN g_compartment n ON n.compartment_id=c.compartment_id WHERE c.checkout_id=?1 ORDER BY n.name",
+                vec![Value::Text(checkout.into())],
+            )
+            .await?;
+        let mut shown = Vec::new();
+        let mut git = false;
+        for row in &rows {
+            let (name, kind, root) = super::compartment_branch::card_of_shown(row)?;
+            git = std::path::Path::new(&root)
+                .join(".git")
+                .symlink_metadata()
+                .is_ok();
+            shown.push((name, kind));
+        }
+        super::compartment_branch::refuse_card_change(&shown, git)
     }
 
     /// Check the journal of an unfinished update against the state of the checkout.
@@ -959,7 +977,7 @@ impl WriteTransaction<'_> {
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 24 that this build does not write yet, and the rules of
+            // The tables of catalog 25 that this build does not write yet, and the rules of
             // the seven that `gos v change start`, `bind`, `done`, `link` and `unlink`
             // write: a change, its links to tasks, the current change, a version, a point,
             // a withdrawal of a point and a done mark. The full proof replays each row;

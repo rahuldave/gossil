@@ -204,6 +204,20 @@ impl StorageError {
             source: Some(Arc::new(Unsupported(message))),
         }
     }
+    /// Refuse a write whose working copy cannot be used as it stands, such as a write of a
+    /// check-in C over a Git worktree whose `HEAD` names no commit (CBR-09).
+    /// # Arguments
+    /// * `message` - What is refused, and what to do.
+    /// # Returns
+    /// An error whose source is [`Unusable`], so that the CLI can exit 78.
+    pub(crate) fn unusable(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            operation: message.clone(),
+            cleanup: None,
+            source: Some(Arc::new(Unusable(message))),
+        }
+    }
     /// Refuse a repository that has lost its Gossil tables, as after a stock `fossil rebuild`.
     /// # Returns
     /// An error whose source is [`LostTables`], so that the CLI can exit 78.
@@ -288,6 +302,18 @@ impl fmt::Display for LostTables {
 }
 impl std::error::Error for LostTables {}
 
+/// Reports a working copy that a write cannot use as it stands, such as a Git worktree
+/// whose `HEAD` names no commit, so that the CLI exits 78.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unusable(pub(crate) String);
+impl fmt::Display for Unusable {
+    /// Give the message.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unusable {}
+
 /// Reports a row of values that one SQLite row cannot hold.
 ///
 /// SQLite holds a row of at most 1,000,000,000 bytes, its default `SQLITE_MAX_LENGTH`.
@@ -359,11 +385,11 @@ pub(crate) fn later_date(newest: &str) -> String {
 /// # Arguments
 /// * `error` - The failure.
 /// # Returns
-/// True when the error chain holds an [`OlderCatalog`] or [`LostTables`] refusal. The
-/// CLI then exits 78.
+/// True when the error chain holds an [`OlderCatalog`], [`LostTables`] or [`Unusable`]
+/// refusal. The CLI then exits 78.
 pub(crate) fn unusable(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |current| current.source())
-        .any(|e| e.is::<OlderCatalog>() || e.is::<LostTables>())
+        .any(|e| e.is::<OlderCatalog>() || e.is::<LostTables>() || e.is::<Unusable>())
 }
 
 /// A checked commit failure retains separate operation and cleanup causes.
@@ -1304,6 +1330,15 @@ async fn materialize(connection: &Connection, sql: &str) -> Result<Vec<Vec<Value
 /// Check local engine capabilities, ownership and transaction cleanup with fixture tables.
 mod tests {
     use super::*;
+    /// An unusable working copy gives its message, and the CLI reads it as exit 78.
+    #[test]
+    fn an_unusable_working_copy_names_itself() {
+        let error = StorageError::unusable("HEAD names no commit");
+        assert_eq!(error.operation, "HEAD names no commit");
+        let source = error.source.as_ref().unwrap();
+        assert_eq!(source.to_string(), "HEAD names no commit");
+        assert!(unusable(&error));
+    }
     /// Verify all required settings on both the first and a later file open.
     #[tokio::test]
     async fn settings_every_open() {

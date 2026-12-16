@@ -41,6 +41,9 @@ pub struct RecordedCheckin {
     /// The name of the compartment of a check-in C, on the branch of a compartment, or
     /// `None` for a check-in of the code, the compartment `main`.
     pub compartment: Option<String>,
+    /// The code check-in, or the Git commit, that the code card of a check-in C names,
+    /// or `None` for a check-in with no code card (CBR-02).
+    pub code: Option<String>,
 }
 
 impl LocalOwnerRepository {
@@ -167,6 +170,44 @@ impl LocalOwnerRepository {
         limit: usize,
         limits: AdmissionLimits,
     ) -> Result<Vec<RecordedCheckin>, StorageError> {
+        self.recorded_timeline_at(checkout, compartment, None, offset, limit, limits)
+            .await
+    }
+
+    /// Read one page of the native ancestry of a checkout, as
+    /// [`Self::recorded_timeline_part`] does, from a version.
+    ///
+    /// In Gossil alone, `timeline --compartment K` lists the chain of commits of K, by
+    /// first parents, that ends at the paired C of the head, or of `version` (CBR-03).
+    /// A version needs a compartment.
+    /// # Arguments
+    /// * `checkout` - Existing nonempty NUL-free registration ID.
+    /// * `compartment` - The value of `--compartment`, or `None` for every part.
+    /// * `version` - The value of `-r`, or `None` for the head.
+    /// * `offset` - The count of newest entries to skip.
+    /// * `limit` - The most entries to return, or 0 for every remaining entry.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// The entries of the page, newest first.
+    /// # Errors
+    /// The refusals of [`Self::recorded_timeline_part`], a version with no compartment or
+    /// over a Git worktree, and the refusals of the version name.
+    /// # Examples
+    /// ```no_run
+    /// async fn notes(owner: &mut gossil::storage::LocalOwnerRepository, limits: gossil::storage::AdmissionLimits) {
+    ///     let rows = owner.recorded_timeline_at("work", Some("agent"), Some("trunk"), 0, 20, limits).await.unwrap();
+    ///     assert!(rows.iter().all(|row| row.code.is_some()));
+    /// }
+    /// ```
+    pub async fn recorded_timeline_at(
+        &mut self,
+        checkout: &str,
+        compartment: Option<&str>,
+        version: Option<&str>,
+        offset: usize,
+        limit: usize,
+        limits: AdmissionLimits,
+    ) -> Result<Vec<RecordedCheckin>, StorageError> {
         if checkout.is_empty()
             || checkout.contains('\0')
             || checkout.len() > 1024.min(limits.parser.input_bytes)
@@ -205,6 +246,24 @@ impl LocalOwnerRepository {
                 .into_iter()
                 .map(|(id, name, _)| (id, name))
                 .collect();
+            let alone = tx.checkout_targets(checkout, &mut work).await?
+                == super::compartment_branch::Targets::Alone;
+            if let ReadScope::One { id, .. } = &scope
+                && alone
+            {
+                let start = chain_start(&mut tx, &self.principal, checkout, id, version, limits, (&mut work, &mut parse)).await?;
+                let mut rows = c_chain(&mut tx, &self.principal, id, start, (offset, limit), limits, (&mut work, &mut parse)).await?;
+                for row in &mut rows {
+                    row.compartment = compartment_of(row.branch.as_deref(), &names);
+                    row.code = card_of(&mut tx, &row.hash, &mut work).await?;
+                }
+                return Ok(rows);
+            }
+            if version.is_some() {
+                return Err(StorageError::unsupported(
+                    "timeline takes -r VERSION only with --compartment NAME in Gossil alone, where it lists the notes of NAME along the chain of commits of VERSION",
+                ));
+            }
             let lines = match &scope {
                 ReadScope::Every => Lines::All,
                 ReadScope::Code => Lines::Code,
@@ -246,6 +305,7 @@ impl LocalOwnerRepository {
             let mut rows = project_history(&mut tx, page, limits, &mut work).await?;
             for row in &mut rows {
                 row.compartment = compartment_of(row.branch.as_deref(), &names);
+                row.code = card_of(&mut tx, &row.hash, &mut work).await?;
             }
             Ok(rows)
         }
@@ -356,7 +416,185 @@ pub(super) async fn project_commit(
         branch,
         tags,
         compartment: None,
+        code: None,
     })
+}
+
+/// Give the value of the code card of a check-in, by its hash (CBR-02).
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `hash` - The full hash.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The code check-in or Git commit that the card names, or `None`.
+/// # Errors
+/// Refuses SQL failures.
+async fn card_of(
+    tx: &mut WriteTransaction<'_>,
+    hash: &str,
+    work: &mut Budget,
+) -> Result<Option<String>, StorageError> {
+    let rows = bounded_rows(
+        tx,
+        "SELECT k.code FROM g_code_card k JOIN blob b ON b.rid=k.rid WHERE b.uuid=?1",
+        vec![Value::Text(hash.into())],
+        1,
+        256,
+        work,
+    )
+    .await?;
+    Ok(match rows.first().map(Vec::as_slice) {
+        Some([Value::Text(code)]) => Some(code.clone()),
+        _ => None,
+    })
+}
+
+/// Find the C where `timeline --compartment K` starts in Gossil alone: the paired C of
+/// the head, or of a version. A C of K is its own start, and a C of another compartment
+/// gives the paired C of the code check-in that it names.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `principal` - The authenticated owner.
+/// * `checkout` - The working copy.
+/// * `id` - The registry ID of K.
+/// * `version` - The value of `-r`, or `None`.
+/// * `limits` - The ceilings.
+/// * `ledgers` - The operation and parser ledgers.
+/// # Returns
+/// The RID and the hash of the start, or `None` when the version has no paired C.
+/// # Errors
+/// The refusals of the version name, and SQL failures.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a read takes its transaction, its names and its ledgers"
+)]
+async fn chain_start(
+    tx: &mut WriteTransaction<'_>,
+    principal: &crate::storage::policy::Principal,
+    checkout: &str,
+    id: &str,
+    version: Option<&str>,
+    limits: AdmissionLimits,
+    ledgers: (&mut Budget, &mut super::ParseWork),
+) -> Result<Option<(i64, String)>, StorageError> {
+    let (work, parse) = ledgers;
+    let (rid, hash) = match version {
+        None => {
+            let rows = bounded_rows(
+                tx,
+                "SELECT b.rid,b.uuid FROM g_checkout c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1",
+                vec![Value::Text(checkout.into())],
+                1,
+                limits.parser.input_bytes,
+                work,
+            )
+            .await?;
+            super::compartment_branch::rid_and_hash(rows.first())?
+                .ok_or(StorageError::state("timeline head shape"))?
+        }
+        Some(name) => {
+            let line =
+                super::update::Line::read(tx, principal, checkout, limits, work, parse).await?;
+            let mut read = super::compartment_read::ReadWork {
+                principal,
+                limits,
+                work,
+                parse,
+            };
+            let named = super::compartment_read::read_version(tx, &line, name, &mut read).await?;
+            let commit = match &named.point {
+                Some(point) => match &point.code {
+                    Some(code) => code.clone().map_err(StorageError::state)?,
+                    None => named.commit.clone(),
+                },
+                None => named.commit.clone(),
+            };
+            (commit.rid, commit.hash)
+        }
+    };
+    match tx.code_card(rid, work).await? {
+        Some((owner, _, _)) if owner == id => Ok(Some((rid, hash))),
+        Some((_, _, code)) => {
+            let code_rid = tx.checkin_rid(&code, work).await?;
+            tx.paired_c(id, (code_rid, &code), i64::MAX, work).await
+        }
+        None => tx.paired_c(id, (rid, &hash), i64::MAX, work).await,
+    }
+}
+
+/// Read the chain of commits of one compartment from a C back by first parents, while
+/// each parent is a C of the compartment, newest first.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `principal` - The authenticated owner.
+/// * `id` - The registry ID of the compartment.
+/// * `start` - The C where the chain starts, or `None` for an empty chain.
+/// * `page` - The count of entries to skip, and the most entries to return.
+/// * `limits` - The ceilings.
+/// * `ledgers` - The operation and parser ledgers.
+/// # Returns
+/// The entries of the page.
+/// # Errors
+/// Refuses a chain longer than the check-ins C of the SQLite file, and the refusals of
+/// the reads.
+async fn c_chain(
+    tx: &mut WriteTransaction<'_>,
+    principal: &crate::storage::policy::Principal,
+    id: &str,
+    start: Option<(i64, String)>,
+    page: (usize, usize),
+    limits: AdmissionLimits,
+    ledgers: (&mut Budget, &mut super::ParseWork),
+) -> Result<Vec<RecordedCheckin>, StorageError> {
+    let (work, parse) = ledgers;
+    let (offset, limit) = page;
+    let bound = super::recorded_history::bounded_scalar(
+        tx,
+        "SELECT count(*) FROM g_code_card",
+        Vec::new(),
+        work,
+    )
+    .await?;
+    let mut rows = Vec::new();
+    let mut next = start;
+    let mut index = 0usize;
+    let mut steps = 0i64;
+    while let Some((rid, hash)) = next {
+        if rows.len() >= limit {
+            break;
+        }
+        steps += 1;
+        super::update::ensure(
+            steps <= bound.saturating_add(1),
+            "timeline chain of a compartment loops",
+        )?;
+        if index >= offset {
+            let commit = tx
+                .recorded_version(principal, &hash, limits, work, parse)
+                .await?;
+            rows.push(project_commit(tx, commit, true, limits, work).await?);
+        }
+        index += 1;
+        let parents = bounded_rows(
+            tx,
+            "SELECT p.pid,b.uuid FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+            vec![Value::Integer(rid)],
+            1,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        // Each C has a parent, a C of its compartment or the root.
+        let (parent, parent_hash) = super::compartment_branch::rid_and_hash(parents.first())?
+            .ok_or(StorageError::state(
+                "timeline chain of a compartment has no parent",
+            ))?;
+        let owned = tx.code_card(parent, work).await?;
+        next = owned
+            .filter(|(owner, _, _)| owner == id)
+            .map(|_| (parent, parent_hash));
+    }
+    Ok(rows)
 }
 
 /// Read the branch of one check-in, which is the value of its active `branch` tag.

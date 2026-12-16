@@ -2,12 +2,15 @@
 //! on the branch of a compartment, through fresh processes (step 6 of the compartment
 //! addressing amendment, model point 6 and D1).
 //!
-//! All working copies share the branch `gossil-compartment/ID` of a compartment. `open`
-//! of a new working copy and a plain `update` show each compartment at the tip of its
-//! branch, and a commit first takes in each later C. They write the working files through
-//! the journal of the update engine. Until merge exists, they refuse two edits of one
-//! working file. `update VERSION` of a version of the code moves the code only, and
-//! `undo` takes a take-in of an update back.
+//! In Gossil alone each C names a check-in of the code, and a working copy shows the C
+//! paired with its head. Working copies at the same head share that C: when one of them
+//! commits the notes alone, `open` of a new working copy and a plain `update` bring the
+//! others to the new C, and a commit first takes it in. They write the working files
+//! through the journal of the update engine. Until merge exists, they refuse two edits of
+//! one working file. `update VERSION` moves the code and each compartment to the C paired
+//! with that version, and `undo` takes a take-in of an update back. Beside Git all working
+//! copies share the one branch `gossil-compartment/ID` of a compartment, and take in its
+//! tip, so the cases of a tip that the code of a working copy keeps out run there.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -71,6 +74,27 @@ impl Fixture {
         root
     }
 
+    /// Make `home/NAME` a Git worktree, open a new working copy there at VERSION, or at
+    /// the tip of `trunk` with none, and give its root.
+    fn open_git(&self, name: &str, version: Option<&str>) -> PathBuf {
+        let root = self.home.join(name);
+        git_worktree(&root);
+        let mut args = vec![
+            "v".to_owned(),
+            "open".to_owned(),
+            "--repository".to_owned(),
+            self.repo_text(),
+            "--checkout".to_owned(),
+            name.to_owned(),
+            "--root".to_owned(),
+            root.to_str().unwrap().to_owned(),
+        ];
+        args.extend(version.map(str::to_owned));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        ok(self.run(&self.home, &args));
+        root
+    }
+
     /// Run `gos` in a folder, with a clean environment and the user `tester`.
     fn run(&self, dir: &Path, args: &[&str]) -> Output {
         Command::new(GOS)
@@ -108,6 +132,43 @@ impl Fixture {
             &format!("SELECT head FROM g_checkout_compartment WHERE checkout_id='{checkout}'"),
         )
     }
+}
+
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .expect("not-run: no git executable on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Make a folder a Git worktree with one commit of the file `README`. Git keeps the
+/// working files of Gossil out.
+fn git_worktree(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    std::fs::write(
+        dir.join(".git/info/exclude"),
+        ".gossil/\n.agents/\nnotes/\ndocs\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("README"), "r\n").unwrap();
+    git(dir, &["add", "README"]);
+    git(dir, &["commit", "-q", "-m", "one"]);
 }
 
 /// Write a working file, with its folders.
@@ -242,10 +303,10 @@ fn first_commit(f: &Fixture) -> (String, String) {
     (hash_of(out.lines().next().unwrap()), c_of(&out))
 }
 
-/// `open` of a new working copy shows the working files of each compartment at the tip
-/// of its branch, and a plain `update` brings them to the tip again. `update VERSION` of
-/// the code moves the code only. `undo` and `redo` take the take-in of an update back and
-/// forth, and `verify` admits each state.
+/// `open` of a new working copy shows the working files of each compartment at the C of
+/// its head, and a plain `update` brings them to a later C of that head. `update VERSION`
+/// moves the code and each compartment to the C paired with the version. `undo` and `redo`
+/// take the take-in of an update back and forth, and `verify` admits each state.
 #[test]
 fn open_and_a_plain_update_show_each_compartment_at_its_tip() {
     let f = Fixture::new();
@@ -318,7 +379,7 @@ fn open_and_a_plain_update_show_each_compartment_at_its_tip() {
     assert_eq!(read(&two, ".agents/notes.md"), "two\n");
     assert_eq!(f.shown("two"), [second.as_str()]);
     f.verify();
-    // A version of the code moves the code only.
+    // A version of the code moves the code and the compartment to the C of that version.
     write(&f.one, "a.txt", "code 2\n");
     write(&f.one, ".agents/notes.md", "three\n");
     let out = ok(f.run(&f.one, &["v", "commit", "-m", "third"]));
@@ -327,13 +388,19 @@ fn open_and_a_plain_update_show_each_compartment_at_its_tip() {
         &two,
         &["v", "update", &hash_of(out.lines().next().unwrap())],
     ));
-    assert!(!out.contains("compartment:"), "{out}");
+    assert!(
+        out.contains(&format!("compartment:  agent at {}", &third[..40])),
+        "{out}"
+    );
     assert_eq!(read(&two, "a.txt"), "code 2\n");
-    assert_eq!(read(&two, ".agents/notes.md"), "two\n");
-    assert_eq!(f.shown("two"), [second]);
+    assert_eq!(read(&two, ".agents/notes.md"), "three\n");
+    assert_eq!(f.shown("two"), [third.as_str()]);
+    // The first version of the code takes the newest C that names it.
     ok(f.run(&two, &["v", "update", &code]));
     assert_eq!(read(&two, "a.txt"), "code\n");
-    // A plain update moves the code to the leaf and the compartment to its tip.
+    assert_eq!(read(&two, ".agents/notes.md"), "two\n");
+    assert_eq!(f.shown("two"), [second]);
+    // A plain update moves the code to the leaf and the compartment to its C.
     ok(f.run(&two, &["v", "update"]));
     assert_eq!(read(&two, "a.txt"), "code 2\n");
     assert_eq!(read(&two, ".agents/notes.md"), "three\n");
@@ -429,6 +496,7 @@ fn a_commit_takes_in_what_another_working_copy_recorded() {
     assert_eq!(f.shown("two"), [fourth]);
     f.verify();
     // A commit with nothing to record takes nothing in, and exits 1.
+    ok(f.run(&f.one, &["v", "update"]));
     write(&f.one, ".agents/notes.md", "five\n");
     ok(f.run(&f.one, &["v", "commit", "-m", "fifth"]));
     refused(f.run(&two, &["v", "commit", "-m", "none"]));
@@ -497,12 +565,13 @@ fn a_take_in_refuses_two_edits_of_one_working_file() {
     assert_eq!(read(&two, ".agents/new.md"), "new one\n");
     f.verify();
     // An untracked working file in the way of a working file of the tip stops the take-in;
-    // one with the same bytes is taken as it is.
+    // one with the same bytes is taken as it is. The first working copy moves to the leaf
+    // first, since it commits there.
+    ok(f.run(&f.one, &["v", "update"]));
+    assert_eq!(read(&f.one, ".agents/notes.md"), "two edit\n");
     write(&f.one, ".agents/plan.md", "plan\n");
     ok(f.run(&f.one, &["v", "add", "--path", ".agents/plan.md"]));
-    let out = ok(f.run(&f.one, &["v", "commit", "-m", "plan"]));
-    assert!(out.contains("Took in the check-in "), "{out}");
-    assert_eq!(read(&f.one, ".agents/notes.md"), "two edit\n");
+    ok(f.run(&f.one, &["v", "commit", "-m", "plan"]));
     write(&two, ".agents/plan.md", "other\n");
     // With nothing to record, the commit exits 1 as before, and reads no take-in.
     let none = refused(f.run(&two, &["v", "commit", "-m", "none"]));
@@ -529,10 +598,11 @@ fn a_take_in_refuses_two_edits_of_one_working_file() {
     f.verify();
 }
 
-/// A working copy keeps a compartment whose tip holds a path that it tracks as code at the
-/// C that it shows, since a path that a check-in of the code records stays code (decision
-/// 4). Its update, its commits of the code and a new working copy go on, and a change of
-/// that compartment there is refused before any write.
+/// Beside Git, a working copy keeps a compartment whose tip holds a path that it tracks as
+/// code at the C that it shows, since a path that a check-in of the code records stays
+/// code (decision 4). The code tracked the path before the root held `.git`. Its update,
+/// its commits of another compartment and a new working copy go on, and a change of that
+/// compartment there is refused before any write.
 #[test]
 fn a_tip_that_holds_a_path_of_the_code_stays_out() {
     let f = Fixture::new();
@@ -540,6 +610,7 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
     ok(f.run(&f.one, &["v", "add", "--path", "notes/x.md"]));
     let out = ok(f.run(&f.one, &["v", "commit", "-m", "code"]));
     let code = hash_of(out.lines().next().unwrap());
+    git_worktree(&f.one);
     ok(f.run(
         &f.one,
         &["v", "compartment", "new", "beta", "--path", "notes/*"],
@@ -549,7 +620,7 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
     ok(f.run(&f.one, &["v", "add", "--path", "notes/y.md"]));
     let first = c_of_beta(&ok(f.run(&f.one, &["v", "commit", "-m", "beta one"])));
     // A second working copy at the shared root records notes/x.md in beta.
-    let two = f.open("two");
+    let two = f.open_git("two", None);
     assert_eq!(read(&two, "notes/y.md"), "beta one\n");
     let root = rows(
         &f.repo,
@@ -564,8 +635,8 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
         out.starts_with("Recorded private check-in of the compartment beta: "),
         "{out}"
     );
-    // The first working copy keeps beta at no check-in, and its update, its commit of the
-    // code and a new working copy go on.
+    // The first working copy keeps beta at its first C, and its update, its commit of the
+    // compartment agent and a new working copy go on.
     let out = ok(f.run(&f.one, &["v", "update"]));
     assert!(
         out.contains(&format!(
@@ -575,9 +646,9 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
         "{out}"
     );
     assert_eq!(read(&f.one, "notes/x.md"), "code\n");
-    write(&f.one, "a.txt", "code\n");
-    ok(f.run(&f.one, &["v", "add", "--path", "a.txt"]));
-    let out = ok(f.run(&f.one, &["v", "commit", "-m", "more code"]));
+    write(&f.one, ".agents/a.md", "agent\n");
+    ok(f.run(&f.one, &["v", "add", "--path", ".agents/a.md"]));
+    let out = ok(f.run(&f.one, &["v", "commit", "-m", "agent"]));
     assert!(
         out.contains(&format!(
             "Kept the compartment beta at its check-in {first}: its check-in "
@@ -585,7 +656,7 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
         "{out}"
     );
     assert_eq!(read(&f.one, "notes/x.md"), "code\n");
-    let three = f.open("three");
+    let three = f.open_git("three", None);
     assert_eq!(read(&three, "notes/x.md"), "code\n");
     f.verify();
     // A change of beta there needs its tip, so the commit refuses it before any write.
@@ -604,15 +675,16 @@ fn a_tip_that_holds_a_path_of_the_code_stays_out() {
     f.verify();
 }
 
-/// A tip of a compartment whose path has a folder that the working copy tracks as code,
-/// a working file `docs` beside a tip that holds `docs/x.md`, stays out as well. Open with
-/// a version moves the code only.
+/// Beside Git, a tip of a compartment whose path has a folder that the working copy tracks
+/// as code, a working file `docs` beside a tip that holds `docs/x.md`, stays out as well.
+/// Open with a version moves the code only.
 #[test]
 fn a_tip_below_a_working_file_of_the_code_stays_out() {
     let f = Fixture::new();
     write(&f.one, "docs", "code\n");
     ok(f.run(&f.one, &["v", "add", "--path", "docs"]));
     ok(f.run(&f.one, &["v", "commit", "-m", "code"]));
+    git_worktree(&f.one);
     ok(f.run(
         &f.one,
         &["v", "compartment", "new", "beta", "--path", "docs/*"],
@@ -622,22 +694,7 @@ fn a_tip_below_a_working_file_of_the_code_stays_out() {
         "SELECT b.uuid FROM blob b WHERE b.rid=(SELECT min(objid) FROM event WHERE type='ci')",
     )[0]
     .clone();
-    let two = f.home.join("two");
-    std::fs::create_dir(&two).unwrap();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &f.repo_text(),
-            "--checkout",
-            "two",
-            "--root",
-            two.to_str().unwrap(),
-            &root,
-        ],
-    ));
+    let two = f.open_git("two", Some(&root));
     write(&two, "docs/x.md", "private\n");
     ok(f.run(&two, &["v", "add", "--path", "docs/x.md"]));
     let beta = ok(f.run(&two, &["v", "commit", "-m", "beta"]));
@@ -646,22 +703,7 @@ fn a_tip_below_a_working_file_of_the_code_stays_out() {
         "{beta}"
     );
     // Open at the root moves the code only, so the third working copy shows no C of beta.
-    let three = f.home.join("three");
-    std::fs::create_dir(&three).unwrap();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &f.repo_text(),
-            "--checkout",
-            "three",
-            "--root",
-            three.to_str().unwrap(),
-            &root,
-        ],
-    ));
+    let three = f.open_git("three", Some(&root));
     assert!(!three.join("docs").exists());
     assert!(
         f.shown("three")
@@ -674,11 +716,11 @@ fn a_tip_below_a_working_file_of_the_code_stays_out() {
             && out.contains("holds \"docs/x.md\", and this working copy tracks \"docs\" as code\n"),
         "{out}"
     );
-    write(&f.one, "a.txt", "more\n");
-    ok(f.run(&f.one, &["v", "add", "--path", "a.txt"]));
-    ok(f.run(&f.one, &["v", "commit", "-m", "more code"]));
+    write(&f.one, ".agents/a.md", "more\n");
+    ok(f.run(&f.one, &["v", "add", "--path", ".agents/a.md"]));
+    ok(f.run(&f.one, &["v", "commit", "-m", "agent"]));
     assert_eq!(read(&f.one, "docs"), "code\n");
-    let four = f.open("four");
+    let four = f.open_git("four", None);
     assert_eq!(read(&four, "docs"), "code\n");
     // The plain update of the third working copy takes the code to the leaf, which
     // tracks docs, so beta stays out there too.
@@ -871,8 +913,8 @@ fn a_take_in_keeps_a_removal_of_this_working_copy() {
 }
 
 /// A plain update with no edit of the code refuses an edit of a working file of a
-/// compartment that the tip changes, and keeps it. An edit of a working file that the tip
-/// does not change stays through the update.
+/// compartment that the new C changes, as it refuses an edit of the code, and keeps it.
+/// An edit of a working file that the new C does not change stays through the update.
 #[test]
 fn an_update_refuses_two_edits_and_keeps_other_edits() {
     let f = Fixture::new();
@@ -884,9 +926,7 @@ fn an_update_refuses_two_edits_and_keeps_other_edits() {
     write(&two, ".agents/old.md", "old edit\n");
     let refusal = refused(f.run(&two, &["v", "update"]));
     assert!(
-        refusal.starts_with(&format!(
-            "update refuses: another working copy recorded the check-in {second} of the compartment agent"
-        )),
+        refusal.starts_with("there are unsaved changes in the current check-out:\n"),
         "{refusal}"
     );
     assert!(
@@ -1136,34 +1176,37 @@ fn one_command_takes_in_two_compartments() {
     f.verify();
 }
 
-/// A commit from a working copy that shows no C of a compartment, opened at the shared
-/// root, takes in the tip and records its own change on it. The new C has the tip as its
-/// one parent, so no second chain of commits starts from the shared root.
+/// Beside Git, a commit from a working copy that shows no C of a compartment, opened at
+/// the shared root, takes in the tip and records its own change on it. The new C has the
+/// tip as its one parent, so no second chain of commits starts from the shared root. The
+/// first working copy recorded its code before its root held `.git`.
 #[test]
 fn a_commit_from_no_check_in_takes_in_the_tip() {
     let f = Fixture::new();
-    let (_, first) = first_commit(&f);
+    write(&f.one, "a.txt", "code\n");
+    ok(f.run(&f.one, &["v", "add", "--path", "a.txt"]));
+    ok(f.run(&f.one, &["v", "commit", "-m", "code"]));
+    git_worktree(&f.one);
+    write(&f.one, ".agents/notes.md", "one\n");
+    write(&f.one, ".agents/old.md", "old\n");
+    ok(f.run(
+        &f.one,
+        &[
+            "v",
+            "add",
+            "--path",
+            ".agents/notes.md",
+            "--path",
+            ".agents/old.md",
+        ],
+    ));
+    let first = c_of(&ok(f.run(&f.one, &["v", "commit", "-m", "first"])));
     let root = rows(
         &f.repo,
         "SELECT b.uuid FROM blob b WHERE b.rid=(SELECT min(objid) FROM event WHERE type='ci')",
     )[0]
     .clone();
-    let two = f.home.join("two");
-    std::fs::create_dir(&two).unwrap();
-    ok(f.run(
-        &f.home,
-        &[
-            "v",
-            "open",
-            "--repository",
-            &f.repo_text(),
-            "--checkout",
-            "two",
-            "--root",
-            two.to_str().unwrap(),
-            &root,
-        ],
-    ));
+    let two = f.open_git("two", Some(&root));
     assert!(f.shown("two").is_empty());
     write(&two, ".agents/mine.md", "mine\n");
     ok(f.run(&two, &["v", "add", "--path", ".agents/mine.md"]));

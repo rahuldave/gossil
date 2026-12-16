@@ -18,7 +18,7 @@ use std::{ffi::OsString, io::Write, path::PathBuf};
 /// Preserve original grammar, UTF-8, storage, allocation, serialization and I/O causes.
 type Error = Box<dyn std::error::Error>;
 /// Exact supported grammar, shared by standalone help and option failures.
-const USAGE: &str = "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME]";
+const USAGE: &str = "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME [-r VERSION]]";
 /// The entries of a page when no limit is given, as `fossil timeline` prints 20 lines.
 const DEFAULT_LIMIT: usize = 20;
 /// The refusal of a limit that is not a decimal integer.
@@ -45,6 +45,8 @@ enum Request {
         text: bool,
         /// The value of `--compartment`, or `None` for every part.
         compartment: Option<String>,
+        /// The value of `-r`, the version whose notes the chain ends at.
+        version: Option<String>,
     },
 }
 
@@ -82,12 +84,13 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         return Ok(Request::Help);
     }
-    if args.len() > 12 {
+    if args.len() > 14 {
         return Err(USAGE.into());
     }
     let (mut repository, mut checkout, mut offset, mut limit) = (None, None, None, None);
     let mut text_format = None;
     let mut compartment = None;
+    let mut version = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         if let Some(name) =
@@ -104,6 +107,7 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
                 "--limit",
                 "--offset",
                 "--format",
+                "-r",
             ]
             .contains(name)
         }) else {
@@ -120,6 +124,7 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
         match name {
             "--repository" if repository.is_none() => repository = Some(PathBuf::from(text)),
             "--checkout" if checkout.is_none() => checkout = Some(text.to_owned()),
+            "-r" if version.is_none() && !text.is_empty() => version = Some(text.to_owned()),
             "--offset" if offset.is_none() => offset = Some(count(text, false).ok_or(BAD_OFFSET)?),
             "-n" | "--limit" if limit.is_none() => {
                 limit = Some(count(text, true).ok_or(BAD_LIMIT)?)
@@ -147,6 +152,7 @@ fn request(args: &[OsString]) -> Result<Request, Error> {
         limit: limit.unwrap_or(DEFAULT_LIMIT),
         text: text_format.unwrap_or(false),
         compartment,
+        version,
     })
 }
 
@@ -187,6 +193,10 @@ pub(crate) fn text_page(rows: &[RecordedCheckin]) -> Result<Vec<u8>, Error> {
         if row.compartment != MAIN {
             output.push_str(&format!(" compartment: {}", row.compartment));
         }
+        // A check-in C names the code check-in of its card (CBR-02).
+        if let Some(code) = row.code {
+            output.push_str(&format!(" code: {}", code.get(..10).unwrap_or(code)));
+        }
         output.push_str(")\n");
     }
     Ok(output.into_bytes())
@@ -211,6 +221,10 @@ struct JsonRow<'a> {
     tags: &'a [String],
     /// The name of the compartment of the check-in, `main` for the code.
     compartment: &'a str,
+    /// The code check-in or Git commit that the code card of a check-in C names, or
+    /// absent for a check-in with no card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'a str>,
 }
 
 /// The name of the compartment of the code.
@@ -233,6 +247,7 @@ impl<'a> JsonRow<'a> {
             branch: row.branch.as_deref(),
             tags: &row.tags,
             compartment: row.compartment.as_deref().unwrap_or(MAIN),
+            code: row.code.as_deref(),
         })
     }
 }
@@ -282,15 +297,20 @@ fn output_bound(rows: &[RecordedCheckin], limit: usize) -> Result<usize, Error> 
             row.comment.len(),
             row.branch.map_or(0, str::len),
             row.compartment.len(),
+            row.code.map_or(0, str::len),
         ]
         .into_iter()
         .chain(row.tags.iter().map(String::len))
         .try_fold(0_usize, usize::checked_add)
         .ok_or("timeline JSON source size overflow")?;
-        if row_bound(0, source, row.private, row.tags.len())? > limit {
+        // A check-in C adds `,"code":` and two quotes.
+        let code = if row.code.is_some() { 10 } else { 0 };
+        if row_bound(0, source, row.private, row.tags.len())? + code > limit {
             return Err("timeline JSON output limit".into());
         }
-        total = row_bound(total, source, row.private, row.tags.len())?;
+        total = row_bound(total, source, row.private, row.tags.len())?
+            .checked_add(code)
+            .ok_or("timeline JSON size overflow")?;
     }
     Ok(total)
 }
@@ -350,6 +370,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
         limit,
         text,
         compartment,
+        version,
     } = request(args)?
     else {
         return write_output(std::io::stdout().lock(), format!("{USAGE}\n").as_bytes());
@@ -360,13 +381,15 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             || {
                 let (repository, checkout) = (repository.clone(), checkout.clone());
                 let compartment = compartment.clone();
+                let version = version.clone();
                 async move {
                     let (mut owner, view) =
                         crate::vcs_open::admit_existing_read(repository, checkout).await?;
                     owner
-                        .recorded_timeline_part(
+                        .recorded_timeline_at(
                             &view.checkout_id,
                             compartment.as_deref(),
+                            version.as_deref(),
                             offset,
                             limit,
                             crate::vcs_open::limits(),
@@ -406,6 +429,7 @@ mod tests {
                 branch: None,
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 compartment: None,
+                code: None,
             };
         let rows = [
             checkin(
@@ -476,6 +500,7 @@ mod tests {
             branch: None,
             tags: Vec::new(),
             compartment: None,
+            code: None,
         }
     }
 
@@ -504,7 +529,7 @@ mod tests {
             vec!["--checkout", "work", "--repository", "../repo"],
         ] {
             assert!(
-                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false, compartment: None } if repository == std::path::Path::new("../repo") && checkout == "work")
+                matches!(request(&arguments(&values)).unwrap(), Request::Read { repository, checkout, offset: 0, limit: 20, text: false, compartment: None, .. } if repository == std::path::Path::new("../repo") && checkout == "work")
             );
         }
         // Outside a checkout, a missing flag is taken from no locator, so it is refused.

@@ -191,7 +191,6 @@ fn each_command_finds_its_checkout() {
         &["v", "redo"],
         &["v", "undo", "--compartment", "main"],
         &["v", "revert", "--compartment", "main", "--path", "n.txt"],
-        &["v", "update", "--compartment", "main"],
         &["v", "update"],
         &["v", "tag", "add", "t1", "current"],
         &["v", "tag", "cancel", "t1", "current"],
@@ -207,6 +206,17 @@ fn each_command_finds_its_checkout() {
         refused(f.run(&f.home, args), &["no checkout holds", "gos v open"]);
         ok(f.run(&d, args));
     }
+    // `update --compartment` finds its checkout too, and then exits 69 in Gossil alone.
+    let args = ["v", "update", "--compartment", "main"];
+    refused(f.run(&f.home, &args), &["no checkout holds", "gos v open"]);
+    let gone = f.run(&d, &args);
+    assert_eq!(
+        gone.status.code(),
+        Some(69),
+        "{}",
+        String::from_utf8_lossy(&gone.stderr)
+    );
+    assert!(String::from_utf8_lossy(&gone.stderr).contains("update --compartment is gone"));
     // The tag and the branch took the default user, and said so.
     let tag = ok(f.run(&d, &["v", "tag", "add", "t2", "current"]));
     assert_eq!(text(&tag), "User: tester (from local check-out)\n");
