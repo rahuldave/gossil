@@ -172,12 +172,10 @@ struct Checkin {
 /// # Arguments
 /// * `branch` - The value of its `branch` tag.
 /// # Returns
-/// The registry ID of the compartment of a branch `gossil-compartment/ID`, or `None`
-/// for a branch of the code.
+/// The registry ID of the compartment of a branch `gossil-compartment/ID` or
+/// `gossil-compartment/ID/NAME`, or `None` for a branch of the code.
 fn part_of(branch: &str) -> Part {
-    branch
-        .strip_prefix(super::compartment_branch::PREFIX)
-        .map(str::to_owned)
+    super::compartment_branch::compartment_id(branch).map(str::to_owned)
 }
 
 /// Name one part in a message.
@@ -1030,7 +1028,7 @@ impl WriteTransaction<'_> {
     ) -> Result<Option<String>, StorageError> {
         let (principal, limits, tracking) = context;
         let parts = self
-            .validate_compartment_rows(principal, checkout, limits, work, parse)
+            .targeted_rows(principal, checkout, limits, work, parse)
             .await?;
         // Only a compartment that the working copy shows behind its tip can be held.
         let behind = parts
@@ -1305,6 +1303,29 @@ impl LocalOwnerRepository {
             let checkins = tx
                 .purge_checkins(&self.principal, proof, &mut work, &mut parse)
                 .await?;
+            // A C on a compartment branch of a code branch holds a path that the pin C and
+            // the paired C share across branches. Slice 3 of the compartment branches
+            // amendment builds the purge of such a path. Until then the purge refuses when
+            // the selection covers the part of that C. `--branch` and `--compartment main`
+            // take the code alone and keep each C. With no option, a path of two parts
+            // refuses anyway.
+            let covers = |part: &Part| match &selection {
+                Selection::Alone => true,
+                Selection::Branch(_) => false,
+                Selection::Parts(parts) => parts.contains(part),
+            };
+            if let Some(held) = checkins.iter().find(|checkin| {
+                checkin.part.is_some()
+                    && covers(&checkin.part)
+                    && checkin.branch.len() > super::compartment_branch::PREFIX.len() + 33
+                    && checkin.commit.files.iter().any(|file| request.paths.contains(&file.path.as_str()))
+            }) {
+                let label = part_label(&held.part, &names);
+                return Err(StorageError::unsupported(format!(
+                    "purge files refuses: {label} holds a named path in the check-in {} on {}, and this build does not purge a path of a compartment that follows the branches of the code; nothing was removed",
+                    held.commit.hash, held.branch
+                )));
+            }
             let (removed, plans, checks) = tx
                 .plan_purge(request.paths, &selection, &names, &checkins, &mut work)
                 .await?;

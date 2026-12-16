@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 24 boundary.
+//! Admit this family only together with the immutable catalog 25 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -51,10 +51,21 @@ pub(super) struct RecordedCommit {
 
 /// The refusal of a branch that starts from a check-in C of a compartment, or of a first
 /// C that does not follow the shared root.
-const COMPARTMENT_START: &str = "recording compartment branch start: the first check-in of the branch gossil-compartment/ID follows the shared root, and no other branch starts from a check-in of it";
+const COMPARTMENT_START: &str = "recording compartment branch start: no branch other than a branch of a compartment starts from a check-in C of a compartment";
+
+/// Say whether a branch is a compartment branch of a code branch, whose open leaves may
+/// be several (CBR-07).
+/// # Arguments
+/// * `name` - The branch.
+/// # Returns
+/// True for `gossil-compartment/ID/NAME`.
+fn fork_of_notes(name: &str) -> bool {
+    super::compartment_branch::compartment_id(name)
+        .is_some_and(|id| name.len() > super::compartment_branch::PREFIX.len() + id.len())
+}
 
 /// The refusal of a branch `gossil-compartment/ID` whose ID names no private compartment.
-const COMPARTMENT_NAME: &str = "recording compartment branch name: the branch gossil-compartment/ID names no private compartment";
+const COMPARTMENT_NAME: &str = "recording compartment branch name: the branch gossil-compartment/ID or gossil-compartment/ID/NAME names no private compartment";
 
 /// Retain the authenticated history that the full proof read.
 pub(super) struct RecordedHistory {
@@ -209,6 +220,10 @@ pub(super) struct WalkedCommit {
     /// The name of each card `T +sym-NAME *` of `commit --tag`, in the order of the
     /// manifest.
     pub(super) tags: Vec<String>,
+    /// Each code card `T +gossil-code * HASH` or `T +gossil-git * OID` of the manifest,
+    /// in its order. A check-in C holds exactly one (rule P1 of the compartment branches
+    /// amendment), and every other check-in none.
+    pub(super) code: Vec<(super::recording_manifest::CardKind, String)>,
     /// The U card of the manifest, when it has one.
     pub(super) user: Option<Vec<u8>>,
     /// The C card of the manifest, when it has one.
@@ -520,6 +535,10 @@ fn check_recorded_commit(
             date: &commit.date,
             branch: own,
             tags: &walked.tags,
+            code: walked
+                .code
+                .first()
+                .map(|(kind, value)| super::recording_manifest::CodeCard { kind: *kind, value }),
         },
         work,
         width,
@@ -797,6 +816,33 @@ fn branch_cards(artifact: &crate::artifact::ParsedArtifact) -> Option<BranchCard
         cancel,
         cancels,
     })
+}
+
+/// Give each code card of a manifest, `T +gossil-code * HASH` or `T +gossil-git * OID`
+/// (CBR-02 of the compartment branches amendment).
+/// # Arguments
+/// * `artifact` - The parse of the manifest.
+/// # Returns
+/// The kind and the value of each card, in the order of the manifest. A card with no
+/// value gives an empty value, which the rules refuse.
+pub(super) fn code_cards(
+    artifact: &crate::artifact::ParsedArtifact,
+) -> Vec<(super::recording_manifest::CardKind, String)> {
+    artifact
+        .tags()
+        .iter()
+        .filter(|tag| tag.target().is_none())
+        .filter_map(|tag| {
+            let name = tag.name().bytes.strip_prefix(b"+")?;
+            let kind =
+                super::recording_manifest::CardKind::of_tag(std::str::from_utf8(name).ok()?)?;
+            let value = tag
+                .value()
+                .map(|value| String::from_utf8_lossy(&value.bytes).into_owned())
+                .unwrap_or_default();
+            Some((kind, value))
+        })
+        .collect()
 }
 
 /// Give the name of each card `T +sym-NAME *` of `commit --tag` that a manifest holds.
@@ -1988,6 +2034,19 @@ impl WriteTransaction<'_> {
                         tips.forks.push(hash);
                         continue;
                     }
+                    // A compartment branch of a code branch follows the forks of its code
+                    // branch, so it may have several open leaves (CBR-07). The walk reads
+                    // each as a line that ends where it joins another.
+                    if fork_of_notes(name) {
+                        tips.branches.push(BranchTip {
+                            rid,
+                            hash,
+                            name: name.to_owned(),
+                            closed,
+                            private: is_private,
+                        });
+                        continue;
+                    }
                     let scope = "private";
                     return Err(StorageError::state(format!(
                         "recording {scope} branch {name:?} has two open leaves"
@@ -2264,6 +2323,7 @@ impl WriteTransaction<'_> {
         let start = named.then(|| branch_cards(&artifact)).flatten();
         let close = named && closes(&artifact);
         let tags = plain_tags(&artifact);
+        let code = code_cards(&artifact);
         // The cards leave the artifact with no copy, and the rest of it is freed.
         let (user, comment) = if cards {
             let (user, comment) = artifact.into_user_and_comment();
@@ -2291,6 +2351,7 @@ impl WriteTransaction<'_> {
                 start,
                 close,
                 tags,
+                code,
                 user,
                 comment,
                 receipts,
@@ -2346,7 +2407,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 24 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 25 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -2816,11 +2877,12 @@ impl WriteTransaction<'_> {
                     && !name.starts_with("gossil-private/")
                     && name != "trunk";
                 ensure(named, SHAPE)?;
-                // The first C of the branch of a compartment follows the shared root, and
-                // its name holds the ID of a private compartment. No other branch starts
+                // The first C of a branch of a compartment follows the shared root or a C of
+                // the compartment (rule P3), which `c_facts` checks. No other branch starts
                 // from a C.
-                if let Some(id) = name.strip_prefix(super::compartment_branch::PREFIX) {
-                    ensure(parent.hash == root.hash, COMPARTMENT_START)?;
+                if super::compartment_branch::reserved(name) {
+                    let id = super::compartment_branch::compartment_id(name)
+                        .ok_or(StorageError::state(COMPARTMENT_NAME))?;
                     ensure(self.native_compartment(id, work).await?, COMPARTMENT_NAME)?;
                 } else {
                     ensure(
@@ -2837,10 +2899,178 @@ impl WriteTransaction<'_> {
                 None
             }
         };
+        // Each check-in C holds one code card, and no other check-in holds one (P1).
+        match super::compartment_branch::compartment_id(name) {
+            Some(id) if super::compartment_branch::reserved(name) => {
+                self.c_facts(walked, name, id, parent, root, work).await?;
+            }
+            _ => ensure(
+                walked.code.is_empty(),
+                "recording code card: only a check-in C of a compartment holds a code card (rule P1 of the compartment branches)",
+            )?,
+        }
         Ok(BranchFacts {
             cancel,
             extra: Vec::new(),
         })
+    }
+
+    /// Check the rules P1 to P5 of the compartment branches amendment for one check-in C.
+    ///
+    /// P1: the C holds exactly one code card, and its row of `g_code_card` matches it. A
+    /// `gossil-code` card names a code check-in that the SQLite file holds, which is no C
+    /// and is dated no later than the C, and a `gossil-git` card names 40 or 64 lowercase
+    /// hex digits. P2: a C with a `gossil-code` card is on a branch
+    /// `gossil-compartment/ID/NAME`, and a C with a `gossil-git` card on
+    /// `gossil-compartment/ID`. P3: the parent is the root or a C of the compartment with a
+    /// card of the same kind. P4: the C that name one code check-in X form one chain. P5:
+    /// the first C that names X follows the last C, written before it, that names the
+    /// nearest first-parent ancestor of X that such a C names, or the root.
+    /// # Arguments
+    /// * `walked` - The C.
+    /// * `name` - Its branch.
+    /// * `id` - The registry ID of its compartment.
+    /// * `parent` - Its parent.
+    /// * `root` - The shared root.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success when each rule holds.
+    /// # Errors
+    /// Refuses the first rule that fails, and names the rule and the C.
+    async fn c_facts(
+        &mut self,
+        walked: &WalkedCommit,
+        name: &str,
+        id: &str,
+        parent: &RecordedCommit,
+        root: &RecordedCommit,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        use super::recording_manifest::CardKind;
+        let commit = &walked.commit;
+        let refuse = |rule: &str, what: String| {
+            Err(StorageError::state(format!(
+                "the check-in C {} on the branch {name} breaks rule {rule} of the compartment branches: {what}",
+                commit.hash
+            )))
+        };
+        let [(kind, code)] = walked.code.as_slice() else {
+            return refuse(
+                "P1",
+                format!(
+                    "it holds {} code cards, and a check-in C holds exactly one",
+                    walked.code.len()
+                ),
+            );
+        };
+        let canonical = matches!(code.len(), 40 | 64)
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !canonical {
+            return refuse(
+                "P1",
+                format!("its code card names {code:?}, which is not 40 or 64 lowercase hex digits"),
+            );
+        }
+        let row = self.code_card(commit.rid, work).await?;
+        if row.as_ref() != Some(&(id.to_owned(), *kind, code.clone())) {
+            return Err(StorageError::state(format!(
+                "the row of g_code_card of the check-in C {} differs from its code card; restore a backup with gos v backup --repository REPO --restore BACKUP",
+                commit.hash
+            )));
+        }
+        let prefix = format!("{}{id}", super::compartment_branch::PREFIX);
+        let on_branch = match kind {
+            CardKind::Code => {
+                name.len() > prefix.len() + 1 && name.starts_with(&format!("{prefix}/"))
+            }
+            CardKind::Git => name == prefix,
+        };
+        if !on_branch {
+            return refuse(
+                "P2",
+                format!(
+                    "a C with a {} card is not on such a branch of its compartment",
+                    kind.tag()
+                ),
+            );
+        }
+        if parent.hash != root.hash {
+            let held = self.code_card(parent.rid, work).await?;
+            if !held
+                .is_some_and(|(parent_id, parent_kind, _)| parent_id == id && parent_kind == *kind)
+            {
+                return refuse(
+                    "P3",
+                    format!(
+                        "its parent {} is neither the root nor a C of the compartment with a card of the same kind",
+                        parent.hash
+                    ),
+                );
+            }
+        }
+        if *kind == CardKind::Git {
+            return Ok(());
+        }
+        let rows = bounded_rows(
+            self,
+            "SELECT b.rid,e.mtime FROM blob b JOIN event e ON e.objid=b.rid AND e.type='ci' WHERE b.uuid=?1",
+            vec![Value::Text(code.clone())],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        let Some([Value::Integer(x), Value::Real(x_date)]) = rows.first().map(Vec::as_slice) else {
+            return refuse(
+                "P1",
+                format!(
+                    "its code card names {code}, which is no check-in that the SQLite file holds"
+                ),
+            );
+        };
+        let x = *x;
+        if self.code_card(x, work).await?.is_some() {
+            return refuse("P1", format!("its code card names the check-in C {code}"));
+        }
+        if *x_date > commit.julian + 1e-8 {
+            return refuse(
+                "P1",
+                format!("its code card names {code}, which is dated after the C"),
+            );
+        }
+        let (rule, expected) = match self.newest_c_naming(id, code, commit.rid, work).await? {
+            Some((_, previous)) => ("P4", Some(previous)),
+            None => {
+                let rows = bounded_rows(
+                    self,
+                    "SELECT p.pid,b.uuid FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+                    vec![Value::Integer(x)],
+                    1,
+                    256,
+                    work,
+                )
+                .await?;
+                let ancestor = match rows.first().map(Vec::as_slice) {
+                    Some([Value::Integer(rid), Value::Text(hash)]) => Some((*rid, hash.clone())),
+                    _ => None,
+                };
+                let found = match ancestor {
+                    Some((rid, hash)) => self.paired_c(id, (rid, &hash), commit.rid, work).await?,
+                    None => None,
+                };
+                ("P5", found.map(|(_, hash)| hash))
+            }
+        };
+        let wanted = expected.unwrap_or_else(|| root.hash.clone());
+        if parent.hash != wanted {
+            return refuse(
+                rule,
+                format!("it follows {}, and it must follow {wanted}", parent.hash),
+            );
+        }
+        Ok(())
     }
 
     /// Check the facts of an S of a shared branch other than `trunk` that its manifest
@@ -3160,6 +3390,30 @@ impl WriteTransaction<'_> {
                     .then(|| walked.commit.parents.first().cloned())
                     .flatten()
                     .filter(|parent| Some(parent) != lines[index].stop.as_ref()),
+            };
+            // A line of a compartment branch of a code branch that reaches a C which another
+            // line reads ends there, as a fork of the notes (CBR-07).
+            let joins = |parent: &String| {
+                seen.contains(parent)
+                    || lines.iter().enumerate().any(|(other, line)| {
+                        other != index
+                            && (line.cursor.as_ref() == Some(parent)
+                                || [line.head.as_ref(), line.waiting.as_ref()]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|(head, _)| head.commit.hash == *parent))
+                    })
+            };
+            let next = match next {
+                Some(parent)
+                    if kind == LineKind::Branch
+                        && lines[index].name.as_deref().is_some_and(fork_of_notes)
+                        && joins(&parent) =>
+                {
+                    bases.push(parent);
+                    None
+                }
+                other => other,
             };
             // A side line ends where it joins a line of the history.
             if next.is_none()
@@ -3837,7 +4091,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 24 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 25 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.
@@ -3924,7 +4178,7 @@ impl WriteTransaction<'_> {
                     Value::Integer(1),
                     rid.clone(),
                     rid.clone(),
-                    Value::Null,
+                    own.value.clone().map_or(Value::Null, Value::Text),
                     super::native_stored_date(own.julian),
                     rid,
                 ],
@@ -4000,7 +4254,10 @@ impl WriteTransaction<'_> {
                     .iter()
                     .map(|(receipt, order, name)| (*receipt, *order, 0, name.clone())),
             )
-            .filter(|(_, _, _, name)| name.starts_with("sym-"))
+            .filter(|(_, _, _, name)| {
+                name.starts_with("sym-")
+                    || super::recording_manifest::CardKind::of_tag(name).is_some()
+            })
             .chain(
                 wiki.first_use
                     .iter()
@@ -4532,6 +4789,7 @@ impl WriteTransaction<'_> {
         // The cards `T +sym-NAME *` of `commit --tag`, which give their rows after the
         // rows of the branch.
         let tags = plain_tags(&artifact);
+        let code = code_cards(&artifact);
         // Keep only the U and C cards, without a copy, and free the manifest, so the
         // event row holds the one copy of a long comment.
         let (actor, comment) = artifact.into_user_and_comment();
@@ -4650,7 +4908,9 @@ impl WriteTransaction<'_> {
         if let Some(named) = parents.branch {
             self.project_branch_tags(named, previous.rid, rid, julian, work)
                 .await?;
-            return self.project_plain_tags(rid, julian, &tags, work).await;
+            return self
+                .project_plain_tags(rid, julian, (&code, &tags), work)
+                .await;
         }
         // Fossil's crosslink gives a trunk child with no T card the two tags of the
         // root, inherited: no source, the root as origin and the date of the root.
@@ -4671,16 +4931,18 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        self.project_plain_tags(rid, julian, &tags, work).await
+        self.project_plain_tags(rid, julian, (&code, &tags), work)
+            .await
     }
 
-    /// Write the `tag` and `tagxref` rows of the cards `T +sym-NAME *` of a new
-    /// check-in, as Fossil's crosslink writes them. Each row has the check-in as source
-    /// and origin, type 1, no value, and the date of the check-in.
+    /// Write the `tag` and `tagxref` rows of the code card and the cards `T +sym-NAME *`
+    /// of a new check-in, as Fossil's crosslink writes them. Each row has the check-in as
+    /// source and origin, type 1, the date of the check-in, and no value but the hash or
+    /// the Git commit of a code card.
     /// # Arguments
     /// * `rid` - The RID of the check-in.
     /// * `julian` - Its date.
-    /// * `tags` - The names of the cards, sorted.
+    /// * `cards` - The code cards, and the names of the tags, sorted.
     /// * `work` - The operation ledger.
     /// # Returns
     /// Success after the rows.
@@ -4690,9 +4952,28 @@ impl WriteTransaction<'_> {
         &mut self,
         rid: i64,
         julian: f64,
-        tags: &[String],
+        cards: (&[(super::recording_manifest::CardKind, String)], &[String]),
         work: &mut Budget,
     ) -> Result<(), StorageError> {
+        let (code, tags) = cards;
+        // The code card of a C comes before the tags in the manifest, so its tag takes
+        // its ID first, as Fossil's crosslink reads the T cards in order. Its row holds
+        // the hash or the Git commit as its value.
+        for (kind, value) in code {
+            let tagname = kind.tag();
+            self.recording_execute(
+                "INSERT OR IGNORE INTO tag(tagname) VALUES(?1)",
+                vec![Value::Text(tagname.into())],
+                work,
+            )
+            .await?;
+            self.recording_execute(
+                "INSERT INTO tagxref(tagid,tagtype,srcid,origid,value,mtime,rid) SELECT tagid,1,?1,?1,?4,?2,?1 FROM tag WHERE tagname=?3",
+                vec![Value::Integer(rid), Value::Real(julian), Value::Text(tagname.into()), Value::Text(value.clone())],
+                work,
+            )
+            .await?;
+        }
         for tag in tags {
             let tagname = format!("sym-{tag}");
             self.recording_execute(
@@ -4995,6 +5276,7 @@ mod controls {
                 start: None,
                 close: false,
                 tags: Vec::new(),
+                code: Vec::new(),
                 fossil_rules: false,
                 renames: Vec::new(),
                 cherrypicks: Vec::new(),
@@ -5353,6 +5635,7 @@ mod controls {
                 date: b"2026-11-20T00:00:01",
                 branch,
                 tags: &[],
+                code: None,
             },
             &mut Budget::new(b.content).unwrap(),
             b.parser.input_bytes,

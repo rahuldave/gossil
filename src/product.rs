@@ -931,8 +931,8 @@ mod tests {
         }
         assert_eq!(
             help::command(OsStr::new("log")).unwrap(),
-            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME]\n\n\
-             Print recorded check-ins of the code and of each compartment as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise; --compartment NAME lists one part, and main names the code.\nNames: timeline, log.\n"
+            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME [-r VERSION]]\n\n\
+             Print recorded check-ins of the code and of each compartment as NDJSON, or as text with --format text, newest first, 20 unless --limit says otherwise; --compartment NAME lists one part, and main names the code; in Gossil alone it lists the notes of NAME along the chain of commits of the head, or of -r VERSION.\nNames: timeline, log.\n"
         );
     }
 

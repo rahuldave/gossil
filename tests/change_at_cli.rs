@@ -761,7 +761,8 @@ fn task_is_no_version_name() {
 }
 
 /// A point with no check-in, from a bind where no working copy held the path, gives no
-/// version to `cat` and `update`, and names its Git commit.
+/// version to `cat`, which names its Git commit, and none to `update`, which names the
+/// commands that read the notes of a point.
 #[test]
 fn a_point_with_no_check_in_is_no_version() {
     let f = Fixture::new(false);
@@ -785,18 +786,26 @@ fn a_point_with_no_check_in_is_no_version() {
         ],
     );
     let address = bound.lines().nth(1).unwrap().to_owned();
-    for args in [
-        vec!["v", "cat", "-r", &address, "--path", "b.txt"],
-        vec!["v", "update", &address],
-    ] {
-        let (status, stderr) = refused_in(&f.home, &root, &args);
-        assert_eq!(status, Some(1), "{args:?}: {stderr}");
-        assert!(
-            stderr.contains("names no check-in of a compartment")
-                && stderr.contains(&format!("its code is the Git commit {oid}")),
-            "{stderr}"
-        );
-    }
+    let (status, stderr) = refused_in(
+        &f.home,
+        &root,
+        &["v", "cat", "-r", &address, "--path", "b.txt"],
+    );
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("names no check-in of a compartment")
+            && stderr.contains(&format!("its code is the Git commit {oid}")),
+        "{stderr}"
+    );
+    // In Gossil alone update moves the code and each compartment together, so a point
+    // with no check-in of the code gives it no version, and it names the reads.
+    let (status, stderr) = refused_in(&f.home, &root, &["v", "update", &address]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("names no one check-in of the code")
+            && stderr.contains(&format!("gos v revert -r {address} --compartment NAME")),
+        "{stderr}"
+    );
 }
 
 /// After `gos v purge` of a working file of a check-in that a point names, `show --at`

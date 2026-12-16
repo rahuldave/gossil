@@ -1,11 +1,20 @@
-//! Read and check the branch of each private compartment, and the working files of each
+//! Read and check the branches of each private compartment, and the working files of each
 //! compartment in a working copy.
 //!
-//! A private compartment records its working files on the private branch
-//! `gossil-compartment/ID`, where ID is its registry ID (point 6 of the compartment
-//! addressing amendment). Each check-in C of that branch is a W, a check-in of a private
-//! branch. The first C follows the shared root and cancels `trunk`. Each later C follows
-//! the C before it. All working copies share the branch.
+//! In Gossil alone, a private compartment records its working files on one private branch
+//! for each code branch, `gossil-compartment/ID/NAME`, where ID is its registry ID and NAME
+//! the branch of the code check-in (CBR-01 of the compartment branches amendment). Each
+//! check-in C holds one code card, `T +gossil-code * HASH`, which names the code check-in
+//! that it belongs to (CBR-02). The paired C of a code check-in X is the newest C that
+//! names X, or else the paired C of the first parent of X (CBR-03), which [`paired_c`]
+//! finds through the derived table `g_code_card`.
+//!
+//! Over a Git worktree a compartment keeps its one branch `gossil-compartment/ID`, which
+//! every working copy there shares, and each C holds the card `T +gossil-git * OID` of the
+//! Git commit of `HEAD` (CBR-09). Each C is a W, a check-in of a private branch, whose
+//! parent is the shared root or another C of the compartment.
+//!
+//! [`paired_c`]: crate::storage::WriteTransaction::paired_c
 //!
 //! A working copy keeps a row of `g_vfile` for each working file of a compartment, with
 //! the ID of the compartment in the column `compartment`, and the check-in C that it shows
@@ -27,13 +36,101 @@ use std::collections::BTreeMap;
 /// takes such a name for any other branch or tag.
 pub(crate) const PREFIX: &str = "gossil-compartment/";
 
-/// Give the name of the branch of a compartment.
+/// Give the name of the one branch of a compartment over a Git worktree (CBR-09).
 /// # Arguments
 /// * `id` - The registry ID of the compartment.
 /// # Returns
 /// `gossil-compartment/ID`.
 pub(super) fn branch_name(id: &str) -> String {
     format!("{PREFIX}{id}")
+}
+
+/// Give the name of the branch of a compartment for one code branch, in Gossil alone
+/// (CBR-01).
+/// # Arguments
+/// * `id` - The registry ID of the compartment.
+/// * `code` - The branch of the code check-in, byte for byte.
+/// # Returns
+/// `gossil-compartment/ID/NAME`.
+pub(super) fn code_branch_name(id: &str, code: &str) -> String {
+    format!("{PREFIX}{id}/{code}")
+}
+
+/// Give the registry ID of the compartment of a branch name of a compartment.
+/// # Arguments
+/// * `name` - A branch name.
+/// # Returns
+/// The ID, 32 letters from `k` to `z`, of `gossil-compartment/ID` or
+/// `gossil-compartment/ID/NAME`, or `None` for any other name.
+pub(crate) fn compartment_id(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let (id, tail) = rest.split_at_checked(32)?;
+    let id_ok = id.bytes().all(|b| (b'k'..=b'z').contains(&b));
+    (id_ok && (tail.is_empty() || tail.len() > 1 && tail.starts_with('/'))).then_some(id)
+}
+
+/// How a command finds the C that each compartment of a working copy should show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Targets {
+    /// The proof, which reads no folder and finds none.
+    None,
+    /// In Gossil alone: the paired C of the head (CBR-06).
+    Alone,
+    /// Over a Git worktree: the tip of the one branch of the compartment (CBR-09).
+    Git,
+}
+
+/// The refusal of a write in a working copy whose root gained or lost `.git` since a C
+/// that it shows was written (CBR-09).
+/// # Arguments
+/// * `shown` - What the working copy shows of each compartment.
+/// * `targets` - [`Targets::Git`] when the root holds `.git`, else [`Targets::Alone`].
+/// # Returns
+/// Success when the card of each shown C agrees with the root.
+/// # Errors
+/// Refuses with the steps for the direction of the change.
+pub(super) fn refuse_git_change(
+    shown: &[ShownCompartment],
+    targets: Targets,
+) -> Result<(), StorageError> {
+    let pairs: Vec<(String, super::recording_manifest::CardKind)> = shown
+        .iter()
+        .filter_map(|compartment| Some((compartment.name.clone(), compartment.card?)))
+        .collect();
+    refuse_card_change(&pairs, targets == Targets::Git)
+}
+
+/// Refuse a write when the root of a working copy gained or lost `.git` against the card
+/// kind of a C that it shows (CBR-09), as [`refuse_git_change`] does.
+/// # Arguments
+/// * `shown` - The name of each compartment that the working copy shows at a C, and the
+///   kind of the card of that C.
+/// * `git` - Whether the root holds `.git` now.
+/// # Returns
+/// Success when each card kind fits the root.
+/// # Errors
+/// Refuses the first that does not, with the steps for its direction.
+pub(super) fn refuse_card_change(
+    shown: &[(String, super::recording_manifest::CardKind)],
+    git: bool,
+) -> Result<(), StorageError> {
+    use super::recording_manifest::CardKind;
+    for (name, card) in shown {
+        let steps = match (card, git) {
+            (CardKind::Code, true) => {
+                "The root of the working copy gained .git since its check-in C of the compartment {NAME} was written. Move .git aside, commit or revert each unsaved edit, put .git back, then run gos v close and gos v open"
+            }
+            (CardKind::Git, false) => {
+                "The root of the working copy lost .git since its check-in C of the compartment {NAME} was written. Put .git back, commit or revert each unsaved edit, move .git aside again, then run gos v close and gos v open"
+            }
+            _ => continue,
+        };
+        return Err(StorageError::state(format!(
+            "{}. Close refuses the last working copy of a SQLite file with history, so open another working copy first when this is the only one; an open of a folder that holds working files raises the restore guard, which gos v backup --restore-done clears; nothing was changed",
+            steps.replace("{NAME}", name)
+        )));
+    }
+    Ok(())
 }
 
 /// Say whether a name is the name of the branch of a compartment.
@@ -92,9 +189,12 @@ pub(super) struct ShownCompartment {
     pub(super) name: String,
     /// The check-in C that the working copy shows, or `None` before it shows one.
     pub(super) shown: Option<RecordedCommit>,
-    /// The hash of the open leaf of the branch of the compartment, or `None` before its
-    /// first C.
+    /// The C that the working copy should show: the paired C of the head in Gossil alone,
+    /// or the open leaf of the one branch of the compartment over a Git worktree. `None`
+    /// when there is no such C, and always for the proof, which finds no target.
     pub(super) tip: Option<String>,
+    /// The kind of the code card of the C that the working copy shows.
+    pub(super) card: Option<super::recording_manifest::CardKind>,
     /// The captured paths of the C that the working copy shows, which `shown` leaves
     /// out, in path order.
     pub(super) captured: Vec<RecordedFile>,
@@ -105,7 +205,8 @@ pub(super) struct ShownCompartment {
 ///
 /// A commit records the working files of a compartment and never a captured path, and a
 /// capture records captured paths and never a working file. So each new C keeps what the
-/// other kind of write recorded, and no write drops a captured path.
+/// other kind of write recorded. The caller then leaves out each path that a purge
+/// removed, a captured path included.
 /// # Arguments
 /// * `working` - The working files of the new C.
 /// * `parent` - The files of its parent C, whole.
@@ -150,6 +251,10 @@ impl WriteTransaction<'_> {
     /// version names a working file of the C that the working copy shows, with its mode,
     /// and a row without one is a pending add. Each working file of that C has a row. No
     /// working copy shows a C whose working file a purge removed.
+    ///
+    /// The proof and each command that needs no target call this form, which finds none
+    /// and reads no folder. [`Self::compartment_rows`] also finds the target of each
+    /// compartment.
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `checkout` - The working copy.
@@ -158,7 +263,7 @@ impl WriteTransaction<'_> {
     /// * `parse` - The parser ledger.
     /// # Returns
     /// Each native compartment, in the order of its registry ID, with the C that the
-    /// working copy shows and the tip of its branch.
+    /// working copy shows, and no target.
     /// # Errors
     /// Refuses each row that differs from these rules, a C that the proof refuses, a C
     /// with a purged working file, and the refusals of the reads.
@@ -166,6 +271,62 @@ impl WriteTransaction<'_> {
         &mut self,
         principal: &Principal,
         checkout: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<Vec<ShownCompartment>, StorageError> {
+        self.compartment_rows(principal, checkout, Targets::None, limits, work, parse)
+            .await
+    }
+
+    /// Check the rows of the working files of each compartment of one working copy, and
+    /// find the C that each compartment should show, by the targets of the root of the
+    /// working copy (CBR-06, CBR-09).
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `checkout` - The working copy.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// What [`Self::compartment_rows`] gives.
+    /// # Errors
+    /// The refusals of [`Self::checkout_targets`] and [`Self::compartment_rows`].
+    pub(super) async fn targeted_rows(
+        &mut self,
+        principal: &Principal,
+        checkout: &str,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<Vec<ShownCompartment>, StorageError> {
+        let targets = self.checkout_targets(checkout, work).await?;
+        self.compartment_rows(principal, checkout, targets, limits, work, parse)
+            .await
+    }
+
+    /// Check the rows of the working files of each compartment of one working copy, as
+    /// [`Self::validate_compartment_rows`] does, and find the C that each compartment
+    /// should show: the paired C of the head in Gossil alone, or the tip of its one
+    /// branch over a Git worktree.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `checkout` - The working copy.
+    /// * `targets` - How to find the target, from [`Self::checkout_targets`].
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// Each native compartment, in the order of its registry ID, with the C that the
+    /// working copy shows and its target.
+    /// # Errors
+    /// The refusals of [`Self::validate_compartment_rows`], and a branch of a compartment
+    /// over a Git worktree with more than one leaf.
+    pub(super) async fn compartment_rows(
+        &mut self,
+        principal: &Principal,
+        checkout: &str,
+        targets: Targets,
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
@@ -190,23 +351,55 @@ impl WriteTransaction<'_> {
             let (id, head) = shown_row(checkout, row)?;
             heads.insert(id.clone(), head.clone());
         }
+        // The head of the working copy, whose paired C each compartment should show in
+        // Gossil alone.
+        let head = match targets {
+            Targets::Alone => Some(
+                bounded_rows(
+                    self,
+                    "SELECT b.rid,b.uuid FROM g_checkout c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1",
+                    vec![Value::Text(checkout.into())],
+                    1,
+                    width,
+                    work,
+                )
+                .await?,
+            ),
+            _ => None,
+        };
+        let head = match head.as_deref() {
+            None => None,
+            Some(rows) => Some(
+                rid_and_hash(rows.first())?
+                    .ok_or(StorageError::state("recording checkout head unavailable"))?,
+            ),
+        };
         let mut shown = Vec::new();
         for (id, name, _) in &natives {
-            let branch = branch_name(id);
-            // The branch of a compartment has at most one leaf, an open private C.
-            let leaves = bounded_rows(
-                self,
-                LEAVES,
-                vec![Value::Text(branch.clone())],
-                2,
-                width,
-                work,
-            )
-            .await?;
-            let tip = branch_tip(&branch, name, &leaves)?;
-            // A C on the branch makes a leaf of it, so a working copy that shows one shows
-            // a branch with a tip.
+            let tip = match (targets, &head) {
+                (Targets::Alone, Some((rid, hash))) => self
+                    .paired_c(id, (*rid, hash), i64::MAX, work)
+                    .await?
+                    .map(|(_, hash)| hash),
+                (Targets::Git, _) => {
+                    // Over a Git worktree the one branch of a compartment has at most one
+                    // leaf, an open private C, which every working copy there shares.
+                    let branch = branch_name(id);
+                    let leaves = bounded_rows(
+                        self,
+                        LEAVES,
+                        vec![Value::Text(branch.clone())],
+                        2,
+                        width,
+                        work,
+                    )
+                    .await?;
+                    branch_tip(&branch, name, &leaves)?
+                }
+                _ => None,
+            };
             let mut captured = Vec::new();
+            let mut card = None;
             let commit = match heads.get(id) {
                 None => None,
                 Some(head) => {
@@ -217,13 +410,29 @@ impl WriteTransaction<'_> {
                         work,
                     )
                     .await?;
-                    if self.checkin_branch(rid, width, work).await?.as_deref()
-                        != Some(branch.as_str())
-                    {
+                    // Rule P7: the shown C is a C of the compartment, on any of its
+                    // branches.
+                    let branch = self.checkin_branch(rid, width, work).await?;
+                    // A C that lost its privacy, as a stock `fossil publish` leaves it, is
+                    // no C that a working copy may show.
+                    let private = super::recorded_history::bounded_scalar(
+                        self,
+                        "SELECT EXISTS(SELECT 1 FROM private WHERE rid=?1)",
+                        vec![Value::Integer(rid)],
+                        work,
+                    )
+                    .await?;
+                    if private != 1 {
                         return Err(StorageError::state(format!(
-                            "the working copy {checkout} shows the check-in {head} as one of the compartment {name}, but it is not on the branch {branch}"
+                            "the working copy {checkout} shows the check-in {head} of the compartment {name}, which is not an open private check-in"
                         )));
                     }
+                    if branch.as_deref().and_then(compartment_id) != Some(id.as_str()) {
+                        return Err(StorageError::state(format!(
+                            "the working copy {checkout} shows the check-in {head} as one of the compartment {name}, but it is not on a branch of that compartment"
+                        )));
+                    }
+                    card = self.code_card(rid, work).await?.map(|(_, kind, _)| kind);
                     // The working copy shows the working part of the C, and no captured
                     // path.
                     let whole = self
@@ -255,6 +464,7 @@ impl WriteTransaction<'_> {
                 name: name.clone(),
                 shown: commit,
                 tip,
+                card,
                 captured,
             });
         }
@@ -388,7 +598,7 @@ impl WriteTransaction<'_> {
         rows.iter().map(|row| text_cell(row)).collect()
     }
 
-    /// Give the path of each working file of each check-in C of the branch of a
+    /// Give the path of each working file of each check-in C of every branch of a
     /// compartment, less the captured paths, so that an edit of its patterns cannot free a path that `update` or
     /// `checkout` of an older C would write again.
     /// # Arguments
@@ -411,7 +621,7 @@ impl WriteTransaction<'_> {
     ) -> Result<std::collections::BTreeSet<String>, StorageError> {
         let rows = bounded_rows(
             self,
-            "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.tagtype>0 AND x.value=?1 ORDER BY b.rid",
+            "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.tagtype>0 AND (x.value=?1 OR substr(x.value,1,length(?1)+1)=?1||'/') ORDER BY b.rid",
             vec![Value::Text(branch_name(id))],
             limits.parser.entries,
             limits.parser.input_bytes,
@@ -428,6 +638,328 @@ impl WriteTransaction<'_> {
             paths.extend(working_part(commit).files.into_iter().map(|file| file.path));
         }
         Ok(paths)
+    }
+
+    /// Say how a command finds the C that each compartment of a working copy should show:
+    /// by the paired C of the head in Gossil alone, or by the tip of the one branch of a
+    /// compartment when the root of the working copy holds `.git` (CBR-09).
+    ///
+    /// It looks up `.git` at the registered root without following a symbolic link, as
+    /// `Pass::git_worktree` does, and reads no Git data.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// [`Targets::Git`] or [`Targets::Alone`].
+    /// # Errors
+    /// Refuses a working copy that is not registered, and SQL failures.
+    pub(super) async fn checkout_targets(
+        &mut self,
+        checkout: &str,
+        work: &mut Budget,
+    ) -> Result<Targets, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT root FROM g_checkout WHERE checkout_id=?1",
+            vec![Value::Text(checkout.into())],
+            1,
+            8192,
+            work,
+        )
+        .await?;
+        let row = rows
+            .first()
+            .ok_or(StorageError::state("recording checkout unavailable"))?;
+        let root = text_cell(row)?;
+        let git = std::path::Path::new(&root)
+            .join(".git")
+            .symlink_metadata()
+            .is_ok();
+        Ok(if git { Targets::Git } else { Targets::Alone })
+    }
+
+    /// Read the code card of a check-in from the derived table `g_code_card`.
+    /// # Arguments
+    /// * `rid` - The RID of the check-in.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The compartment, the kind and the value of the card, or `None` for a check-in
+    /// with no row.
+    /// # Errors
+    /// Refuses a row of another shape and SQL failures.
+    pub(super) async fn code_card(
+        &mut self,
+        rid: i64,
+        work: &mut Budget,
+    ) -> Result<Option<(String, super::recording_manifest::CardKind, String)>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT compartment_id,kind,code FROM g_code_card WHERE rid=?1",
+            vec![Value::Integer(rid)],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        rows.first().map(|row| card_row(row)).transpose()
+    }
+
+    /// Store the row of `g_code_card` of a new check-in C.
+    /// # Arguments
+    /// * `rid` - The RID of the C.
+    /// * `id` - The registry ID of its compartment.
+    /// * `card` - Its code card.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success.
+    /// # Errors
+    /// Refuses a second row and SQL failures.
+    pub(super) async fn store_code_card(
+        &mut self,
+        rid: i64,
+        id: &str,
+        card: super::recording_manifest::CodeCard<'_>,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        self.recording_execute(
+            "INSERT INTO g_code_card(rid,compartment_id,kind,code) VALUES(?1,?2,?3,?4)",
+            vec![
+                Value::Integer(rid),
+                Value::Text(id.into()),
+                Value::Text(card.kind.column().into()),
+                Value::Text(card.value.into()),
+            ],
+            work,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Give the newest C of a compartment, below a RID, whose `gossil-code` card names a
+    /// code check-in.
+    ///
+    /// All the C that name one code check-in form one chain (rule P4), each written after
+    /// the one before, so the newest is the last of that chain.
+    /// # Arguments
+    /// * `id` - The registry ID of the compartment.
+    /// * `code` - The hash of the code check-in.
+    /// * `below` - Only a C whose RID is lower counts.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RID and the hash of that C, or `None`.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn newest_c_naming(
+        &mut self,
+        id: &str,
+        code: &str,
+        below: i64,
+        work: &mut Budget,
+    ) -> Result<Option<(i64, String)>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT c.rid,b.uuid FROM g_code_card c JOIN blob b ON b.rid=c.rid WHERE c.compartment_id=?1 AND c.kind='code' AND c.code=?2 AND c.rid<?3 ORDER BY c.rid DESC LIMIT 1",
+            vec![
+                Value::Text(id.into()),
+                Value::Text(code.into()),
+                Value::Integer(below),
+            ],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        rid_and_hash(rows.first())
+    }
+
+    /// Tell whether a compartment has a check-in C with a `gossil-code` card, so that its
+    /// reads go by the card (CBR-02).
+    /// # Arguments
+    /// * `id` - The registry ID of the compartment.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True when such a C exists.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn has_code_cards(
+        &mut self,
+        id: &str,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        let any = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM g_code_card WHERE compartment_id=?1 AND kind='code')",
+            vec![Value::Text(id.into())],
+            work,
+        )
+        .await?;
+        Ok(any == 1)
+    }
+
+    /// Give the compartment of each tracked working file of a compartment.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The registry ID of the compartment of each such path.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn owner_of_paths(
+        &mut self,
+        checkout: &str,
+        work: &mut Budget,
+    ) -> Result<std::collections::BTreeMap<String, String>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT pathname,compartment FROM g_vfile WHERE checkout_id=?1 AND compartment IS NOT NULL",
+            vec![Value::Text(checkout.into())],
+            usize::MAX,
+            4096,
+            work,
+        )
+        .await?;
+        rows.iter().map(|row| path_owner(row)).collect()
+    }
+
+    /// Give the head of a working copy.
+    /// # Arguments
+    /// * `checkout` - The working copy.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RID and the hash of the head.
+    /// # Errors
+    /// Refuses a head that names no artifact, and SQL failures.
+    pub(super) async fn checkout_head(
+        &mut self,
+        checkout: &str,
+        work: &mut Budget,
+    ) -> Result<(i64, String), StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT b.rid,b.uuid FROM g_checkout c JOIN blob b ON b.uuid=c.head WHERE c.checkout_id=?1",
+            vec![Value::Text(checkout.into())],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        rid_and_hash(rows.first())?.ok_or(StorageError::state(
+            "the head of the working copy is not in the SQLite file",
+        ))
+    }
+
+    /// Tell whether a check-in is an open leaf of its branch: no child on its branch, and
+    /// no `closed` tag, as Fossil's `leaf` table and `fossil commit` read it.
+    /// # Arguments
+    /// * `rid` - The RID of the check-in.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True for an open leaf.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn is_open_leaf(
+        &mut self,
+        rid: i64,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        let open = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM leaf WHERE rid=?1) AND NOT EXISTS(SELECT 1 FROM tagxref WHERE rid=?1 AND tagid=9 AND tagtype>0)",
+            vec![Value::Integer(rid)],
+            work,
+        )
+        .await?;
+        Ok(open == 1)
+    }
+
+    /// Give the RID of a check-in by its full hash.
+    /// # Arguments
+    /// * `hash` - The full hash.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RID.
+    /// # Errors
+    /// Refuses a hash that names no artifact, and SQL failures.
+    pub(super) async fn checkin_rid(
+        &mut self,
+        hash: &str,
+        work: &mut Budget,
+    ) -> Result<i64, StorageError> {
+        let rid = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT coalesce((SELECT rid FROM blob WHERE uuid=?1),0)",
+            vec![Value::Text(hash.into())],
+            work,
+        )
+        .await?;
+        found_rid(rid, hash)
+    }
+
+    /// Give the paired C of a code check-in X for one compartment (CBR-03).
+    ///
+    /// It is the newest C that names X, or else the paired C of the first parent of X,
+    /// found by a walk of the first parents in the table `plink`. The root has no paired C
+    /// unless a C names it. With `below`, only the C written before that RID count, which
+    /// is rule P5 of the proof.
+    /// # Arguments
+    /// * `id` - The registry ID of the compartment.
+    /// * `x` - The RID and the hash of the code check-in.
+    /// * `below` - Only a C whose RID is lower counts.
+    /// * `work` - The operation ledger, charged for each step of the walk.
+    /// # Returns
+    /// The RID and the hash of the paired C, or `None`.
+    /// # Errors
+    /// Refuses a walk longer than the check-ins of the SQLite file, and SQL failures.
+    pub(super) async fn paired_c(
+        &mut self,
+        id: &str,
+        x: (i64, &str),
+        below: i64,
+        work: &mut Budget,
+    ) -> Result<Option<(i64, String)>, StorageError> {
+        // With no C of the compartment at all, nothing is paired, and no walk is needed.
+        let any = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM g_code_card WHERE compartment_id=?1 AND kind='code' AND rid<?2)",
+            vec![Value::Text(id.into()), Value::Integer(below)],
+            work,
+        )
+        .await?;
+        if any == 0 {
+            return Ok(None);
+        }
+        let bound = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT count(*) FROM plink",
+            Vec::new(),
+            work,
+        )
+        .await?;
+        let (mut rid, mut hash) = (x.0, x.1.to_owned());
+        let mut steps = 0i64;
+        loop {
+            steps += 1;
+            super::update::ensure(
+                steps <= bound.saturating_add(1),
+                "the walk of the first parents of a code check-in did not reach the root",
+            )?;
+            if let Some(found) = self.newest_c_naming(id, &hash, below, work).await? {
+                return Ok(Some(found));
+            }
+            let rows = bounded_rows(
+                self,
+                "SELECT p.pid,b.uuid FROM plink p JOIN blob b ON b.rid=p.pid WHERE p.cid=?1 AND p.isprim=1",
+                vec![Value::Integer(rid)],
+                1,
+                256,
+                work,
+            )
+            .await?;
+            match rid_and_hash(rows.first())? {
+                Some((parent, parent_hash)) => (rid, hash) = (parent, parent_hash),
+                None => return Ok(None),
+            }
+        }
     }
 
     /// Say whether a native compartment of this ID exists.
@@ -526,6 +1058,23 @@ fn file_row(row: &[Value]) -> Result<RecordedFile, StorageError> {
     }
 }
 
+/// Read an optional row of a RID and a hash.
+/// # Arguments
+/// * `row` - The row, if any.
+/// # Returns
+/// The RID and the hash, or `None`.
+/// # Errors
+/// Refuses a row of another shape.
+pub(super) fn rid_and_hash(
+    row: Option<&Vec<Value>>,
+) -> Result<Option<(i64, String)>, StorageError> {
+    match row.map(Vec::as_slice) {
+        None => Ok(None),
+        Some([Value::Integer(rid), Value::Text(hash)]) => Ok(Some((*rid, hash.clone()))),
+        Some(_) => Err(StorageError::state("recording compartment row shape")),
+    }
+}
+
 /// Read a row of one text value.
 /// # Arguments
 /// * `row` - The row.
@@ -538,6 +1087,76 @@ pub(super) fn text_cell(row: &[Value]) -> Result<String, StorageError> {
         [Value::Text(text)] => Ok(text.clone()),
         _ => Err(StorageError::state("recording compartment row shape")),
     }
+}
+
+/// Read one row of `g_code_card`: the compartment, the kind and the value.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The card.
+/// # Errors
+/// Refuses a row of another shape or kind.
+fn card_row(
+    row: &[Value],
+) -> Result<(String, super::recording_manifest::CardKind, String), StorageError> {
+    const SHAPE: &str = "recording code card shape";
+    let [Value::Text(id), Value::Text(kind), Value::Text(code)] = row else {
+        return Err(StorageError::state(SHAPE));
+    };
+    let kind =
+        super::recording_manifest::CardKind::of_column(kind).ok_or(StorageError::state(SHAPE))?;
+    Ok((id.clone(), kind, code.clone()))
+}
+
+/// Read one row of a shown C of a working copy for the check of CBR-09: the name of the
+/// compartment, the kind of the card and the root of the working copy.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The name, the kind and the root.
+/// # Errors
+/// Refuses a row of another shape or kind.
+pub(super) fn card_of_shown(
+    row: &[Value],
+) -> Result<(String, super::recording_manifest::CardKind, String), StorageError> {
+    const SHAPE: &str = "recording compartment card shape";
+    let [Value::Text(name), Value::Text(kind), Value::Text(root)] = row else {
+        return Err(StorageError::state(SHAPE));
+    };
+    let kind =
+        super::recording_manifest::CardKind::of_column(kind).ok_or(StorageError::state(SHAPE))?;
+    Ok((name.clone(), kind, root.clone()))
+}
+
+/// Read one row of a path and the compartment that tracks it.
+/// # Arguments
+/// * `row` - The row.
+/// # Returns
+/// The path and the registry ID.
+/// # Errors
+/// Refuses a row of another shape.
+fn path_owner(row: &[Value]) -> Result<(String, String), StorageError> {
+    match row {
+        [Value::Text(path), Value::Text(id)] => Ok((path.clone(), id.clone())),
+        _ => Err(StorageError::state("compartment row shape")),
+    }
+}
+
+/// Give the RID of a check-in, which 0 says the SQLite file lacks.
+/// # Arguments
+/// * `rid` - The RID, or 0.
+/// * `hash` - The hash that named it.
+/// # Returns
+/// The RID.
+/// # Errors
+/// Refuses 0.
+fn found_rid(rid: i64, hash: &str) -> Result<i64, StorageError> {
+    if rid == 0 {
+        return Err(StorageError::state(format!(
+            "the check-in {hash} is not in the SQLite file"
+        )));
+    }
+    Ok(rid)
 }
 
 #[cfg(test)]
@@ -571,6 +1190,28 @@ mod tests {
         assert!(file_row(&[text("p")]).is_err());
         assert_eq!(text_cell(&[text("p")]).unwrap(), "p");
         assert!(text_cell(&[Value::Integer(1)]).is_err());
+        let card = [text("id"), text("code"), text("h")];
+        assert_eq!(card_row(&card).unwrap().2, "h");
+        assert!(card_row(&[text("id"), text("other"), text("h")]).is_err());
+        assert!(card_row(&card[..2]).is_err());
+        assert_eq!(card_of_shown(&card).unwrap().2, "h");
+        assert!(card_of_shown(&card[..2]).is_err());
+        assert_eq!(path_owner(&[text("p"), text("id")]).unwrap().1, "id");
+        assert!(path_owner(&[text("p")]).is_err());
+        assert_eq!(found_rid(4, "h").unwrap(), 4);
+        assert!(
+            found_rid(0, "h")
+                .unwrap_err()
+                .to_string()
+                .contains("not in the SQLite file")
+        );
+        let pair = vec![Value::Integer(5), text("h")];
+        assert_eq!(
+            rid_and_hash(Some(&pair)).unwrap(),
+            Some((5, "h".to_owned()))
+        );
+        assert_eq!(rid_and_hash(None).unwrap(), None);
+        assert!(rid_and_hash(Some(&vec![text("h")])).is_err());
     }
 }
 

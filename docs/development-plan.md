@@ -46,20 +46,23 @@ Done in 0.65.0:
 
 - **Compartments.** `gos v compartment new NAME` makes a private compartment with its path patterns,
   and `list` and `show` read them. Add tracks a working file that a pattern claims for its
-  compartment, and a commit records it in a private check-in on the branch `gossil-compartment/ID`.
-  `open` of a new working copy and a plain `update` write the working files of each compartment at the
-  newest check-in of its branch. A commit first takes in each check-in that another working copy
-  recorded there, which means that it writes the working files of that check-in. A new repository is
-  at catalog 24, and its table `ticket` holds the column `gossil_paths`. The
+  compartment, and a commit records it in a private check-in C of the compartment. In a working copy
+  with no Git, each C names one check-in of the code and goes on `gossil-compartment/ID/BRANCH`. So
+  the check-ins of a compartment, the notes of an agent, follow the branches of the code. `open`, `update` and `checkout` move each compartment to the
+  notes of the version. Over a Git worktree, each compartment keeps one branch `gossil-compartment/ID`,
+  and `open` and a plain `update` take each compartment to the newest check-in of that branch. A commit
+  first takes in each check-in that another working copy recorded for the notes of its head, which
+  means that it writes the working files of that check-in. A new repository is
+  at catalog 25, and its table `ticket` holds the column `gossil_paths`. The
   [command reference](cli.md#commit-the-working-files-of-a-compartment) gives the rules.
 - **Repositories.** `vcs init` writes a new repository, with the Fossil
   settings `ignore-glob`, `ticket-table` and `hash-policy`. `vcs open` registers
   any number of checkouts, as Fossil does, checks out the tip of `trunk` or a
   named version, and publishes its locator. `vcs close` removes one, and `vcs
   open` binds a moved checkout folder or repository file again. A new
-  repository is at catalog 24, which keeps one head for each working copy, no
+  repository is at catalog 25, which keeps one head for each working copy, no
   scope for a path and a ledger of its private artifacts. Each command refuses a
-  repository at catalog 23 or older with
+  repository at catalog 24 or older with
   exit 78, and there is no migration.
 - **Private ledger and faster checks.** Catalog 12 drops the receipts of
   `g_public_receipt`. In their place it keeps the

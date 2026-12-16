@@ -36,8 +36,26 @@ impl Fixture {
         fixture
     }
 
+    /// Make the SQLite file, open `one` over a Git worktree and run `gos i init` there.
+    /// Beside Git a compartment keeps its one branch, which `update --compartment` and a
+    /// purge of a captured path take.
+    fn beside_git() -> Self {
+        let fixture = Self::home();
+        git_worktree(&fixture.one);
+        fixture.open("one");
+        ok(fixture.run(&fixture.one, &["i", "init"]));
+        fixture
+    }
+
     /// Make the SQLite file and open `one`, with no compartment.
     fn bare() -> Self {
+        let fixture = Self::home();
+        fixture.open("one");
+        fixture
+    }
+
+    /// Make the SQLite file and the source folder, with no working copy.
+    fn home() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(temp.path()).unwrap();
         let fixture = Self {
@@ -49,7 +67,6 @@ impl Fixture {
         };
         std::fs::create_dir_all(&fixture.src).unwrap();
         ok(fixture.run(&fixture.home, &["v", "init", &fixture.repo_text()]));
-        fixture.open("one");
         fixture
     }
 
@@ -63,10 +80,14 @@ impl Fixture {
         self.src.to_str().unwrap().to_owned()
     }
 
-    /// Open a new working copy at `home/NAME`, and give its root.
+    /// Open a new working copy at `home/NAME`, over a Git worktree when `one` lies over
+    /// one, and give its root.
     fn open(&self, name: &str) -> PathBuf {
         let root = self.home.join(name);
         std::fs::create_dir_all(&root).unwrap();
+        if self.one.join(".git").exists() {
+            git_worktree(&root);
+        }
         ok(self.run(
             &self.home,
             &[
@@ -136,6 +157,45 @@ impl Fixture {
             .map(str::to_owned)
             .collect()
     }
+}
+
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .expect("not-run: no git executable on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Make a folder a Git worktree with one commit of the file `README`, unless it is one.
+fn git_worktree(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    if dir.join(".git").exists() {
+        return;
+    }
+    git(dir, &["init", "-q"]);
+    std::fs::write(
+        dir.join(".git/info/exclude"),
+        ".gossil/\n.claude/\nnotes/\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("README"), "r\n").unwrap();
+    git(dir, &["add", "README"]);
+    git(dir, &["commit", "-q", "-m", "one"]);
 }
 
 /// Write a file, with its folders.
@@ -641,14 +701,16 @@ fn a_working_copy_behind_the_tip_stays_and_update_takes_it_in() {
     f.verify();
 }
 
-/// A compartment that the working copy holds back stays held: the capture records on the
-/// tip and the working copy keeps its C (W4).
+/// Beside Git, a compartment that the working copy holds back stays held: the capture
+/// records on the tip and the working copy keeps its C (W4). The working copy tracked the
+/// path as code before its root held `.git`.
 #[test]
 fn a_held_compartment_stays_held() {
     let f = Fixture::new();
     write(&f.one, "notes/x.md", "code\n");
     ok(f.run(&f.one, &["v", "add", "--path", "notes/x.md"]));
     ok(f.run(&f.one, &["v", "commit", "-m", "code notes"]));
+    git_worktree(&f.one);
     ok(f.run(
         &f.one,
         &["v", "compartment", "new", "beta", "--path", "notes/*"],
@@ -710,12 +772,12 @@ fn undo_after_a_capture_keeps_the_capture() {
     f.verify();
 }
 
-/// `purge files` removes a captured path that the tip holds; a capture of the same bytes
-/// then records nothing, new bytes record a new version, and a commit keeps the purged
-/// version as it is (G1 to G4, P18).
+/// Beside Git, `purge files` removes a captured path that the tip holds; a capture of the
+/// same bytes then records nothing, new bytes record a new version, and a commit leaves the
+/// purged path out of its C (G1 to G4, P18).
 #[test]
 fn purge_removes_a_captured_path() {
-    let f = Fixture::new();
+    let f = Fixture::beside_git();
     write(&f.one, ".claude/notes.md", "one\n");
     ok(f.run(&f.one, &["v", "add", "--path", ".claude/notes.md"]));
     ok(f.run(&f.one, &["v", "commit", "-m", "first"]));
@@ -757,7 +819,7 @@ fn purge_removes_a_captured_path() {
     // The same bytes at another path are refused.
     let error = refused(f.capture(f.src.join("secret.txt").to_str().unwrap(), "other", &[]));
     assert!(error.contains("which gos v purge removed"), "{error}");
-    // A commit carries the purged version.
+    // A commit writes a C that leaves the purged path out; the older C still names it.
     write(&f.one, ".claude/notes.md", "two\n");
     ok(f.run(&f.one, &["v", "commit", "-m", "second"]));
     ok(f.run(&two, &["v", "update"]));
@@ -1218,11 +1280,11 @@ fn a_commit_behind_a_capture_keeps_the_captured_paths() {
     f.verify();
 }
 
-/// `update --compartment NAME tip` moves a working copy to a capture C of another working
-/// copy, and writes no captured path.
+/// Beside Git, `update --compartment NAME VERSION` moves a working copy to a capture C of
+/// another working copy, and writes no captured path.
 #[test]
 fn update_of_one_compartment_to_a_capture_writes_no_captured_path() {
-    let f = Fixture::new();
+    let f = Fixture::beside_git();
     write(&f.one, ".claude/notes.md", "one\n");
     ok(f.run(&f.one, &["v", "add", "--path", ".claude/notes.md"]));
     ok(f.run(&f.one, &["v", "commit", "-m", "first"]));
@@ -1240,11 +1302,11 @@ fn update_of_one_compartment_to_a_capture_writes_no_captured_path() {
     f.verify();
 }
 
-/// Status of a working copy behind a tip that holds a purged captured path names no
-/// captured path and no hold, and update moves the working copy to the tip.
+/// Beside Git, status of a working copy behind a tip that holds a purged captured path
+/// names no captured path and no hold, and update moves the working copy to the tip.
 #[test]
 fn status_behind_a_purged_captured_path_shows_no_hold() {
-    let f = Fixture::new();
+    let f = Fixture::beside_git();
     write(&f.one, ".claude/notes.md", "one\n");
     ok(f.run(&f.one, &["v", "add", "--path", ".claude/notes.md"]));
     ok(f.run(&f.one, &["v", "commit", "-m", "first"]));
@@ -1601,10 +1663,10 @@ fn list_and_export_with_no_capture() {
 }
 
 /// A purged file of the capture makes export refuse and name it, and write nothing; list
-/// counts it (B1).
+/// counts it (B1). The purge runs beside Git.
 #[test]
 fn export_refuses_a_purged_file_and_writes_nothing() {
-    let f = Fixture::new();
+    let f = Fixture::beside_git();
     write(&f.src, "keep.txt", "keep\n");
     write(&f.src, "secret.txt", "secret\n");
     ok(f.capture(&f.src_text(), "s", &[]));
@@ -1630,6 +1692,54 @@ fn export_refuses_a_purged_file_and_writes_nothing() {
         "{error}"
     );
     assert!(!f.home.join("out").exists());
+}
+
+/// Beside Git, a commit after a purge of a captured path writes a C that leaves the path
+/// out (the orchestrator call of 2026-12-16). List and export of the new C see only the
+/// kept file, and export of the older C still refuses and names the purged path. In
+/// Gossil alone this build refuses the purge of a path of a compartment, as
+/// `tests/purge_compartment_cli.rs` checks.
+#[test]
+fn a_commit_beside_git_leaves_out_a_purged_captured_path() {
+    let f = &Fixture::beside_git();
+    write(&f.one, ".claude/notes.md", "one\n");
+    ok(f.run(&f.one, &["v", "add", "--path", ".claude/notes.md"]));
+    ok(f.run(&f.one, &["v", "commit", "-m", "first"]));
+    write(&f.src, "keep.txt", "keep\n");
+    write(&f.src, "secret.txt", "secret\n");
+    ok(f.capture(&f.src_text(), "s", &[]));
+    let old = f.shown("one");
+    assert_eq!(old.len(), 1, "{old:?}");
+    let old = &old[0];
+    ok(f.run(
+        &f.one,
+        &[
+            "v",
+            "purge",
+            "files",
+            ".gossil/capture/s/secret.txt",
+            "--yes",
+        ],
+    ));
+    write(&f.one, ".claude/notes.md", "two\n");
+    ok(f.run(&f.one, &["v", "commit", "-m", "second"]));
+    assert_ne!(&f.shown("one")[0], old);
+    let list = ok(f.run(&f.one, &["v", "capture", "list"]));
+    assert!(list.starts_with("s in agent: 1 file, at "), "{list}");
+    ok(f.export(&["--as", "s", "--to", "../out"]));
+    assert_eq!(
+        std::fs::read_to_string(f.home.join("out/keep.txt")).unwrap(),
+        "keep\n"
+    );
+    assert!(!f.home.join("out/secret.txt").exists());
+    let error = refused(f.export(&["-r", old, "--as", "s", "--to", "../old"]));
+    assert!(
+        error.contains("gos v purge removed one file of the capture \"s\"")
+            && error.contains("secret.txt on "),
+        "{error}"
+    );
+    assert!(!f.home.join("old").exists());
+    f.verify();
 }
 
 /// Two files whose names differ only in letter case are refused before any write (N7).
@@ -1711,7 +1821,8 @@ fn update_to_a_capture_names_export() {
         let error = refused(f.run(&f.one, &["v", command, &c[..12]]));
         assert!(
             error.contains(&format!("names the check-in C {c} of a compartment"))
-                && error.contains("gos v capture export -r"),
+                && error.contains("gos v capture export -r")
+                && error.contains("gos v update --compartment NAME"),
             "{command}: {error}"
         );
     }

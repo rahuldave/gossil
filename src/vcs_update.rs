@@ -194,9 +194,14 @@ pub(crate) fn update_text(outcome: &UpdateOutcome, verbose: bool) -> String {
             if outcome.modified > 1 { "s" } else { "" }
         ));
     }
-    // Each compartment that the move brought to the tip of its branch, or that stays.
+    // Each compartment that the move brought to its target, or that stays.
     for taken in &outcome.taken {
         match &taken.held {
+            // A move to a version with no paired C leaves the compartment with no C.
+            None if taken.to.is_empty() => out.push_str(&format!(
+                "{:<13} {} at no check-in\n",
+                "compartment:", taken.name
+            )),
             None => out.push_str(&format!(
                 "{:<13} {} at {}\n",
                 "compartment:",
@@ -210,6 +215,9 @@ pub(crate) fn update_text(outcome: &UpdateOutcome, verbose: bool) -> String {
                 taken.from.as_deref().map_or("no check-in", short)
             )),
         }
+    }
+    for note in &outcome.notes {
+        out.push_str(&format!("NOTE: {note}\n"));
     }
     out
 }
@@ -511,6 +519,7 @@ mod tests {
             wrote: true,
             undo: UndoNote::Saved,
             taken: Vec::new(),
+            notes: Vec::new(),
             view,
         };
         let text = update_text(&outcome, false);

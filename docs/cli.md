@@ -697,8 +697,8 @@ given, open then checks out a version, as `fossil open` does. The version is
 `VERSION`, or the tip of `trunk` without it. A `VERSION` of a private branch puts the
 new working copy on that branch, and the working copy holds the tree of that check-in.
 
-Without `VERSION`, open also writes the working files of each private compartment at the newest
-check-in of its branch. The section
+Open also writes the working files of each private compartment at the notes of that version. Over a
+Git worktree, it writes them at the newest check-in of the one branch of the compartment. The section
 [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) gives the rules.
 
 Open checks out the version through `update`, with all its rules, so the update refuses by name a file
@@ -1118,7 +1118,7 @@ An output failure returns status 1, and an add may already have committed.
 Add writes no scope. The next commit records each new path on the branch of the
 working copy. On a shared branch, such as `trunk`, the path becomes public. Add a
 working file that must stay private only in a working copy on a private branch.
-A commit records the working files of a private compartment on the private branch of the
+A commit records the working files of a private compartment on a private branch of the
 compartment, beside shared ones.
 
 The patterns of the compartments give a new path no scope. They guard add instead, as the section
@@ -1265,7 +1265,7 @@ check-in, with and without `--dotfiles`.
 
 A compartment is a named set of path patterns, as the section [Make a compartment](#make-a-compartment)
 says. Three rules of `gos v add` follow from the patterns of the compartments. Add tracks a path that
-a pattern of a private compartment claims for that compartment, and `gos v commit` records it on the
+a pattern of a private compartment claims for that compartment, and `gos v commit` records it on a
 private branch of that compartment, as the section
 [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says. So no
 new path that a pattern of a private compartment matches reaches a public check-in.
@@ -1441,7 +1441,8 @@ later paragraph of this section says.
 `fossil checkout` does. In both commands `--latest` names `tip`. Both commands
 take `--repository` and `--checkout` at most once, and read each one left out from the
 locator, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says.
-The section [Write one part](#write-one-part) gives the rules for `--compartment NAME`.
+The section [Write one part](#write-one-part) gives the rules for `--compartment NAME`, which only a
+working copy over a Git worktree takes.
 
 | Command | Options |
 |---|---|
@@ -1532,9 +1533,12 @@ Each HASH holds the first 40 digits. When nothing changes, update prints one
 `checkout:` line and `changes:      None. Already up-to-date.` Gossil leaves
 out the tags and the comment that Fossil prints in the summary.
 
-A plain `update` also takes each private compartment to the newest check-in of its branch. After
-the summary it prints `compartment:  NAME at HASH` for each compartment that it moved, and
-`compartment:  NAME stays at HASH:` with the reason for each that it kept. The section
+An update and a checkout also move each private compartment to the notes of the new version. After
+the summary they print `compartment:  NAME at HASH` for each compartment that moved. A version with no
+notes gives `compartment:  NAME at no check-in`, and the move removes the working files of that
+compartment. They print `compartment:  NAME stays at HASH:` with the reason for each compartment that
+they kept. Over a Git worktree, a plain `update` takes each compartment to the newest check-in of its
+one branch, and `update VERSION` moves the code only. The section
 [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) gives the rules.
 
 With `-n`, update prints the same lines and writes nothing. If an update was
@@ -1703,9 +1707,8 @@ state that it replaces, and moves the checkout back to the version of the saved
 state. Redo does the same in the other direction. Gossil keeps one saved state,
 as Fossil does. A commit and a checkout clear it.
 
-An update can take a compartment to the newest check-in of its branch. Undo then takes the
-compartment back to the check-in that the working copy showed before, and redo takes it to the newest
-check-in again.
+An update can move a compartment to another check-in. Undo then takes the compartment back to the
+check-in that it showed before. Redo takes it to the check-in of the update again.
 
 Undo and redo print one line for each saved path, in path order:
 
@@ -1740,7 +1743,7 @@ Each refusal comes before the first write and changes nothing.
 | Case | Status | Refusal |
 |---|---|---|
 | A path that is not tracked and holds no tracked file | 1 | `cannot revert "PATH": it is not tracked` |
-| `-r` with no path, `.` or a directory | 1 | `directories or the entire tree can only be reverted back to current version` |
+| `-r` with `.` or a directory, or with no path over a Git worktree | 1 | `directories or the entire tree can only be reverted back to current version` |
 | `-r` with a file that the version lacks, or a pending addition | 1 | Names the path |
 | An edited file larger than the room of a saved row at its path | 1 | Names the path, the size and the room. Move the file aside first |
 | A directory, a symlink or another entry where revert or undo writes a file | 1 | Names the path. Move it aside |
@@ -2044,6 +2047,9 @@ says:
    trunk
 ```
 
+`list` leaves out the branches of the compartments, whose names start with `gossil-compartment/`.
+`fossil branch list` still shows them, marked `#` as private.
+
 With `-p`, Fossil prints no `#`, and neither does Gossil. When both scopes hold
 a name, Gossil lists the name once for each scope, and Fossil lists it once.
 
@@ -2105,6 +2111,12 @@ gos v commit --repository R --checkout W --user me -m "Try it" --date-override 2
 It prints `Recorded private check-in: HASH`. A commit with no change prints
 `No changes`, records nothing and exits with status 1. A commit that starts a
 branch has no change when each file matches the head.
+
+In a working copy with no Git, a commit that starts a branch with a change of the notes alone still
+records. It writes a private check-in of the code with the tree of its parent, as
+`fossil commit --private --branch NAME --allow-empty` does. Then it writes a check-in of each changed
+compartment that names it. With `--scope shared`, such a commit exits 69 before any write, because a
+public check-in with no change would publish its comment.
 
 `branch new NAME BASIS` records the first check-in of a branch at the check-in
 BASIS, with the files of BASIS and the comment `Create new branch named "NAME"`,
@@ -2451,8 +2463,8 @@ tracked working file on that branch, with the head as its one parent:
 | A public check-in, with `--branch NAME --scope shared` | The first public check-in of the branch NAME | `fossil commit --branch NAME` |
 
 A working file has no scope of its own. A commit records the working files of each private
-compartment on the private branch of that compartment, beside the code, as the section
-[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says.
+compartment on a private branch of that compartment, beside the code. The section
+[Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) gives the rules.
 Work on other working files that must stay private in a working copy on a private branch.
 
 ### Record a check-in
@@ -2875,11 +2887,16 @@ entry is `false` for each public check-in.
 
 ### Commit the working files of a compartment
 
-Each private compartment has one private branch, `gossil-compartment/ID`, where `ID` is the registry
-ID of the compartment that `gos v compartment list` prints. Every working copy shares that branch. A
-check-in on it is called a C. A commit records the tracked working files of the code on the branch of
-the head, as the table above says. It records the tracked working files of each compartment that
-changed in one new C, in the same transaction:
+A check-in of a private compartment is called a C. In a working copy with no Git, each C names one
+check-in of the code in the card `T +gossil-code * HASH`. It goes on the private branch
+`gossil-compartment/ID/BRANCH`. `ID` is the registry ID of the compartment that
+`gos v compartment list` prints, and `BRANCH` is the branch of the check-in of the code. This page calls
+the check-ins of a compartment the notes of an agent. Each branch of the code has its own branch of
+notes, so the notes follow the branches of the code.
+
+A commit records the tracked working files of the code on
+the branch of the head, as the table above says. It records the tracked working files of each
+compartment that changed in one new C, in the same transaction:
 
 ```text
 $ gos v commit -m "plan and code"
@@ -2888,44 +2905,60 @@ Recorded private check-in of the compartment agent: 3c0a…
 ```
 
 - A commit writes the check-in of the code first, then one C for each changed compartment, in the
-  order of the registry ID. Each C has the comment and the user of the commit. The first check-in
-  that a commit writes takes the date of the commit, and each later one a date one millisecond after
-  the newest check-in.
-- A commit with changes of one kind writes only that check-in. A commit of the compartments alone
-  keeps the head of the working copy where it is. It refuses `--branch`, `--tag` and `--close`,
-  which name the check-in of the code.
-- The first C of a compartment follows the shared root, and has the T cards of
-  `fossil commit --private --branch gossil-compartment/ID`. Each later C follows the C before it and
-  has no T card. Each C holds only the working files of its compartment.
+  order of the registry ID. Each C names the new check-in of the code, and has the comment and the user
+  of the commit. The first check-in that a commit writes takes the date of the commit, and each later
+  one a date one millisecond after the newest check-in.
+- A commit of the code alone writes no C. A commit of notes alone writes a C that names the head, and
+  keeps the head where it is. The head must be the open leaf of its branch, as for a commit of the code.
+  At any other check-in the commit exits 1 with `would fork`, and names `gos v commit --branch NAME`.
+- `commit --compartment NAME` refuses `--branch`, `--tag` and `--close`, which name the check-in of the
+  code.
+- The notes of a check-in X of the code are the newest C that names X. When no C names X, they are
+  the notes of the first parent of X. The shared root has no notes until a C names it.
+- Each new C follows the notes of the head. The first C of a branch of the compartment has the T cards
+  of `fossil commit --private --branch gossil-compartment/ID/BRANCH`. Each later C on that branch has
+  no branch card. Each C holds only the working files of its compartment.
+- Before a C names X, the commit writes a pin C for each child of X on another branch that no C names
+  yet. A pin C names that child, holds the notes of X as they were, and has the comment
+  `Keep the notes of NAME at the start of BRANCH`. So each branch keeps the notes that it started with.
 - A C is private content, as each check-in of a private branch is. No clone, push or public check-in
   takes its bytes, its paths or its branch name. A commit that also writes a public check-in gives
   that check-in the same comment, so the comment of such a commit is public.
 - `--dry-run` prints `Dry run, nothing recorded: the commit would record the private check-in HASH of
   the compartment NAME` for each C, and records nothing.
 
-`gos v timeline` and `gos v log` show each C as a private check-in with its branch and its
-compartment. `update` and `tag` refuse a C as a version, except `update --compartment NAME` and
-`checkout --compartment NAME`. No command takes a name that starts with
-`gossil-compartment/` for a branch or a tag. `status`, `diff`, `cat`, `timeline` and `log` read the
-code and each compartment, as the section
+`gos v timeline` and `gos v log` show each C as a private check-in with its branch, its compartment and
+its check-in of the code. `update`, `checkout` and `tag` refuse a C as a version. The refusal of
+`update` names `gos v cat -r`, `gos v revert -r` and `gos v capture export -r`. No command takes a name
+that starts with `gossil-compartment/` for a branch or a tag, and `branch list` leaves such names out.
+`status`, `diff`, `cat`, `timeline` and `log` read the code and each compartment, as the section
 [Read the code and the compartments](#read-the-code-and-the-compartments) says.
 
-**Several working copies.** Every working copy shares the branch of a compartment. Each working copy
-shows one C of that branch, the C of its last commit, open or update. Another working copy can record a
-later C there, and the newest C of the branch is its tip. To take in the tip is to write the working files
-of the compartment at the tip, and that step is called a take-in. Each of the commands below takes in
-the tip.
+**Moves.** `gos v open`, `gos v update` and `gos v checkout` move the code to a version, and each
+compartment to the notes of that version, in one plan:
 
-- `gos v open` of a new working copy writes the working files of each compartment at its tip, beside
-  the code. `gos v open VERSION` moves the code only, and writes no working file of a compartment.
-- A plain `gos v update` moves the code to the open leaf of its branch, and each compartment to its
-  tip. It prints one line `compartment:  NAME at HASH` for each compartment that it moved, after its
-  summary. `update VERSION` and `checkout VERSION` move the code only, and keep each working file of a
-  compartment as it is, edits included. They refuse a version that records the path of a working file
-  of a compartment.
-- `gos v commit` first takes in the tip of each compartment, in the same transaction. It records each
-  change of the working copy in a new C that follows the tip, and prints the take-in after the
-  check-ins:
+- A plain `update` moves the code to the open leaf of its branch, and each compartment to the notes of
+  that leaf. `update VERSION` and `checkout VERSION` move to VERSION. `open` moves to the tip of `trunk`,
+  or to `VERSION`.
+- Each move prints one line `compartment:  NAME at HASH` for each compartment that it moved, after its
+  summary. When the version has no notes, the line is `compartment:  NAME at no check-in`, and the move
+  removes the working files of that compartment. A pending add of a working file of that compartment
+  stops the move before any write, with `there are unsaved changes in the current check-out:` and one
+  `ADDED` line for each path, as a pending add of the code does.
+- An edited working file of a compartment follows the rule of an edit of the code. The move keeps it
+  when the move does not change it, and refuses before any write when the move would change it.
+- `update point:PREFIX` moves the code to the check-in of the code that the point names, and each
+  compartment to the notes of that check-in. When a C of the point differs from those notes, it says
+  so and names `gos v cat -r point:PREFIX` and `gos v revert -r point:PREFIX --compartment NAME`. A
+  point with no check-in of the code exits 1 and names the same two commands.
+
+**Several working copies.** Two working copies at one check-in of the code share its notes. When one
+of them commits notes alone there, the notes of that check-in move, and the other working copy is
+behind. A take-in writes the working files of the compartment at the notes of the head.
+
+A plain `update` takes in each compartment that is behind. `gos v commit` first takes in each one, in
+the same transaction. It records each change of the working copy in a new C that follows the notes,
+and prints the take-in after the check-ins:
 
 ```text
 $ gos v commit -m "plan and code"
@@ -2936,8 +2969,8 @@ Took in the check-in 3c0a… of the compartment agent
   ADD .agents/plan.md
 ```
 
-- A commit also takes in the tip when only the code changed, and then writes no C. A commit with nothing to
-  record exits 1 and takes nothing in, so run `gos v update` to take in the tip.
+- A commit also takes in the notes when only the code changed. A commit with nothing to record exits 1
+  and takes nothing in, so run `gos v update` to take in the notes.
 - `--dry-run` prints `Dry run: the commit would first take in the check-in HASH of the compartment
   NAME`, with the same lines, and changes nothing.
 
@@ -2955,40 +2988,67 @@ commit refuses: another working copy recorded the check-in 3c0a… of the compar
 Until Gossil can merge two edits of one working file, copy each of them out of the working copy, run gos v revert --path PATH for each one, delete each that revert leaves as an untracked working file, run gos v update, or gos v commit when the working copy has other changes, then make each edit again. Nothing was changed.
 ```
 
-A take-in also refuses an untracked working file in the way of a working file of the tip, unless the
+A take-in also refuses an untracked working file in the way of a working file of the notes, unless the
 bytes are equal, as `update` does.
 
-A path that a check-in of the code records stays code. The tip of a compartment may hold a path that
-the working copy tracks as code, or a path above or below such a path in its folders. Then the working
-copy keeps its C of that compartment, and the command goes on. `update` prints
-`compartment:  NAME stays at HASH:` with the reason, and a commit prints
-`Kept the compartment NAME at its check-in HASH:` with the reason. When the working copy shows no C of
-the compartment, update prints `no check-in` in place of the hash, and a commit prints
-`Kept the compartment NAME at no check-in:`.
+A path that a check-in of the code records stays code. The notes may hold a path that the working copy
+tracks as code, or a path above or below such a path in its folders. Then the working copy keeps its C
+of that compartment, and the command goes on. `update` prints `compartment:  NAME stays at HASH:` with
+the reason, and a commit prints `Kept the compartment NAME at its check-in HASH:` with the reason. When
+the working copy shows no C of the compartment, update prints `no check-in` in place of the hash, and a
+commit prints `Kept the compartment NAME at no check-in:`. A commit refuses a change of such a
+compartment, because its C must follow the notes of the head.
 
-A commit refuses a change of such a compartment, because its C must follow the tip. The same holds for
-a tip with a working file that `gos v purge` removed. A purge refuses while the tip of a compartment
-holds the path, so Gossil never writes such a tip.
+When the code of a version holds the path of a working file of the notes, as a pulled stock check-in
+may, Gossil takes that working file as code. In a working copy with no Git, `update` and `checkout`
+to such a version write the bytes of the code there, move the compartment to no C, and print a
+`NOTE:` that names the path. An unsaved edit of the working file stops the move, and so does a
+pending add of any working file of that compartment, by name. While the notes of the head hold the
+path, a commit refuses an edit of it and names the path, because the edit would record notes on the
+code branch, also with `--compartment main`.
+
+To end the state, run `gos v rm --path PATH` and commit. rm keeps the working file, so delete or move
+it before `gos v update` takes the notes in. A move to a version whose code lacks the path also ends
+the state, and the next `gos v update` takes the notes in.
 
 `gos v revert` takes a working file of a compartment back to the C that the working copy shows.
-`gos v undo` after an update takes each compartment back to the C that it showed before, and
-`gos v redo` takes it to the tip again. A commit clears the saved state, as in Fossil, so an undo never takes back
-the take-in of a commit.
+`gos v undo` after an update takes each compartment back to the C that it showed before.
+`gos v redo` takes it to the C of the update again. A commit clears the saved state, as in Fossil, so
+an undo never takes back the take-in of a commit.
 
-`gos v close` does not refuse a working copy for showing the newest C of a compartment. Another
-working copy takes in each C that the closed one recorded.
+`gos v close` does not refuse a working copy for showing the newest C of a compartment.
 
-`gos v verify` proves each C. The first C must follow the shared root and name a private compartment
-of the registry, and no other branch may start from a C. Each tracked row of a compartment must name a
-path that the patterns of the compartment claim, and must match the C that the working copy shows. A
-saved undo state of an update names, in the key `undo_compartments` of `g_vvar`, the C that each
-compartment showed before. `verify` proves that each such C is a C of that compartment, and that the
-saved rows match it.
+`gos v verify` proves each C. Each C holds exactly one card that names a check-in of the code, or a Git
+commit over a Git worktree. Its branch must be a branch of its compartment. The first C of a branch
+must follow the shared root or a C of another branch of the same compartment.
+
+Each tracked row of a compartment must name a path that the patterns of the compartment claim, and must match the C that the
+working copy shows. A saved undo state of an update names, in the key `undo_compartments` of `g_vvar`,
+the C that each compartment showed before. `verify` proves that each such C is a C of that
+compartment, and that the saved rows match it.
+
+**Over a Git worktree.** When the root of the working copy holds `.git`, Git holds the code, and the
+rules below apply. Each compartment has one private branch `gossil-compartment/ID`, and every working
+copy over Git shares it. Each C there holds the card `T +gossil-git * OID`, where OID is the Git commit
+that `HEAD` names at the commit. With an unborn `HEAD`, a commit of notes exits 78 and names
+`git commit`.
+
+`open` and a plain `update` take each compartment to the newest C of its branch, its tip,
+and `update VERSION` moves the code only. A commit first takes in the tip.
+
+Each write refuses when the root of a working copy gained or lost `.git` after the commit of the C that
+it shows. The message names the steps. Move `.git` aside, or put it back, then commit or revert each
+unsaved edit. Then undo that move, and run `gos v close` and `gos v open`. `close` refuses the last
+working copy of a SQLite file with history, so open another working copy first. A working copy that
+shows no C has nothing to compare, and `close` is never refused for this reason.
+
+`tests/compartment_branches_cli.rs` holds the cases. Its ignored tests, which `just tutorial-fossil`
+runs, check the compartment branches and a stock check-in of the notes as code with the pinned Fossil.
 
 ### Read the code and the compartments
 
 A working copy has two kinds of parts. The code is the part on the branch of the head. Each private
-compartment is a part on its own branch, at the C that the working copy shows. The read commands
+compartment is a part at the C that the working copy shows. The read commands
 `status`, `diff`, `cat`, `timeline` and `log` read every part, the code first. Each of them takes
 `--compartment NAME` at most once, to read one part:
 
@@ -3017,7 +3077,8 @@ NOTE: the compartment agent is behind the tip of its branch, 9d2f…. Run gos v 
 
 A compartment that the working copy shows at no C has the heading
 `Compartment NAME, with no check-in yet:`. When another working copy recorded a later C, the group
-ends with the note above. The working copy may keep the compartment behind, as the section
+ends with the note above. In a working copy with no Git, the tip in that note is the notes of the
+head. The working copy may keep the compartment behind, as the section
 [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) says. Then
 the note is `NOTE: the compartment NAME stays behind the tip of its branch, HASH:` with the reason.
 Status leaves out a group with no working file and no note, if `--compartment` does not name it.
@@ -3042,11 +3103,16 @@ a check-in of one part. The command reads each other part at the check-in that i
 
 - At the version that the working copy is at, such as `current`, each compartment is at the C that
   the working copy shows, as with no version.
-- At another version of the code, each compartment is at the C that the same `gos v commit` wrote. When
-  that commit wrote no C of the compartment, it is at the newest C of its branch up to the date of the
-  version. It is at no check-in when its branch has no such C.
-- At a C, the code is at the newest check-in up to the date of the C, on the chain of commits of the
-  head.
+- At another version of the code, each compartment is at the notes of that version. The section
+  [Commit the working files of a compartment](#commit-the-working-files-of-a-compartment) defines them.
+  It is at no check-in when the version has no notes.
+- At a C, the code is at the check-in of the code that the C names. Each other compartment is at the
+  notes of that check-in.
+
+Over a Git worktree, a version of the code takes each compartment at the C that the same
+`gos v commit` wrote. When that commit wrote no C of the compartment, it takes the newest C of its
+branch up to the date of the version. A C takes the code at the newest check-in up to its date, on the
+chain of commits of the head.
 
 So `gos v diff -r HASH`, with the hash of a commit, compares every part with its state after that
 commit.
@@ -3054,8 +3120,15 @@ commit.
 `timeline` and `log` list the check-ins of every part, newest first, with the shared root last. Each
 JSON object has the key `compartment` after `tags`. It holds `main` for a check-in of the code, and the
 name of the compartment for a C. In the text form, the parentheses of a C end with ` compartment: NAME`.
-`--compartment NAME` lists each C of one compartment, with no shared root, and `--compartment main`
-lists the check-ins of the code. `--limit` and `--offset` count the entries of the part.
+A C also ends with ` code: HASH`, and its JSON object has the key `code`, as the section
+[Read recorded ancestry](#read-recorded-ancestry) says. `--compartment main` lists the check-ins of the
+code.
+
+In a working copy with no Git, `--compartment NAME` lists the chain of commits of `NAME` that ends at
+the notes of the head, newest first. So the list holds the notes of the compartment along the code of
+the working copy. `-r VERSION` starts the list at the notes of VERSION. Over a Git worktree,
+`--compartment NAME` lists each C of the one branch of `NAME`. The list has no shared root. `--limit`
+and `--offset` count the entries of the part.
 
 Each of these commands stays a [read command](#read-commands-beside-a-writer). It reads one snapshot,
 takes no write lock and writes no row and no artifact. `tests/compartment_read_cli.rs` holds the
@@ -3065,7 +3138,8 @@ cases.
 
 The write commands `commit`, `revert`, `undo`, `redo`, `update` and `checkout` act on every part of
 the working copy, as the sections above say. Each of them takes `--compartment NAME` at most once, and
-then acts on one part. `NAME` takes the same names as in the read commands, and `main` names the code.
+then acts on one part. In a working copy with no Git, `update` and `checkout` refuse it, as the part
+"Update and checkout" below says. `NAME` takes the same names as in the read commands, and `main` names the code.
 The name `issues`, the name of a compartment of a Git source and an unknown name make the command
 exit 1 before any write. Each of these commands also takes the form `--compartment=NAME`.
 
@@ -3088,9 +3162,21 @@ another part, and the message names the part of that path:
 "a.txt" is a working file of main, and --compartment agent covers only the working files of agent; nothing was changed
 ```
 
-`revert -r VERSION --compartment NAME` exits 1, because `-r` names a version of the code. Without
-`-r`, a working file of a compartment goes back to the C that the working copy shows. `-r` with
-`--compartment main` keeps its meaning.
+Without `-r`, a working file of a compartment goes back to the C that the working copy shows.
+
+In a working copy with no Git, `revert -r VERSION` writes the tree of VERSION into the working files of
+the code. It writes the notes of VERSION into the working files of each compartment. It keeps the head
+and the C that the working copy shows, so the next commit records the change on the current branch.
+
+With `--compartment NAME` it writes the notes of `NAME` alone, and `--path` limits it to some paths. A
+VERSION that names a C reads that C. `revert -r` writes no path that the working copy tracks in another
+part. `undo` takes it back.
+
+With no `--path`, `revert -r VERSION` takes every tracked working file of the parts that it covers. It
+prints `KEPT` for a working file that the version of its part lacks, and leaves that file as it is.
+
+Over a Git worktree, `revert -r VERSION --compartment NAME` exits 1. `-r` with `--compartment main`
+keeps its meaning.
 
 **Undo and redo.** Gossil keeps one saved state, as Fossil does, and takes it back whole.
 `undo --compartment NAME` and `redo --compartment NAME` take it back only when it differs from the
@@ -3102,9 +3188,16 @@ also with `-n`:
 undo --compartment main refuses: the saved state of gos v revert --compartment agent differs from the working copy in agent, which --compartment main leaves out, and undo takes a saved state back whole. Run gos v undo without --compartment to take all of it back; nothing was changed
 ```
 
-**Update and checkout.** `update --compartment main` moves the code only, as `update VERSION` does,
-and leaves each compartment at its C. `update --compartment NAME` moves `NAME` only, and leaves the
-code and its edits as they are:
+**Update and checkout.** In a working copy with no Git, `update --compartment NAME` and
+`checkout --compartment NAME` exit 69 before any write, for every NAME, `main` included. A move of one
+part would leave the other parts off the notes of their version. The message names
+`gos v cat -r VERSION --compartment NAME --path PATH` and `gos v diff -r VERSION --compartment NAME`,
+which look at other notes. It also names `gos v revert -r VERSION --compartment NAME`, which brings them
+onto the current branch.
+
+Over a Git worktree, `update --compartment main` moves the code only, as `update VERSION` does, and
+leaves each compartment at its C. `update --compartment NAME` moves `NAME` only, and leaves the code and
+its edits as they are:
 
 - With no version, `tip` or `--latest`, `NAME` goes to the tip of its branch.
 - A full hash or a unique prefix of a C of its branch moves `NAME` to that C. `current` leaves `NAME`
@@ -3738,7 +3831,7 @@ matches the whole path from the root of the checkout. `gos i init` makes the com
 with the four patterns `.agents/*`, `.claude/*`, `.jlog/*` and `.agent/*`. `gos v add` tracks each
 path that a pattern claims for its compartment, as the section
 [Rules of add for compartments](#rules-of-add-for-compartments) says, and `gos v commit` records it on
-the private branch of the compartment.
+a private branch of the compartment.
 
 `compartment new` writes a private Gest artifact of the project of the checkout, with the role
 `agentic`. Its ticket holds the patterns. So the command needs a checkout that `gos i init`
@@ -3849,7 +3942,7 @@ is one of these:
 
 - a path that a working copy tracks for the compartment
 - a path that a working copy keeps for `gos v undo`
-- a path in any check-in of the branch of the compartment
+- a path in any check-in of any branch of the compartment
 
 Without this rule, the path would become a path of the code, and a commit could make its bytes public.
 
@@ -3901,12 +3994,20 @@ folder. Each regular file goes to `.gossil/capture/NAME/REL`, where REL is its p
 name when PATH is a file. No pattern and no working file can have a path whose first part is
 `.gossil`, so a captured path is never the path of a working file.
 
-The new C follows the tip of the branch of the compartment, or the shared root before the first C. It
-keeps each other path of the tip as it is, such as the working files of the compartment and the other
-captures. A file of an earlier capture of NAME that PATH no longer holds keeps its last version. A
-file whose bytes and mode equal its version in the tip stores nothing. When nothing changed, capture
-records no C and exits 1. As in a commit, the old version of a changed file becomes a delta of the new
-one, so a transcript that grows stores a small delta.
+In a working copy with no Git, the new C names the head of the working copy. It follows the notes of
+the head, as a commit of notes does. The head must be the open leaf of its branch. Otherwise capture
+exits 1 and names `gos v branch new NAME current` and `gos v update NAME`. As a commit does, capture
+first writes a pin C for each child of the head on another branch that no C names yet. Over a Git
+worktree, the new C follows the tip of the one branch of the compartment.
+
+In both cases, this page calls the tip the C that the new C follows, or the shared root before the
+first C. The new C keeps each other path of the tip as it is, such as the working files of the
+compartment and the other captures. It leaves out a path that `gos v purge` removed.
+
+A file of an earlier capture of NAME that PATH no longer holds keeps its last version. A file whose
+bytes and mode equal its version in the tip stores nothing. When nothing changed, capture records no
+C and exits 1. As in a commit, the old version of a changed file becomes a delta of the new one, so a
+transcript that grows stores a small delta.
 
 `--compartment NAME` names a compartment of `gos v compartment new` or `gos i init`. It may be left
 out when the repository has exactly one such compartment. `main`, `issues` and a Git source take no
@@ -3934,9 +4035,11 @@ Pending edits of the working files stay pending. `undo` never takes a capture ba
 
 No command shows a captured path as a working file. `status`, `diff` with the working files, `open`,
 `update`, `checkout`, `revert`, `undo` and `redo` leave it out, and never call it missing. A commit
-keeps each captured path of the C that it follows.
+keeps each captured path of the C that it follows, except a path that `gos v purge` removed, which
+the new C leaves out. The older C still names the purged path, so `capture export -r` of that C
+refuses and names it.
 
-Only a private check-in C on the branch of a compartment may hold a captured path. A stock `fossil
+Only a private check-in C on a branch of a compartment may hold a captured path. A stock `fossil
 commit` of a path below `.gossil/capture/`, for example on `trunk`, makes the SQLite file invalid.
 `verify` then exits 74 with `invalid tracking path`, and each write command refuses the SQLite file
 too. Both messages name the new artifacts, and tell you to restore a backup.
@@ -3958,7 +4061,7 @@ gos v capture export [-r VERSION] --as NAME --to DIR [--compartment NAME] [--rep
 ```
 
 `capture list` prints one line for each capture at the tip of each compartment, or of the compartment
-that `--compartment` names. The line gives NAME, the compartment, the count of files, the count that
+that `--compartment` names. In a working copy with no Git, the tip is the notes of the head. The line gives NAME, the compartment, the count of files, the count that
 `gos v purge` removed when there are any, and the full hash of the tip:
 
 ```text
@@ -3972,7 +4075,7 @@ is a new folder. It then prints `EXPORTED REL` for each file, in path order. Las
 with the count, the compartment, the hash of the C and DIR with its folders resolved. DIR is relative
 to the current folder.
 
-- With no `-r`, and with `-r tip`, export reads the tip of the branch of the compartment. `-r current`
+- With no `-r`, and with `-r tip`, export reads the tip of the compartment, as for `capture list`. `-r current`
   reads the C that the working copy shows, which is older when the working copy is behind. A hash or a
   unique hash prefix reads that C.
 - `--compartment` may be left out when exactly one compartment holds NAME at that version. A hash of
@@ -4045,8 +4148,10 @@ Export refuses each of these with exit 1, before it makes or writes anything:
   letter case. Also a DIR at the path of the SQLite file or of a sidecar of it, such as
   `REPO-journal`, in any letter case.
 
-`gos v update` and `gos v checkout` of the hash of a C refuse it, and name `gos v update --compartment
-NAME` for its working files and `gos v capture export` for its captured files.
+`gos v update` and `gos v checkout` of the hash of a C refuse it. In a working copy with no Git, the
+refusal names `gos v cat -r` and `gos v revert -r` for its working files, and `gos v capture export -r`
+for its captured files. Over a Git worktree, it names `gos v update --compartment NAME` and
+`gos v capture export`.
 
 ### Refusals of a capture
 
@@ -4721,15 +4826,17 @@ Each one left out comes from the locator of the current folder.
 
 Repository text is bounded to 4096 UTF-8 bytes and checkout text to 1024 bytes.
 Empty values, NUL, invalid UTF-8, duplicate or unknown options, positional
-arguments and `--name=value` forms other than `--compartment=NAME` fail. The one filter is `--compartment NAME`. There are no
-revision selectors or `--json` options. By default the output is newline-delimited JSON (NDJSON), with
+arguments and `--name=value` forms other than `--compartment=NAME` fail. The one filter is `--compartment NAME`.
+In a working copy with no Git, `-r VERSION` goes with `--compartment NAME`, and the timeline exits 69
+when `-r` comes without it. There are no other revision selectors and no `--json` option. By default the output is newline-delimited JSON (NDJSON), with
 one object per line, for a program to read.
 
 `--format text` prints the same page for a person, in the form of
 `fossil timeline`. A line `=== YYYY-MM-DD ===` starts each day, and each check-in
 gives its time, the first 10 letters of its hash, `*PRIVATE*` for a private
 check-in, its comment, its user and its tags. A check-in of a compartment adds
-` compartment: NAME` after its tags. Here both check-ins are of the code:
+` compartment: NAME code: HASH` after its tags. HASH is the first 10 letters of the check-in of the code
+that it names. Here both check-ins are of the code:
 
 ```text
 === 2026-12-01 ===
@@ -4769,13 +4876,14 @@ They emit identical bytes for the same admitted history and options. Standalone
 storage. Help combined with selectors fails.
 
 Each compact JSON object has the keys `hash`, `date`, `actor`, `comment`,
-`private`, `branch`, `tags` and `compartment`, in exactly that order. The first four values are
+`private`, `branch`, `tags` and `compartment`, in exactly that order. A C adds the key `code` last. The first four values are
 strings, and `private` is a boolean. `branch` is the branch of the check-in, from
 the `branch` tag of Fossil, or `null` when it has none.
 
 `tags` is an array of the branch and tag names of the check-in, the `sym-` tags
 of Fossil, sorted by their bytes. `compartment` is `main` for a check-in of the code, and the name
-of the compartment for a C. `--compartment NAME` lists one part, as the section
+of the compartment for a C. `code` is the full hash of the check-in of the code that the C names. Over
+a Git worktree, it is the Git commit. `--compartment NAME` lists one part, as the section
 [Read the code and the compartments](#read-the-code-and-the-compartments) says. `fossil timeline -F '%b %t'` prints the same
 branch and names, and `just branch-oracle` compares them.
 
@@ -5031,6 +5139,15 @@ compartment is a part of its own, and its check-ins are on its private branch
 - `--branch NAME` takes the private commits of one branch of the code. It refuses the branch of a
   compartment, `gossil-compartment/ID`, and names `--compartment`.
 
+In a working copy with no Git, the check-ins of a compartment are on the branches
+`gossil-compartment/ID/BRANCH`, one for each branch of the code. This build cannot purge a path from
+them. A purge that takes such a compartment, with no option or with `--compartment NAME`, exits with 69
+before any effect when one of its check-ins holds the path, and removes nothing. Its message starts with
+`purge files refuses:` and names the check-in that holds the path. `--branch NAME` and
+`--compartment main` purge the versions of the code there, and keep each check-in of the compartment.
+The rules of this page for a compartment hold for the check-ins written over a Git worktree, on the one
+branch `gossil-compartment/ID`.
+
 A purge of the code refuses a path that a public commit names, because the bytes are public. A purge
 of a compartment alone does not check the public commits of the code by path. It still refuses each
 version whose bytes a public artifact holds, so it removes only bytes that no public commit has.
@@ -5078,9 +5195,10 @@ has no undo. Only a backup brings the bytes back.
 `gos v cat` of the path at a commit that the purge kept prints `PATH: purged on DATE` on stderr, and
 exits with 1. `gos v diff` of two such commits does the same. Each other path of the commit reads as
 before. `gos v update` and `gos v checkout` to such a commit refuse before any write, and name the path
-and the date of the purge. So do `update --compartment NAME HASH` and `checkout --compartment NAME HASH`
-to such a check-in of a compartment. `gos v open` of a new working copy and a plain `gos v update`
-show each compartment at the tip of its branch, which no longer holds the path.
+and the date of the purge. Over a Git worktree, so do `update --compartment NAME HASH` and
+`checkout --compartment NAME HASH` to such a check-in of a compartment. There `gos v open` of a new
+working copy and a plain `gos v update` show each compartment at the tip of its one branch, which no
+longer holds the path.
 
 A commit of the same bytes is refused. The message names the path and the date of the purge, and asks
 to change the working file or remove it. A stock pull from a copy made before the purge does not bring
@@ -5246,9 +5364,10 @@ clone. None of them holds the bytes, the path or a check-in of the compartment.
 ### Exit statuses of purge
 
 A purge, a dry run, `purge list` and a finished wipe exit with 0. A plan without `--yes` or
-`--dry-run`, a refusal, a usage error and a wipe that a reader blocked exit with 1. A repository at
-an older Gossil catalog, or one that lost its Gossil tables, exits with 78. After a lock that stays
-held for 15 seconds, the command runs once more, as the section
+`--dry-run`, a refusal, a usage error and a wipe that a reader blocked exit with 1. A repository at an
+older Gossil catalog, or one that lost its Gossil tables, exits with 78. A purge that takes a path from
+a compartment that follows the branches of the code exits with 69. After a lock that stays held for
+15 seconds, the command runs once more, as the section
 [exit status and errors](#exit-status-and-errors) says.
 
 ## Back up and restore a repository

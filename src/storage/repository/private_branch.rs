@@ -1160,6 +1160,7 @@ impl LocalOwnerRepository {
                     date,
                     branch: request.name,
                     tags: &[],
+                    code: None,
                 },
                 files: &start.first.files,
                 parents: Parents {
@@ -1307,6 +1308,7 @@ impl LocalOwnerRepository {
                     date,
                     branch: request.name,
                     tags: &[],
+                    code: None,
                 },
                 files: &start.parent.files,
                 parents: Parents {

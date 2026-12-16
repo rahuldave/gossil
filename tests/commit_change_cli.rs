@@ -503,8 +503,9 @@ fn a_commit_on_a_private_branch_names_its_private_check_in() {
 }
 
 /// A version name `point:PREFIX` of a point that names one check-in of the code reads that
-/// code in `cat` and `diff`, and moves the code in `update` and `checkout`, with no option
-/// and with `--compartment main` (the fix of the read of a code member).
+/// code in `cat` and `diff`, with no option and with `--compartment main`, and moves the
+/// code in `update` and `checkout` (the fix of the read of a code member). A point that
+/// also names a C moves each part. In Gossil alone `checkout --compartment main` exits 69.
 #[test]
 fn point_prefix_reads_the_code_of_a_commit_point() {
     let f = Fixture::new(true);
@@ -526,21 +527,30 @@ fn point_prefix_reads_the_code_of_a_commit_point() {
     assert_eq!(f.read("a.txt"), "one\n");
     f.gos(&["v", "update"]);
     assert_eq!(f.read("a.txt"), "two\n");
-    f.gos(&["v", "checkout", "--compartment", "main", &first]);
+    f.gos(&["v", "checkout", &first]);
     assert_eq!(f.read("a.txt"), "one\n");
     f.gos(&["v", "update"]);
+    // In Gossil alone a move of one part is gone, `main` included.
+    let (code, error) = f.refused(&["v", "checkout", "--compartment", "main", &first]);
+    assert_eq!(code, Some(69), "{error}");
+    assert!(
+        error.contains("gos v cat -r VERSION") && error.contains("gos v revert -r VERSION"),
+        "{error}"
+    );
     assert_eq!(f.read("a.txt"), "two\n");
-    // A point of the code and a compartment names two check-ins, so a move needs the option.
+    assert_eq!(f.read("a.txt"), "two\n");
+    // A point of the code and a compartment moves the code to its code member, and the
+    // compartment to the C paired with that member, which is the member C of the point.
     f.write(".agent/notes.md", "n\n");
     f.write("a.txt", "three\n");
     f.gos(&["v", "add", "--path", ".agent/notes.md"]);
     let both = address(&f.gos(&["v", "commit", "-m", "three"]));
-    let (code, error) = f.refused(&["v", "update", &both]);
-    assert_eq!(code, Some(1), "{error}");
-    assert!(
-        error.contains("a check-in of the code and of each of agent; give --compartment NAME"),
-        "{error}"
-    );
+    f.gos(&["v", "update", &first]);
+    assert_eq!(f.read("a.txt"), "one\n");
+    assert!(!f.root.join(".agent/notes.md").exists());
+    f.gos(&["v", "update", &both]);
+    assert_eq!(f.read("a.txt"), "three\n");
+    assert_eq!(f.read(".agent/notes.md"), "n\n");
     let output = f.gos(&[
         "v",
         "cat",

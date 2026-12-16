@@ -64,6 +64,74 @@ pub(super) struct BranchStart<'a> {
     pub(super) cancel: Option<&'a str>,
 }
 
+/// The kind of the code card of a check-in C (CBR-02 of the compartment branches amendment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CardKind {
+    /// `T +gossil-code * HASH`, in Gossil alone: HASH is the full hash of a code check-in.
+    Code,
+    /// `T +gossil-git * OID`, over a Git worktree: OID is the Git commit of `HEAD` at the
+    /// write. It records the commit and decides no pairing.
+    Git,
+}
+
+impl CardKind {
+    /// Give the tag name of the card.
+    /// # Returns
+    /// `gossil-code` or `gossil-git`.
+    pub(super) fn tag(self) -> &'static str {
+        match self {
+            Self::Code => "gossil-code",
+            Self::Git => "gossil-git",
+        }
+    }
+
+    /// Give the value of the column `kind` of `g_code_card`.
+    /// # Returns
+    /// `code` or `git`.
+    pub(super) fn column(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Git => "git",
+        }
+    }
+
+    /// Read the kind from a tag name.
+    /// # Arguments
+    /// * `tag` - A tag name without its prefix character.
+    /// # Returns
+    /// The kind, or `None` for another tag.
+    pub(super) fn of_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "gossil-code" => Some(Self::Code),
+            "gossil-git" => Some(Self::Git),
+            _ => None,
+        }
+    }
+
+    /// Read the kind from the column `kind` of `g_code_card`.
+    /// # Arguments
+    /// * `column` - The value of the column.
+    /// # Returns
+    /// The kind, or `None` for another value.
+    pub(super) fn of_column(column: &str) -> Option<Self> {
+        match column {
+            "code" => Some(Self::Code),
+            "git" => Some(Self::Git),
+            _ => None,
+        }
+    }
+}
+
+/// The code card of a check-in C: its kind and the hash or Git commit that it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CodeCard<'a> {
+    /// The kind of the card.
+    pub(super) kind: CardKind,
+    /// The full hash of the code check-in, or the full ID of the Git commit, in
+    /// lowercase hex of 40 or 64 digits.
+    pub(super) value: &'a str,
+}
+
 /// Describe one file in the complete tree; its opaque payload may be binary or empty.
 #[derive(Clone, Copy)]
 pub(super) struct ManifestFile<'a> {
@@ -93,6 +161,10 @@ pub(super) struct PrivateManifestSpec<'a> {
     /// The name of each tag of `commit --tag`, each written as the card
     /// `T +sym-NAME *`, sorted by bytes with no name twice.
     pub(super) tags: &'a [String],
+    /// The code card of a check-in C, written as `T +gossil-code * HASH` or
+    /// `T +gossil-git * OID` after `+closed` and before the tags, or `None` for a
+    /// check-in of the code.
+    pub(super) code: Option<CodeCard<'a>>,
 }
 
 /// Check canonical native output names without authenticating their content.
@@ -222,10 +294,16 @@ fn measure<'a, 'f>(
     let named = start.is_some();
     match spec.parents {
         // The name of a private branch is a token of 1 to 255 bytes, and never starts
-        // with the reserved prefix `gossil-private/`.
+        // with the reserved prefix `gossil-private/`. A compartment branch
+        // `gossil-compartment/<ID>/<CODEBRANCH>` adds 52 bytes to a code branch name of
+        // up to 255 bytes (CBR-01).
         PrivateParents::Branch { .. } => {
+            let most = match super::compartment_branch::compartment_id(spec.branch) {
+                Some(_) => 255 + super::compartment_branch::PREFIX.len() + 33,
+                None => 255,
+            };
             if spec.branch.is_empty()
-                || spec.branch.len() > 255
+                || spec.branch.len() > most
                 || spec.branch.starts_with("gossil-private/")
             {
                 return Err(StorageError::state("unsupported private branch"));
@@ -268,6 +346,14 @@ fn measure<'a, 'f>(
     }
     if close {
         add(&mut total, b"T +closed *\n".len())?;
+    }
+    if let Some(card) = spec.code {
+        if !canonical_name(card.value) {
+            return Err(StorageError::state(format!("invalid {what} code card")));
+        }
+        add(&mut total, b"T + * \n".len())?;
+        add(&mut total, card.kind.tag().len())?;
+        add(&mut total, card.value.len())?;
     }
     let cancel = start.and_then(|start| start.cancel);
     if cancel.is_some() {
@@ -433,8 +519,8 @@ pub(super) fn build_private_manifest(
     out.extend_from_slice(b"P ");
     out.extend_from_slice(primary.hash.as_bytes());
     // The T cards come in the order of `fossil commit --branch --close --tag`, which
-    // is also their sorted order: `*branch`, `*sym-NAME`, `+closed`, each `+sym-TAG`,
-    // then the cancel.
+    // is also their sorted order: `*branch`, `*sym-NAME`, `+closed`, the code card
+    // `+gossil-code` or `+gossil-git`, each `+sym-TAG`, then the cancel.
     let (named, close, cancel) = match spec.parents {
         PrivateParents::Shared { start, close, .. }
         | PrivateParents::Branch { start, close, .. } => {
@@ -450,6 +536,12 @@ pub(super) fn build_private_manifest(
     }
     if close {
         out.extend_from_slice(b"\nT +closed *");
+    }
+    if let Some(card) = spec.code {
+        out.extend_from_slice(b"\nT +");
+        out.extend_from_slice(card.kind.tag().as_bytes());
+        out.extend_from_slice(b" * ");
+        out.extend_from_slice(card.value.as_bytes());
     }
     for tag in spec.tags {
         out.extend_from_slice(b"\nT +sym-");
@@ -537,6 +629,7 @@ mod tests {
             date: NEW,
             branch: BRANCH,
             tags: &[],
+            code: None,
         }
     }
 
@@ -649,6 +742,48 @@ mod tests {
                 "invalid branch manifest tag order"
             );
         }
+    }
+
+    #[test]
+    /// The code card of a C follows `+closed` and comes before the tags and the cancel, as
+    /// Fossil sorts T cards, and the build refuses a value that is no full lowercase hash.
+    /// # Panics
+    /// Panics if the card is missing, out of order, or the build accepts a bad value.
+    fn the_code_card_comes_in_the_sorted_order() {
+        let files = files();
+        let tags = ["alpha".to_owned()];
+        let hash = "a".repeat(64);
+        for kind in [CardKind::Code, CardKind::Git] {
+            let mut spec = spec(&files);
+            spec.tags = &tags;
+            spec.code = Some(CodeCard { kind, value: &hash });
+            let built = build_private_manifest(&spec, &mut budget(10000), 10000).unwrap();
+            let text = String::from_utf8(built).unwrap();
+            assert!(
+                text.contains(&format!(
+                    "T *sym-feature *\nT +{} * {hash}\nT +sym-alpha *\nT -sym-trunk *\n",
+                    kind.tag()
+                )),
+                "{text}"
+            );
+            assert_eq!(CardKind::of_tag(kind.tag()), Some(kind));
+            assert_eq!(CardKind::of_column(kind.column()), Some(kind));
+        }
+        for bad in ["A".repeat(40), "a".repeat(41), "g".repeat(40)] {
+            let mut spec = spec(&files);
+            spec.code = Some(CodeCard {
+                kind: CardKind::Code,
+                value: &bad,
+            });
+            assert_eq!(
+                build_private_manifest(&spec, &mut budget(10000), 10000)
+                    .unwrap_err()
+                    .operation,
+                "invalid branch manifest code card"
+            );
+        }
+        assert_eq!(CardKind::of_tag("sym-x"), None);
+        assert_eq!(CardKind::of_column("other"), None);
     }
 
     #[test]

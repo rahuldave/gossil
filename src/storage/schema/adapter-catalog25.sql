@@ -12,6 +12,9 @@
 -- other change. Gossil 0.63.0 takes the agentic paths from the compartments, and 0.62.0
 -- took them from the config row gossil-agentic-glob, so each refuses the SQLite file of
 -- the other by its marker.
+-- Catalog 25: catalog 24 with g_code_card, the derived table of the code card of each check-in C of
+-- a native compartment (CBR-02 of the compartment branches amendment), and its index, which finds
+-- the newest C that names a code check-in. The full proof replays the table from the cards.
 -- Catalog 14: catalog 13 with the Gest field gossil_paths of a source-registry entry, the
 -- ordered path patterns of a native compartment (point t of the compartment addressing
 -- amendment), as a column of ticket and ticketchng.
@@ -40,7 +43,7 @@ PRAGMA foreign_keys=ON;
 CREATE TABLE g_storage(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  repository_id TEXT NOT NULL UNIQUE,
- storage_version INTEGER NOT NULL CHECK(storage_version=24),
+ storage_version INTEGER NOT NULL CHECK(storage_version=25),
  projection_version TEXT NOT NULL CHECK(projection_version='gest-ticket-v1'),
  policy_complete INTEGER NOT NULL CHECK(policy_complete IN(0,1)),
  checkout_count INTEGER NOT NULL CHECK(typeof(checkout_count)='integer' AND checkout_count>=0),
@@ -74,6 +77,17 @@ CREATE TABLE g_control_card(
  uuid TEXT NOT NULL CHECK(typeof(uuid)='text'),
  cards BLOB NOT NULL CHECK(typeof(cards)='blob')
 );
+-- The code card of each check-in C of a native compartment: its RID, the registry ID of its
+-- compartment, the kind of its card, `code` for `T +gossil-code * HASH` and `git` for
+-- `T +gossil-git * OID`, and the hash or the Git commit that the card names. Each write of a C
+-- writes its row, and the full proof replays the table from the cards. Local derived.
+CREATE TABLE g_code_card(
+ rid INTEGER PRIMARY KEY CHECK(typeof(rid)='integer' AND rid>0),
+ compartment_id TEXT NOT NULL CHECK(typeof(compartment_id)='text' AND length(compartment_id)=32 AND compartment_id NOT GLOB '*[^k-z]*'),
+ kind TEXT NOT NULL CHECK(kind IN('code','git')),
+ code TEXT NOT NULL CHECK(typeof(code)='text' AND length(code) IN(40,64) AND code NOT GLOB '*[^0-9a-f]*')
+);
+CREATE INDEX g_code_card_code ON g_code_card(compartment_id,kind,code,rid);
 -- Each receive record that Gossil wrote, with the time of its rcvfrom row. Stock Fossil
 -- writes each receive record under a new rcvid, so no row of stock Fossil stands in for
 -- one.

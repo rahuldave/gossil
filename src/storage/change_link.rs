@@ -170,7 +170,7 @@ impl WriteTransaction<'_> {
         let branch = self.checkin_branch(rid, width, work).await?;
         let owner = match branch
             .as_deref()
-            .and_then(|branch| branch.strip_prefix(super::compartment_branch::PREFIX))
+            .and_then(super::compartment_branch::compartment_id)
         {
             Some(id) => id.to_owned(),
             None => principal.repository.clone(),

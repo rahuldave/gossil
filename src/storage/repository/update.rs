@@ -142,6 +142,9 @@ pub struct UpdateOutcome {
     /// its registry ID. A plain `update` and the first update of `open` take in each one
     /// whose branch is ahead of the working copy.
     pub taken: Vec<super::take_in::TakenIn>,
+    /// Each note of the move, such as a point whose C differs from the paired C of its
+    /// code member, one line each.
+    pub notes: Vec<String>,
     /// The checkout after the command.
     pub view: CheckoutView,
 }
@@ -725,10 +728,13 @@ impl LocalOwnerRepository {
     /// The plan and the checkout after the move.
     /// # Errors
     /// Refuses an unfinished earlier update, a changed checkout, an unknown version,
-    /// an edit, an untracked entry in the way and a reserved path. A symlink in the
-    /// target gives an unsupported refusal, for which the CLI exits 69. A path that
-    /// holds bytes of neither state during the writes stops the update, and so do
-    /// failed system calls and SQL.
+    /// an edit, an untracked entry in the way and a reserved path. In Gossil alone
+    /// it also refuses a pending addition of a compartment that the move leaves at
+    /// no check-in, because the version has no paired C or because its code holds a
+    /// working file of the compartment. A symlink in the target gives an
+    /// unsupported refusal, for which the CLI exits 69. A path that holds bytes of
+    /// neither state during the writes stops the update, and so do failed system
+    /// calls and SQL.
     pub async fn update_checkout(
         &mut self,
         checkout: &str,
@@ -764,9 +770,33 @@ impl LocalOwnerRepository {
             // `--compartment` limits the move to one part (D1 of the compartment
             // addressing amendment). A compartment moves alone, and the code stays.
             let scope = tx.read_scope(command, request.compartment, &mut work).await?;
-            // `point:PREFIX` names the C of one compartment, which the move takes as
+            // In Gossil alone a move takes the code and each compartment to the paired C of
+            // the version, so a move of one part alone is gone (CBR-06).
+            let targets = tx.checkout_targets(checkout, &mut work).await?;
+            let alone = targets == super::compartment_branch::Targets::Alone;
+            if alone && request.compartment.is_some() {
+                return Err(StorageError::unsupported(format!(
+                    "{command} --compartment is gone in Gossil alone: a move of one part would leave the other parts off the notes of their version. To look at the notes of a version, run gos v cat -r VERSION --compartment NAME --path PATH or gos v diff -r VERSION --compartment NAME. To bring them onto the current path, run gos v revert -r VERSION --compartment NAME, which undo takes back; nothing was changed"
+                )));
+            }
+            // In Gossil alone `point:PREFIX` moves the code to the code member of the point,
+            // and each compartment to the paired C of that member.
+            let mut point_members: Option<(String, Vec<(String, String)>)> = None;
+            // Elsewhere it names the C of one compartment, which the move takes as
             // `--compartment NAME HASH` does.
             let (scope, member) = match request.version.and_then(|name| name.strip_prefix(version_name::POINT)) {
+                Some(prefix) if alone => {
+                    let point = tx.point_version(&version_name::point_prefix(prefix)?, &mut work).await?;
+                    let [hash] = point.code.as_slice() else {
+                        return Err(StorageError::state(format!(
+                            "{command} {}: the point names no one check-in of the code, so {command} has no version of the code to move to. To look at its notes, run gos v cat -r {} --compartment NAME --path PATH; to bring them onto the current path, run gos v revert -r {} --compartment NAME; nothing was changed",
+                            point.address, point.address, point.address
+                        )));
+                    };
+                    let members = point.checkins.iter().map(|member| (member.compartment.clone(), member.hash.clone())).collect();
+                    point_members = Some((point.address.clone(), members));
+                    (scope, Some(hash.clone()))
+                }
                 Some(prefix) => {
                     let point = tx.point_version(&version_name::point_prefix(prefix)?, &mut work).await?;
                     // The admission of a write refuses a check-in whose bytes the SQLite
@@ -852,30 +882,109 @@ impl LocalOwnerRepository {
             // compartment as it is, so an edit of one does not stop it. A version that
             // holds the path of such a working file is refused.
             let owned = tx.owned_paths(checkout, tracking, &mut work).await?;
-            if let Some(file) = target.files.iter().find(|file| owned.contains(&file.path)) {
+            // In Gossil alone a move of the whole working copy to a version whose code
+            // holds such a path, as a pulled stock check-in may, takes the path as code.
+            // Its compartment moves to no C and stays there, held back, until the user
+            // ends the state (CBR-06, CBR-T26).
+            let converts = alone && part.is_none();
+            let owners = if converts {
+                tx.owner_of_paths(checkout, &mut work).await?
+            } else {
+                BTreeMap::new()
+            };
+            let mut converted: BTreeMap<String, String> = BTreeMap::new();
+            for file in target.files.iter().filter(|file| owned.contains(&file.path)) {
+                let Some(id) = owners.get(&file.path) else {
+                    return Err(StorageError::state(format!(
+                        "the version {} holds {:?}, which this working copy tracks for a compartment; nothing was changed. Run gos v rm --path {:?} and commit, which keeps the working file, then move the working file aside",
+                        target.hash, file.path, file.path
+                    )));
+                };
+                converted.insert(file.path.clone(), id.clone());
+            }
+            // The other working files of such a compartment leave the working copy with
+            // its C. One below or above a path of the version cannot, in one move.
+            let target_code: BTreeSet<String> =
+                target.files.iter().map(|file| file.path.clone()).collect();
+            if let Some((path, clash)) = owners.iter().find_map(|(path, id)| {
+                converted.values().any(|held| held == id).then_some(())?;
+                let clash = super::take_in::code_clash(path, &target_code)?;
+                (clash != *path).then_some((path, clash))
+            }) {
                 return Err(StorageError::state(format!(
-                    "the version {} holds {:?}, which this working copy tracks for a compartment; nothing was changed. Run gos v rm --path {:?} first, which keeps the working file",
-                    target.hash, file.path, file.path
+                    "the version {} holds {clash:?}, and this working copy tracks {path:?} for a compartment; nothing was changed. Run gos v rm --path {path:?} and commit, which keeps the working file, then move the working file aside",
+                    target.hash
                 )));
             }
             let (owned_states, states): (Vec<TrackedChange>, Vec<TrackedChange>) =
-                states.into_iter().partition(|change| owned.contains(&change.path));
+                states.into_iter().partition(|change| {
+                    owned.contains(&change.path) && !converted.contains_key(&change.path)
+                });
             // Without a version, update brings each compartment to the tip of its branch,
             // and so does the first update of open (D1 of the compartment addressing
             // amendment). Checkout and a version of the code move the code only, also in
             // open, since an older version of the code may lack a path that a compartment
             // holds and a later version records as code. `--compartment main` moves the
             // code only too.
-            let moves = (matches!(request.kind, MaterializeKind::Open | MaterializeKind::Update)
-                && name.is_none()
-                && scope == ReadScope::Every)
+            // In Gossil alone every move takes each compartment to the paired C of the
+            // version (CBR-06).
+            let moves = alone
+                || (matches!(request.kind, MaterializeKind::Open | MaterializeKind::Update)
+                    && name.is_none()
+                    && scope == ReadScope::Every)
                 || part.is_some();
             let mut shown = if moves {
-                tx.validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
+                tx.compartment_rows(&self.principal, checkout, if alone { super::compartment_branch::Targets::None } else { targets }, limits, &mut work, &mut parse)
                     .await?
             } else {
                 Vec::new()
             };
+            if moves {
+                super::compartment_branch::refuse_git_change(&shown, targets)?;
+            }
+            // The paired C of the version for each compartment, in Gossil alone.
+            if alone {
+                for compartment in &mut shown {
+                    compartment.tip = tx
+                        .paired_c(&compartment.id, (target.rid, &target.hash), i64::MAX, &mut work)
+                        .await?
+                        .map(|(_, hash)| hash);
+                }
+            }
+            // A compartment that holds a path of the code of the version moves to no C,
+            // and the path stays as a working file of the code. Each later move holds it
+            // there while the code tracks the path.
+            let mut notes = Vec::new();
+            let mut from_files = current.files.clone();
+            for compartment in &mut shown {
+                let paths: Vec<&String> = converted
+                    .iter()
+                    .filter(|(_, id)| **id == compartment.id)
+                    .map(|(path, _)| path)
+                    .collect();
+                let Some(first) = paths.first() else { continue };
+                compartment.tip = None;
+                if let Some(commit) = &compartment.shown {
+                    from_files.extend(commit.files.iter().filter(|file| paths.contains(&&file.path)).cloned());
+                }
+                notes.push(format!(
+                    "the version holds {first:?} as code, so this working copy now tracks it as code, and the compartment {} stays at no check-in. To end this, run gos v rm --path {first:?} and commit, then delete or move the working file before gos v update takes the notes in; or move to a version whose code lacks it and run gos v update once more",
+                    compartment.name
+                ));
+            }
+            from_files.sort_by(|a, b| a.path.cmp(&b.path));
+            // A point whose C differs from the paired C of its code member says so.
+            if let Some((address, members)) = &point_members {
+                for compartment in &shown {
+                    let member = members.iter().find(|(id, _)| *id == compartment.id).map(|(_, hash)| hash);
+                    if let Some(member) = member && compartment.tip.as_ref() != Some(member) {
+                        notes.push(format!(
+                            "the point {address} names the check-in {member} of the compartment {}, and its code member has other notes, which the working copy now shows. To look at the notes of the point, run gos v cat -r {address} --compartment {} --path PATH; to bring them onto the current path, run gos v revert -r {address} --compartment {}",
+                            compartment.name, compartment.name, compartment.name
+                        ));
+                    }
+                }
+            }
             let behind = match &part {
                 None => {
                     tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse)
@@ -908,7 +1017,7 @@ impl LocalOwnerRepository {
             let plan = if part.is_some() {
                 Plan { changes: Vec::new(), steps: Vec::new(), hints: Hints::new() }
             } else {
-                build_plan(&pass, &current.files, &target.files, &states, tracking, &unsaved)?
+                build_plan(&pass, &from_files, &target.files, &states, tracking, &unsaved)?
             };
             // The paths of the code before and after the move, which no compartment may
             // write.
@@ -927,9 +1036,48 @@ impl LocalOwnerRepository {
                 takes.push(if part.is_some() {
                     let refusal = |edits: &[String]| format!("{command} --compartment {} refuses: {}", compartment.name, unsaved(edits));
                     super::take_in::plan_move(&pass, compartment, tip, (&owned_states, &code), command, tracking, &refusal)?
+                } else if alone {
+                    // An unsaved edit of a working file of a compartment follows the rule of
+                    // an edit of the code: the move refuses an edit that it changes.
+                    let refusal = |edits: &[String]| unsaved(edits);
+                    super::take_in::plan_move(&pass, compartment, tip, (&owned_states, &code), command, tracking, &refusal)?
                 } else {
                     super::take_in::plan_take_in(&pass, compartment, tip, &owned_states, &code, command, tracking)?
                 });
+            }
+            // A compartment that the move leaves at no C, because the version has no paired
+            // C or because its code holds a working file of the compartment, has no C to
+            // keep a pending add on. The move refuses each such add by name, before any
+            // write, as it refuses an add of the code.
+            if converts {
+                let no_c: BTreeSet<&String> = takes
+                    .iter()
+                    .filter(|take| take.tip.hash.is_empty())
+                    .map(|take| &take.id)
+                    .chain(converted.values())
+                    .collect();
+                let adds: Vec<String> = owned_states
+                    .iter()
+                    .filter(|change| owners.get(&change.path).is_some_and(|id| no_c.contains(id)))
+                    .filter(|change| {
+                        change.state == TrackedState::Added
+                            || (change.state == TrackedState::Missing
+                                && !shown.iter().any(|compartment| {
+                                    compartment.shown.as_ref().is_some_and(|commit| {
+                                        commit.files.iter().any(|file| file.path == change.path)
+                                    })
+                                }))
+                    })
+                    .map(|change| format!("  ADDED    {}", change.path))
+                    .collect();
+                if !adds.is_empty() {
+                    return Err(StorageError::state(unsaved(&adds)));
+                }
+            }
+            // The code writes a path that the move takes from a compartment.
+            for take in &mut takes {
+                take.steps.retain(|step| !converted.contains_key(&step.path));
+                take.changes.retain(|change| !converted.contains_key(&change.path));
             }
             let take_steps = takes.iter().flat_map(|take| take.steps.iter());
             // When the repository is inside the checkout, a file that the move writes
@@ -975,6 +1123,7 @@ impl LocalOwnerRepository {
                     wrote: false,
                     undo: UndoNote::None,
                     taken,
+                    notes: notes.clone(),
                     view: before,
                 }));
             }
@@ -1052,6 +1201,7 @@ impl LocalOwnerRepository {
                     wrote: true,
                     undo,
                     taken,
+                    notes: notes.clone(),
                     view: before,
                 },
                 hints,
@@ -1538,7 +1688,7 @@ impl Line {
                     // A hash of a check-in C of a compartment names its two readers.
                     None => match super::compartment_read::c_named(tx, name, width, work).await? {
                         Some(hash) => Err(StorageError::state(format!(
-                            "{name:?} names the check-in C {hash} of a compartment, and no version of the code; gos v update --compartment NAME {name} writes its working files, and gos v capture export -r {name} --as NAME --to DIR writes its captured files"
+                            "{name:?} names the check-in C {hash} of a compartment, and no version of the code. To look at its notes, run gos v cat -r {name} --compartment NAME --path PATH; to bring them onto the current path, run gos v revert -r {name} --compartment NAME in a working copy with no Git, or gos v update --compartment NAME {name} over a Git worktree; gos v capture export -r {name} --as NAME --to DIR writes its captured files"
                         ))),
                         None => Err(StorageError::state(error)),
                     },

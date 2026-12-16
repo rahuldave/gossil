@@ -755,11 +755,11 @@ $ gos v compartment show agent --paths
 .agent/*
 ```
 
-Add tracks a working file that a pattern matches for its compartment, and `gos v commit` records it in a
-private check-in on the branch of the compartment. The name of that branch is `gossil-compartment/`
-followed by the ID of the compartment.
-The code stays on `trunk`, and a commit of the log alone leaves the working copy at its check-in of
-`trunk`:
+Add tracks a working file that a pattern matches for its compartment. `gos v commit` records it in a
+private check-in of the compartment. That check-in names the check-in of the code that it belongs to. It
+goes on a private branch named `gossil-compartment/`, the ID of the compartment, a slash and the branch of
+the code, here `trunk`. The check-ins of a compartment are the notes of the agent. The code stays on
+`trunk`, and a commit of the log alone leaves the working copy at its check-in of `trunk`:
 
 ```text
 $ mkdir .agents
@@ -777,7 +777,8 @@ User: me (from USER)
 
 `gos v status` lists the code first, then the working files of each compartment under a heading that
 names the check-in of the compartment. `gos v log --compartment agent` lists the check-ins of that
-compartment only, and `--compartment main` would list those of the code:
+compartment that belong to the code of the working copy, and `--compartment main` would list those of the
+code. `code:` names the check-in of the code of each one:
 
 ```text
 $ gos v status
@@ -789,15 +790,15 @@ Compartment agent at check-in 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e
 R	".agents/session.log"
 $ gos v log --compartment agent --format text
 === 2026-12-01 ===
-09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk compartment: agent)
+09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk/trunk compartment: agent code: 5112e4b075)
 ```
 
 `gos v diff` and `gos v cat` read the compartments too. The
 [command reference](cli.md#read-the-code-and-the-compartments) gives the rules.
 
-`revert`, `undo`, `redo`, `commit`, `update` and `checkout` take `--compartment NAME` too, and then act on one
-part. Here revert drops the line of text that `printf` added to the log, undo brings it back, and the
-commit records the log alone. The code keeps any edit that it has:
+`revert`, `undo`, `redo` and `commit` take `--compartment NAME` too, and then act on one part. Here
+revert drops the line of text that `printf` added to the log, undo brings it back, and the commit records
+the log alone. The code keeps any edit that it has:
 
 ```text
 $ printf 'Ran hello.py\n' >> .agents/session.log
@@ -811,6 +812,9 @@ Recorded private check-in of the compartment agent: 2b8e6f1d4c3a5978e0f2d1c4b6a8
 User: me (from USER)
 ```
 
+`gos v update` and `gos v checkout` move the code and each compartment together. A move to a version of
+the code brings the notes that belong to it. A move to a version that has none removes the working
+files of the compartment.
 The [command reference](cli.md#write-one-part) gives the rules of each command.
 
 A stock clone gets no working file of the agent, because each check-in of the compartment is private:
@@ -871,7 +875,9 @@ so the folder goes. The questions have answers already, so `gos v rm` drops thei
 Some agents write their transcripts outside the working copy, for example under `~/.claude/projects/`.
 `gos v capture --from PATH --as NAME` records the file or the folder at PATH in a private check-in of
 a compartment, at `.gossil/capture/NAME/`. It writes no working file, and `gos v status` does not
-list a captured path. Here a folder `~/demo/session` stands in for the folder of the agent:
+list a captured path. Like a commit of notes, the new check-in names the check-in of the code of the
+working copy. That check-in must be the newest of its branch. Here a folder `~/demo/session` stands in
+for the folder of the agent:
 
 ```text
 $ mkdir ~/demo/session
@@ -931,25 +937,25 @@ the branch must not hold the path:
 
 ```text
 $ gos v update 71da2f1854
+REMOVE .agents/session.log
 REMOVE README.md
 REMOVE agent-notes/plan.md
 REMOVE hello.py
 -------------------------------------------------------------------------------
 updated-from: 5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
-changes:      3 files modified.
+changes:      4 files modified.
+compartment:  agent at no check-in
  "gos v undo" is available to undo changes to the working checkout.
 $ printf 'API_TOKEN=sk-live-1234\n' > token.txt
 $ gos v add --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	".agents/session.log"
 A	"token.txt"
 $ gos v commit --branch agent --comment "Save the token" --date-override 2026-12-01T09:15:00
 Recorded private check-in: f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
 User: me (from USER)
 $ gos v rm --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	".agents/session.log"
 D	"token.txt"
 $ rm token.txt
 $ gos v commit --comment "Drop the token" --date-override 2026-12-01T09:16:00
@@ -976,6 +982,30 @@ $ gos v cat -r prev --path token.txt  # exit status 1
 token.txt: purged on 2026-12-09 14:06:04
 $ gos v purge list
 e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:06:04 token.txt
+```
+
+`gos v cat` says when the purge removed the bytes. `gos v purge list` prints the hash of each removed
+version, the time of the purge and the path. A backup made before the purge still holds the token, so
+change the token in any case. The [command reference](cli.md#remove-a-path-from-the-private-commits)
+gives the refusals and the limits of a purge.
+
+This build cannot purge a working file of a compartment in a working copy with no Git. There each
+check-in of a compartment follows a branch of the code, and `gos v purge files` of such a path exits
+with status 69 and removes nothing. So keep a secret out of the folders that a compartment claims,
+such as `.agents/`.
+
+## Keep the code in Git
+
+Your code can stay in Git while Gossil holds the traces of your agents and your tasks. In a working copy
+with no Git, each check-in of a compartment names a check-in of the code. In a working copy over Git, it
+names a Git commit. So make a folder a Git worktree only while its working copy shows no check-in of a
+compartment. Otherwise each write there refuses, and names `gos v close` and `gos v open`.
+
+The working copy is still at the end of the branch `agent` of the purge, which shows no check-in of a
+compartment. Make the folder a Git worktree, go back to `trunk`, and commit the code to Git:
+
+```text
+$ git init -q -b main
 $ gos v update trunk
 ADD README.md
 ADD agent-notes/plan.md
@@ -985,62 +1015,26 @@ updated-from: e49f2d6b2fd9bc9dfbf737ce4ee5587c80374114 2026-12-01 09:16:00 UTC
 updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      3 files modified.
  "gos v undo" is available to undo changes to the working checkout.
-```
-
-`gos v cat` says when the purge removed the bytes. `gos v purge list` prints the hash of each removed
-version, the time of the purge and the path. A backup made before the purge still holds the token, so
-change the token in any case. The [command reference](cli.md#remove-a-path-from-the-private-commits)
-gives the refusals and the limits of a purge.
-
-The purge of a working file of a compartment needs no private branch, because each check-in of a
-compartment is private. The tip of the compartment must not hold the path, so commit its removal first.
-`gos v rm` keeps the working file. A pattern of the compartment still matches it, so a later
-`gos v add` would track it again. Delete the working file too:
-
-```text
-$ printf 'API_TOKEN=sk-live-5678\n' > .agents/token.txt
-$ gos v add --path .agents/token.txt
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	".agents/session.log"
-A	".agents/token.txt"
-R	"README.md"
-R	"agent-notes/plan.md"
-R	"hello.py"
-$ gos v commit --compartment agent --comment "Save the token of the agent" --date-override 2026-12-01T09:16:30
-Recorded private check-in of the compartment agent: 6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
-User: me (from USER)
-$ gos v rm --path .agents/token.txt
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	".agents/session.log"
-D	".agents/token.txt"
-R	"README.md"
-R	"agent-notes/plan.md"
-R	"hello.py"
-$ rm .agents/token.txt
-$ gos v commit --compartment agent --comment "Drop the token of the agent" --date-override 2026-12-01T09:16:40
-Recorded private check-in of the compartment agent: c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
-User: me (from USER)
-$ gos v purge files .agents/token.txt --yes
-purge .agents/token.txt: removed 1 versions from 1 private commits of the compartment agent, which keep their hashes
-  version 3d7b1f5a9c2e6d0b4f8a3c7e1b5d9f2a6c0e4b8d3f7a1c5e9b2d6f0a4c8e3b7d
-  commit  6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
-Each backup made before the purge still holds these bytes; gos v purge does not reach it.
-```
-
-The first line of the output names the compartment. When the private commits of the code and of a compartment both name a
-path, the purge refuses and names both parts. Then give `--compartment NAME` for each part to purge,
-with `main` for the code. The purge also refuses while another working copy shows the path, and names
-the command to run there.
-
-## Keep the code in Git
-
-Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
-of the checkout a Git worktree, and commit the code there:
-
-```text
-$ git init -q -b main
 $ git add README.md hello.py
 $ git -c user.name=me -c user.email=me@example.com commit -q -m "Add the greeting script"
+```
+
+The update wrote no working file of `agent`. Over Git, the check-ins of a compartment form one chain of
+commits of their own, and that chain is still empty. The agent logs the move, and the commit starts the
+chain:
+
+```text
+$ mkdir -p .agents
+$ printf 'Moved the code to Git\n' > .agents/session.log
+$ gos v add --path .agents/session.log
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	".agents/session.log"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --comment "Log the move to Git"
+Recorded private check-in of the compartment agent: 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
+User: me (from USER)
 ```
 
 Then register the Git repository in the source registry of the Gossil repository. `gos v source add`
@@ -1152,7 +1146,7 @@ hello	code	git	private	wvokslxqkzqtkoxpmnlotklqmskxwxlk
 `main` holds the code and is shared. `issues` holds the tasks, and `hello` is the Git repository of the
 section above. Two compartments may not claim one path, so `new` refuses a pattern that another
 compartment holds. `gos v add` now tracks each path below `drafts` for the compartment `drafts`, and
-`gos v commit` records it on the private branch of that compartment. The
+`gos v commit` records it on a private branch of that compartment. The
 [command reference](cli.md#make-a-compartment) gives the options and the refusals.
 
 `gos v compartment edit` changes the patterns of a compartment later. Give the drafts of the agent a
@@ -1217,7 +1211,7 @@ $ gos v change bind --commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
 bound the Git commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
 point:5d2b8e4f1a
   version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-  checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+  checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
   task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 $ gos v change show task:nsuztslk
 change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
@@ -1231,7 +1225,7 @@ versions:
 points:
   point:5d2b8e4f1a
     version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 ```
 
@@ -1384,7 +1378,7 @@ versions:
 points:
   point:5d2b8e4f1a
     version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
   point:e4a7c2f9b1
     version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
@@ -1421,7 +1415,6 @@ $ mkdir ~/demo/native
 $ cd ~/demo/native
 $ gos v open --repository ~/demo/hello.gossil --checkout native --root ~/demo/native
 Opened checkout native at ~/demo/native (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4)
-ADD .agents/fix.log
 ADD .agents/session.log
 ADD README.md
 ADD agent-notes/plan.md
@@ -1429,8 +1422,8 @@ ADD hello.py
 -------------------------------------------------------------------------------
 updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
 updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
-changes:      5 files modified.
-compartment:  agent at 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1
+changes:      4 files modified.
+compartment:  agent at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d
 $ gos v change start task:nsuztslk
 made the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source native, private
 current change: kkxkqkmqmpllzwksnoolmwzqkvmvnqms
@@ -1447,7 +1440,7 @@ $ gos v commit --branch names --comment "Greet the names"
 Recorded private check-in: ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
 Wrote point:4b6aa9d669 of the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms, private:
   version native ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
-  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  checkin agent 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d
   checkin main ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
   task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 User: me (from USER)
@@ -1475,15 +1468,24 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 20 check-ins, 3 issues, 15 tables compared
+verified: 22 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-The 16 check-ins are the three of `plans`, one each of `idea` and `later`, the two of `agent`, the
-three of `trunk`, the two of the shared branch `docs` and the four of the compartment `agent`. The two check-ins of the branch `agent`
-and the four of the compartment keep their hashes after the purges, and the proof accepts both purged tokens. The count leaves out the empty
-check-in of `gos v init`. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
+Of the 22 check-ins, three are on `plans`, one each on `idea`, `later` and `names`, and two on the
+branch `agent`. Three are on `trunk` and two on the shared branch `docs`. The other nine are check-ins
+of the compartment `agent`. Four of them hold the notes of `trunk`, which are the two logs and the two
+captures. The working copy over Git wrote two, which are the log of the move and the snapshot of the
+hook.
+
+The last three hold no working file. The first commit of notes at the tip of `trunk` wrote them, one for
+each of `idea`, `later` and `docs`, which start at that check-in. So each of these branches keeps the
+notes that it started with, and no notes of `trunk` that came after.
+
+The two check-ins of the branch `agent` keep their hashes after the purge, and the proof accepts the
+purged token. The count leaves out the empty check-in of `gos v init`. It also leaves out the records of
+the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.
 
 ## Back up the repository
 
@@ -1577,7 +1579,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 20 check-ins, 3 issues, 15 tables compared
+verified: 22 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1718,8 +1720,8 @@ A fork is a branch with two newest check-ins.
   branch of the checkout, and with autosync it pulls first. Given a version, it goes there. It merges
   your edits into the new files.
 - **Gossil** has `gos v update`. With no version, it goes to the newest check-in of the branch of
-  the working copy. Given a version, it writes the tree of that check-in, as `fossil update` does. It
-  does not pull, because Gossil cannot sync.
+  the working copy. Given a version, it writes the tree of that check-in, as `fossil update` does, and
+  the notes of each compartment that belong to it. It does not pull, because Gossil cannot sync.
 
 `gos v update` and `gos v checkout` refuse to run while the working copy has an edit, and name each
 edit.
@@ -1898,7 +1900,7 @@ The features below are planned, and this build does not have them. Look for them
 - **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
   cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot
   yet remove every commit of a branch, as `fossil purge checkins` does, or carry a purge to your
-  other computers.
+  other computers. In a working copy with no Git, it cannot yet purge a working file of a compartment.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,

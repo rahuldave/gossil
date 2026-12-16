@@ -356,7 +356,9 @@ async fn named_paths_select_files_and_directories() {
 }
 
 /// `-r` writes the file of another version, which stays an edit, and refuses a
-/// directory, the whole checkout and a file that the version lacks.
+/// directory, `.` and a file that the version lacks. In Gossil alone `-r` with no path
+/// takes the whole checkout (answer 14 of the compartment branches amendment), which
+/// the CLI tests check.
 #[tokio::test]
 async fn revert_to_another_version_leaves_an_edit() {
     let mut f = Fixture::new().await;
@@ -365,7 +367,7 @@ async fn revert_to_another_version_leaves_an_edit() {
     assert_eq!(std::fs::read(f.root.join("a")).unwrap(), b"one");
     assert_eq!(f.changes().await, [("a".to_owned(), TrackedState::Edited)]);
     f.verified().await;
-    for paths in [&[][..], &["."][..], &["d"][..]] {
+    for paths in [&["."][..], &["d"][..]] {
         let error = f.revert_with(paths, Some(&v1), bounds()).await.unwrap_err();
         assert!(error.operation.contains("directories"), "{paths:?}");
     }

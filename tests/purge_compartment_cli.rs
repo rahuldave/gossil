@@ -2,10 +2,12 @@
 //!
 //! Each case writes a marker of 32 random bytes into versions of `.claude/notes.md`,
 //! which the compartment `agent` of `gos i init` claims, so each commit records them in a
-//! check-in C on the private branch `gossil-compartment/ID`. The purge removes the bytes
-//! from each C and keeps each C and its hash. The cases cover the selection of the part,
-//! each state of a working copy that shows the path, the saved state of undo, the wipe,
-//! and, in the ignored tests, stock Fossil. Run those with `just purge-oracle`.
+//! check-in C on the private branch `gossil-compartment/ID`. The working copies lie over
+//! Git worktrees, since only there a compartment keeps that one branch. In Gossil alone
+//! this build refuses the purge of a path of a compartment with exit 69. The purge removes
+//! the bytes from each C and keeps each C and its hash. The cases cover the selection of
+//! the part, each state of a working copy that shows the path, the saved state of undo,
+//! the wipe, and, in the ignored tests, stock Fossil. Run those with `just purge-oracle`.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -144,6 +146,41 @@ fn write(root: &Path, path: &str, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
 }
 
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .expect("not-run: no git executable on PATH");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Make a folder a Git worktree with one commit of the file `README`, unless it is one.
+fn git_worktree(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    if dir.join(".git").exists() {
+        return;
+    }
+    git(dir, &["init", "-q"]);
+    std::fs::write(dir.join(".git/info/exclude"), ".gossil/\n.claude/\n").unwrap();
+    std::fs::write(dir.join("README"), "r\n").unwrap();
+    git(dir, &["add", "README"]);
+    git(dir, &["commit", "-q", "-m", "one"]);
+}
+
 /// Give the hash at the end of the first line of a commit that names a C.
 fn c_of(out: &str) -> String {
     out.lines()
@@ -156,8 +193,26 @@ fn c_of(out: &str) -> String {
 }
 
 impl Fixture {
-    /// Make the SQLite file, open `one` and run `gos i init` there.
+    /// Make the SQLite file, open `one` over a Git worktree and run `gos i init` there.
+    /// Beside Git a compartment keeps its one branch, whose paths a purge removes.
     fn new() -> Self {
+        let fixture = Self::bare();
+        git_worktree(&fixture.one);
+        fixture.open("one");
+        ok(fixture.run(&fixture.one, &["i", "init"]));
+        fixture
+    }
+
+    /// Make the SQLite file, open `one` in Gossil alone and run `gos i init` there.
+    fn alone() -> Self {
+        let fixture = Self::bare();
+        fixture.open("one");
+        ok(fixture.run(&fixture.one, &["i", "init"]));
+        fixture
+    }
+
+    /// Make the SQLite file, with no working copy.
+    fn bare() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(temp.path()).unwrap();
         let fixture = Self {
@@ -169,15 +224,17 @@ impl Fixture {
         };
         let repo = fixture.repo.to_str().unwrap().to_owned();
         ok(fixture.run(&fixture.home, &["v", "init", &repo]));
-        fixture.open("one");
-        ok(fixture.run(&fixture.one, &["i", "init"]));
         fixture
     }
 
-    /// Open a new working copy at `home/NAME`, and give its root.
+    /// Open a new working copy at `home/NAME`, over a Git worktree when `one` lies over
+    /// one, and give its root.
     fn open(&self, name: &str) -> PathBuf {
         let root = self.home.join(name);
         std::fs::create_dir_all(&root).unwrap();
+        if self.one.join(".git").exists() {
+            git_worktree(&root);
+        }
         ok(self.run(
             &self.home,
             &[
@@ -310,6 +367,100 @@ impl Fixture {
         let mut args = vec!["purge", "files", NOTES, "--yes"];
         args.extend_from_slice(extra);
         self.one(&args)
+    }
+}
+
+/// In Gossil alone a compartment follows the branches of the code, and this build refuses
+/// the purge of its path with exit 69, before any write.
+#[test]
+fn a_purge_of_a_path_of_a_compartment_is_refused_in_gossil_alone() {
+    let f = Fixture::alone();
+    f.versions(1);
+    f.remove_from_tip();
+    let state = f.state();
+    let out = f.purge(&[]);
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        error.contains(
+            "does not purge a path of a compartment that follows the branches of the code"
+        ) && error.contains("nothing was removed"),
+        "{error}"
+    );
+    assert_eq!(f.state(), state);
+    assert!(found(&f.repo, std::slice::from_ref(&f.marker)) > 0);
+    f.verify();
+}
+
+/// In Gossil alone, make a private branch `B` of the code whose first commit holds `n/p.md`
+/// with the marker, then a compartment `notes` of `n/*` whose C on `B` holds `n/p.md` with
+/// other bytes. Give the fixture and the hash of that C.
+fn code_and_notes_share_a_path() -> (Fixture, String) {
+    let f = Fixture::bare();
+    f.open("one");
+    let mut secret = b"secret ".to_vec();
+    secret.extend_from_slice(&f.marker);
+    write(&f.one, "n/p.md", &secret);
+    write(&f.one, "a.txt", b"a\n");
+    ok(f.one(&["add", "--path", "n/p.md", "--path", "a.txt"]));
+    ok(f.one(&["commit", "-m", "priv", "--branch", "B"]));
+    ok(f.run(&f.one, &["i", "init"]));
+    ok(f.one(&["compartment", "new", "notes", "--path", "n/*"]));
+    ok(f.one(&["rm", "--path", "n/p.md"]));
+    write(&f.one, "a.txt", b"b\n");
+    ok(f.one(&["commit", "-m", "drop"]));
+    write(&f.one, "n/p.md", b"harmless\n");
+    ok(f.one(&["add", "--path", "n/p.md"]));
+    let c = c_of(&ok(f.one(&["commit", "-m", "notes"])));
+    (f, c)
+}
+
+/// In Gossil alone, `purge files --branch B` and `--compartment main` take the code alone:
+/// they remove the code versions of a path and keep the C of a compartment on `B` that
+/// holds the same path. A selection that covers the compartment, and the plain form, whose
+/// path two parts name, still refuse with exit 69 before any write.
+#[test]
+fn a_purge_of_the_code_keeps_the_c_of_a_compartment_that_names_the_path() {
+    for option in [&["--branch", "B"][..], &["--compartment", "main"][..]] {
+        let (f, c) = code_and_notes_share_a_path();
+        let state = f.state();
+        for covered in [&[][..], &["--compartment", "notes"][..]] {
+            let mut args = vec!["purge", "files", "n/p.md", "--yes"];
+            args.extend_from_slice(covered);
+            let out = f.one(&args);
+            assert_eq!(out.status.code(), Some(69), "{covered:?} {out:?}");
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                error.contains(
+                    "does not purge a path of a compartment that follows the branches of the code"
+                ),
+                "{error}"
+            );
+            assert_eq!(f.state(), state);
+        }
+        assert!(found(&f.repo, std::slice::from_ref(&f.marker)) > 0);
+        let mut args = vec!["purge", "files", "n/p.md", "--yes"];
+        args.extend_from_slice(option);
+        let out = ok(f.one(&args));
+        assert!(out.contains("removed 1 versions"), "{option:?} {out}");
+        assert_eq!(
+            found(&f.repo, std::slice::from_ref(&f.marker)),
+            0,
+            "{option:?}"
+        );
+        assert_eq!(
+            ok(f.one(&[
+                "cat",
+                "-r",
+                &c,
+                "--compartment",
+                "notes",
+                "--path",
+                "n/p.md"
+            ])),
+            "harmless\n"
+        );
+        f.verify();
     }
 }
 
@@ -487,9 +638,9 @@ fn the_advice_names_a_saved_undo_state_that_the_update_replaces() {
     let f = Fixture::new();
     f.versions(2);
     let two = f.open("two");
-    write(&two, "code.txt", b"two hours of work\n");
-    ok(f.at(&two, &["add", "--path", "code.txt"]));
-    ok(f.at(&two, &["revert", "--path", "code.txt"]));
+    write(&two, ".claude/draft.md", b"two hours of work\n");
+    ok(f.at(&two, &["add", "--path", ".claude/draft.md"]));
+    ok(f.at(&two, &["revert", "--path", ".claude/draft.md"]));
     f.remove_from_tip();
     let state = f.state();
     let refusal = refused(f.purge(&[]));
@@ -506,7 +657,7 @@ fn the_advice_names_a_saved_undo_state_that_the_update_replaces() {
     assert_eq!(f.state(), state);
     ok(f.at(&two, &["undo"]));
     assert_eq!(
-        std::fs::read_to_string(two.join("code.txt")).unwrap(),
+        std::fs::read_to_string(two.join(".claude/draft.md")).unwrap(),
         "two hours of work\n"
     );
 }
@@ -517,10 +668,12 @@ fn the_advice_names_a_saved_undo_state_that_the_update_replaces() {
 /// purge runs.
 #[test]
 fn a_held_working_copy_names_the_reason() {
-    let f = Fixture::new();
+    let f = Fixture::alone();
     write(&f.one, "notes/x.md", b"code\n");
     ok(f.one(&["add", "--path", "notes/x.md"]));
     ok(f.one(&["commit", "-m", "code"]));
+    // The root of one becomes a Git worktree only now, since Git holds the code there.
+    git_worktree(&f.one);
     ok(f.one(&["compartment", "new", "beta", "--path", "notes/*"]));
     write(&f.one, "notes/y.md", &f.notes(1));
     ok(f.one(&["add", "--path", "notes/y.md"]));
@@ -658,7 +811,7 @@ fn the_purge_clears_an_undo_that_would_show_a_purged_check_in() {
 #[test]
 fn a_path_of_two_parts_needs_the_part() {
     for same in [false, true] {
-        let f = Fixture::new();
+        let f = Fixture::alone();
         write(&f.one, "keep.txt", b"keep\n");
         let code = if same {
             f.notes(1)
@@ -671,6 +824,7 @@ fn a_path_of_two_parts_needs_the_part() {
         ok(f.one(&["rm", "--path", "notes.md"]));
         std::fs::remove_file(f.one.join("notes.md")).unwrap();
         ok(f.one(&["commit", "-m", "w2"]));
+        git_worktree(&f.one);
         ok(f.one(&["compartment", "new", "k", "--path", "notes.md"]));
         write(&f.one, "notes.md", &f.notes(1));
         ok(f.one(&["add", "--path", "notes.md"]));
@@ -746,13 +900,15 @@ fn a_path_of_two_parts_needs_the_part() {
 /// stay, and the path alone refuses as two parts.
 #[test]
 fn a_public_path_of_the_code_and_a_compartment() {
-    let f = Fixture::new();
+    let f = Fixture::alone();
     write(&f.one, "notes.md", b"public notes\n");
     ok(f.one(&["add", "--path", "notes.md"]));
     ok(f.one(&["commit", "-m", "public"]));
     ok(f.one(&["rm", "--path", "notes.md"]));
     std::fs::remove_file(f.one.join("notes.md")).unwrap();
     ok(f.one(&["commit", "-m", "public gone"]));
+    // The root of one becomes a Git worktree only now, since Git holds the code there.
+    git_worktree(&f.one);
     ok(f.one(&["compartment", "new", "k", "--path", "notes.md"]));
     write(&f.one, "notes.md", &f.notes(1));
     ok(f.one(&["add", "--path", "notes.md"]));
@@ -924,10 +1080,12 @@ fn holds(f: &Fixture, repo: &Path, needle: &[u8]) -> bool {
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just purge-oracle"]
 fn stock_fossil_reads_a_purged_compartment_and_no_clone_holds_it() {
-    let f = Fixture::new();
+    let f = Fixture::alone();
     write(&f.one, "a.txt", b"code\n");
     ok(f.one(&["add", "--path", "a.txt"]));
     ok(f.one(&["commit", "-m", "code"]));
+    // The root of one becomes a Git worktree only now, since Git holds the code there.
+    git_worktree(&f.one);
     let pushed = f.home.join("pushed.fossil");
     fossil(
         &f,
@@ -1027,7 +1185,7 @@ fn verify_refuses_a_working_copy_that_shows_a_purged_check_in() {
 /// part, with other bytes. A revert of an edit there stays for an undo.
 #[test]
 fn the_purge_keeps_an_undo_that_holds_no_purged_byte() {
-    let f = Fixture::new();
+    let f = Fixture::alone();
     write(&f.one, "keep.txt", b"keep\n");
     write(&f.one, "notes.md", b"code notes\n");
     ok(f.one(&["add", "--path", "notes.md", "--path", "keep.txt"]));
@@ -1040,6 +1198,8 @@ fn the_purge_keeps_an_undo_that_holds_no_purged_byte() {
     ok(f.one(&["rm", "--path", "notes.md"]));
     std::fs::remove_file(f.one.join("notes.md")).unwrap();
     ok(f.one(&["commit", "-m", "w2"]));
+    // The root of one becomes a Git worktree only now, since Git holds the code there.
+    git_worktree(&f.one);
     ok(f.one(&["compartment", "new", "k", "--path", "notes.md"]));
     write(&f.one, "notes.md", &f.notes(1));
     ok(f.one(&["add", "--path", "notes.md"]));
@@ -1094,7 +1254,7 @@ fn the_purge_clears_an_undo_that_names_a_purged_check_in_without_its_row() {
 /// is a commit that the purge takes, goes too.
 #[test]
 fn the_purge_clears_an_undo_that_names_a_purged_commit_of_the_code_without_its_row() {
-    let f = Fixture::new();
+    let f = Fixture::alone();
     write(&f.one, "notes.md", &f.notes(1));
     ok(f.one(&["add", "--path", "notes.md"]));
     ok(f.one(&["commit", "--branch", "w", "-m", "w1"]));

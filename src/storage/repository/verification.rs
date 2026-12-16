@@ -1,4 +1,4 @@
-//! Run the full proof of a catalog 24 repository, or the proof of one issue, on demand.
+//! Run the full proof of a catalog 25 repository, or the proof of one issue, on demand.
 //!
 //! [`LocalOwnerRepository::verify`] replays each check-in and each issue artifact,
 //! and compares each native and typed table with that replay.
@@ -192,6 +192,13 @@ impl crate::storage::WriteTransaction<'_> {
         let result = self
             .validate_recording_repository_history(principal, proof, budget, parse)
             .await;
+        // The replay checked the row of `g_code_card` of each check-in C, in rule P1 of
+        // the compartment branches. Each other row names no check-in C, so the table holds
+        // exactly the cards of the C.
+        let result = match result {
+            Ok(history) => self.check_card_rows(budget).await.map(|()| history),
+            Err(error) => Err(error),
+        };
         let result = result.map_err(|error| name_arrivals(error, &arrived));
         // The transaction latched the first refusal, which each later call gives, so
         // the latch takes the named refusal.
@@ -199,6 +206,30 @@ impl crate::storage::WriteTransaction<'_> {
             self.failure = Some(error.clone());
         }
         result
+    }
+}
+
+/// Find a row of `g_code_card` whose RID is no private check-in on a branch of a
+/// compartment, with no card in its manifest.
+const CARD_ROWS: &str = "SELECT coalesce((SELECT uuid FROM blob WHERE rid=k.rid),'') FROM g_code_card k WHERE NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=k.rid) OR NOT EXISTS(SELECT 1 FROM event e WHERE e.objid=k.rid AND e.type='ci') OR NOT EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=k.rid AND x.tagid=8 AND x.tagtype>0 AND x.value GLOB 'gossil-compartment/*') OR NOT EXISTS(SELECT 1 FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=k.rid AND x.tagtype=1 AND x.srcid=k.rid AND t.tagname=(CASE k.kind WHEN 'code' THEN 'gossil-code' ELSE 'gossil-git' END) AND x.value=k.code) LIMIT 1";
+
+impl crate::storage::WriteTransaction<'_> {
+    /// Refuse a row of `g_code_card` that names no check-in C with that card.
+    /// # Arguments
+    /// * `budget` - The operation ledger.
+    /// # Returns
+    /// Success when each row names a C.
+    /// # Errors
+    /// Names the artifact of the first other row, and SQL failures.
+    async fn check_card_rows(&mut self, budget: &mut Budget) -> Result<(), StorageError> {
+        let rows = bounded_rows(self, CARD_ROWS, vec![], 1, 256, budget).await?;
+        let Some(row) = rows.first() else {
+            return Ok(());
+        };
+        Err(StorageError::state(format!(
+            "the row of g_code_card of the artifact {} names no check-in C of a compartment; restore a backup with gos v backup --repository REPO --restore BACKUP",
+            super::compartment_branch::text_cell(row)?
+        )))
     }
 }
 

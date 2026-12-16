@@ -762,7 +762,7 @@ fn stock_fossil_reads_compartment_check_ins_and_no_clone_holds_one() {
     assert!(!out.status.success(), "{out:?}");
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(
-        text.contains("no other branch starts from a check-in of it"),
+        text.contains("no branch other than a branch of a compartment starts from a check-in C"),
         "{text}"
     );
 }

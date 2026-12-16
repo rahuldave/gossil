@@ -101,6 +101,9 @@ pub enum RevertAction {
     Revert,
     /// `UNMANAGE`: a pending addition loses its row, and its file stays.
     Unmanage,
+    /// `KEPT`: a revert of the whole working copy to a version leaves a tracked file
+    /// that the version of its part lacks as it is (CBR-06).
+    Kept,
 }
 
 impl RevertAction {
@@ -111,6 +114,7 @@ impl RevertAction {
         match self {
             Self::Revert => "REVERT",
             Self::Unmanage => "UNMANAGE",
+            Self::Kept => "KEPT",
         }
     }
 }
@@ -382,33 +386,65 @@ impl LocalOwnerRepository {
             let line = Line::read(&mut tx, &self.principal, checkout, limits, &mut work, &mut parse).await?;
             let current = &line.version(&mut tx, &self.principal, line.current, limits, &mut work, &mut parse).await?;
             tx.validate_recorded_tracking(checkout, current, line.walk.generation, line.walk.pending, limits, &mut work).await?;
-            let target = match request.revision {
-                Some(name) => {
-                    let index = line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?;
-                    Some(line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?)
-                }
-                None => None,
-            };
+            // In Gossil alone `revert -r V` writes the code of V and the paired C of V into
+            // the working files of each part, by the code card (CBR-06).
+            let alone = tx.checkout_targets(checkout, &mut work).await?
+                == super::compartment_branch::Targets::Alone;
             let read_limit = tracking.retained_bytes.min(u64::from(limits.content.max_output_bytes));
             // `--compartment` limits the revert to the working files of one part (D1 of the
             // compartment addressing amendment), and the revert reads no other.
             let scope = tx.read_scope("revert", request.compartment, &mut work).await?;
-            if let (Some(_), super::compartment_read::ReadScope::One { name, .. }) = (request.revision, &scope) {
+            if !alone && let (Some(_), super::compartment_read::ReadScope::One { name, .. }) = (request.revision, &scope) {
                 return Err(StorageError::state(format!("revert -r takes a version of the code, and a working file of the compartment {name} goes back only to the check-in that the working copy shows of it. Run gos v revert --compartment {name} without -r, or give --compartment main; nothing was changed")));
             }
+            let files = |version: &RecordedCommit| -> BTreeMap<String, RecordedFile> {
+                version.files.iter().map(|file| (file.path.clone(), file.clone())).collect()
+            };
+            // The part of each tracked working file of a compartment.
+            let owners = tx.owner_of_paths(checkout, &mut work).await?;
+            let target: Option<BTreeMap<String, RecordedFile>> = match request.revision {
+                Some(name) if alone => {
+                    let shown = tx.targeted_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
+                    let mut read = super::compartment_read::ReadWork { principal: &self.principal, limits, work: &mut work, parse: &mut parse };
+                    let version = super::compartment_read::read_version(&mut tx, &line, name, &mut read).await?;
+                    let mut map = BTreeMap::new();
+                    if scope.covers(None) && let Some(code) = super::compartment_read::part_at(&mut tx, &line, None, Some(&version), &mut read).await? {
+                        map.extend(files(&code).into_iter().filter(|(path, _)| !owners.contains_key(path)));
+                    }
+                    for part in shown.iter().filter(|part| scope.covers(Some(&part.id))) {
+                        if let Some(commit) = super::compartment_read::part_at(&mut tx, &line, Some(part), Some(&version), &mut read).await? {
+                            let commit = super::compartment_branch::working_part(commit);
+                            map.extend(files(&commit).into_iter().filter(|(path, _)| owners.get(path) == Some(&part.id)));
+                        }
+                    }
+                    Some(map)
+                }
+                Some(name) => {
+                    let index = line.select(&mut tx, Some(name), limits.parser.input_bytes, &mut work).await?;
+                    Some(files(&line.version(&mut tx, &self.principal, index, limits, &mut work, &mut parse).await?))
+                }
+                None => None,
+            };
             let states = tx.classify_scoped(checkout, &before.registered_root, (false, read_limit), tracking, &mut work, &|owner| scope.covers(owner)).await?.openable()?;
             if let Some(refusal) = tx.outside_scope(checkout, &scope, &states, request.paths, &mut work).await? {
                 return Err(StorageError::state(refusal));
             }
-            let chosen = choose(&states, request.paths, request.revision.is_some())?;
-            let files = |version: &RecordedCommit| -> BTreeMap<String, RecordedFile> {
-                version.files.iter().map(|file| (file.path.clone(), file.clone())).collect()
+            // In Gossil alone `revert -r V` with no path takes every tracked working file of
+            // the parts that it covers, and keeps each that the version of its part lacks:
+            // the code goes to V and each compartment to the paired C of V (answer 14 of
+            // the compartment branches amendment). Over a Git worktree Fossil's rule stands:
+            // a whole revert goes back only to the current version.
+            let whole = alone && request.revision.is_some() && request.paths.is_empty();
+            let chosen = if whole {
+                states.iter().collect()
+            } else {
+                choose(&states, request.paths, request.revision.is_some())?
             };
             // A working file of a compartment goes back to the version that its row
             // holds, of the check-in C of its compartment that the working copy shows.
             let mut current_files = files(current);
             current_files.extend(tx.owned_files(checkout, limits, &mut work).await?.into_iter().map(|file| (file.path.clone(), file)));
-            let target_files = target.as_ref().map_or_else(|| current_files.clone(), files);
+            let target_files = target.unwrap_or_else(|| current_files.clone());
             // Read each named file before any write, so that a revert that changes no
             // file and no row keeps the saved state of the command before it.
             let root = tx.open_tracking_root(checkout, &before.registered_root, &mut work).await?;
@@ -419,10 +455,18 @@ impl LocalOwnerRepository {
             let mut changes = Vec::new();
             let mut plans = Vec::new();
             let mut changed = false;
+            // The paths that a revert of the whole working copy keeps.
+            let mut kept = BTreeSet::new();
             for change in &chosen {
                 let path = change.path.as_str();
                 if !current_files.contains_key(path) {
-                    if target.is_some() {
+                    if whole {
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        plans.push(None);
+                        kept.insert(path.to_owned());
+                        continue;
+                    }
+                    if request.revision.is_some() {
                         return Err(StorageError::state(format!("cannot revert {path:?} to another version: it is a pending addition; nothing was changed")));
                     }
                     changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Unmanage });
@@ -431,6 +475,12 @@ impl LocalOwnerRepository {
                     continue;
                 }
                 let Some(new) = target_files.get(path) else {
+                    if whole {
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        plans.push(None);
+                        kept.insert(path.to_owned());
+                        continue;
+                    }
                     return Err(StorageError::state(format!(
                         "the version {} has no file {path:?}; nothing was changed",
                         request.revision.unwrap_or_default()
@@ -485,6 +535,9 @@ impl LocalOwnerRepository {
             for (change, plan) in chosen.iter().zip(plans) {
                 let path = change.path.as_str();
                 let id = || vec![Value::Text(checkout.into()), Value::Text(path.into())];
+                if kept.contains(path) {
+                    continue;
+                }
                 let Some((before_state, saved, after)) = plan else {
                     // Fossil's revert: DELETE FROM vfile. The file stays on disk.
                     let count = tx.recording_execute("DELETE FROM g_vfile WHERE checkout_id=?1 AND pathname=?2 AND rid=0", id(), &mut work).await?;
@@ -1479,7 +1532,7 @@ impl WriteTransaction<'_> {
                 Some(hash) => {
                     let rid = bounded_scalar(
                         self,
-                        "SELECT coalesce((SELECT b.rid FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=?1 AND EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 AND x.value=?2)),0)",
+                        "SELECT coalesce((SELECT b.rid FROM blob b JOIN private p ON p.rid=b.rid WHERE b.uuid=?1 AND EXISTS(SELECT 1 FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0 AND (x.value=?2 OR substr(x.value,1,length(?2)+1)=?2||'/'))),0)",
                         vec![
                             Value::Text(hash.clone()),
                             Value::Text(super::compartment_branch::branch_name(id)),

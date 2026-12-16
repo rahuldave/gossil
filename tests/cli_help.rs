@@ -183,7 +183,7 @@ fn command_help_text_matches_each_grammar() {
         ),
         (
             "log",
-            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME]\n",
+            "Usage: gossil vcs timeline|log [--repository REPO] [--checkout ID] [-n|--limit N] [--offset P] [--format json|text] [--compartment NAME [-r VERSION]]\n",
         ),
         (
             "open",

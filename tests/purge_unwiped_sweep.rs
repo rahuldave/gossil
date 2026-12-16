@@ -79,6 +79,15 @@ const fn edited(args: &'static [&'static str], kind: Kind) -> Case {
     }
 }
 
+/// Give a case that runs in the root of the working copy and exits 69, as a move of one
+/// part does in Gossil alone, after it opens the SQLite file.
+const fn gone(args: &'static [&'static str], kind: Kind) -> Case {
+    Case {
+        status: 69,
+        ..case(args, kind)
+    }
+}
+
 /// Each case of the sweep, in the order that it runs.
 const CASES: &[Case] = &[
     case(
@@ -113,9 +122,9 @@ const CASES: &[Case] = &[
     case(&["v", "undo", "-n", "--compartment", "main"], Kind::Dry),
     case(&["v", "undo", "--compartment", "main"], Kind::Write),
     case(&["v", "redo", "--compartment", "main"], Kind::Write),
-    case(&["v", "update", "-n", "--compartment", "main"], Kind::Dry),
-    case(&["v", "update", "--compartment", "main"], Kind::Write),
-    case(
+    gone(&["v", "update", "-n", "--compartment", "main"], Kind::Dry),
+    gone(&["v", "update", "--compartment", "main"], Kind::Write),
+    gone(
         &["v", "checkout", "--compartment", "main", "trunk"],
         Kind::Write,
     ),

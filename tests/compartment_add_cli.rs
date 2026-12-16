@@ -191,6 +191,33 @@ fn refused(out: Output) -> String {
 /// What commit says of a pending add of the code that a compartment claims.
 const COMPARTMENT_NEXT: &str = "Gossil records the working files of a compartment on the private branch of that compartment, so add such a path with gos v add, which tracks it for that compartment";
 
+/// Run `git` in a folder, with a fixed author and no configuration of the user.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env(["GIT", "CONFIG", "NOSYSTEM"].join("_"), "1")
+        .env("HOME", dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
 /// The ID of a compartment, from `compartment list`.
 /// # Arguments
 /// * `f` - The fixture.
@@ -478,7 +505,10 @@ fn over_a_git_worktree_gossil_tracks_only_the_compartments() {
     f.write("src/a.rs", "a\n");
     ok(f.here(&["v", "add", "--path", "src/a.rs"]));
     ok(f.here(&["v", "commit", "-m", "before git"]));
-    std::fs::create_dir(f.root.join(".git")).unwrap();
+    git(&f.root, &["init", "-q"]);
+    std::fs::write(f.root.join(".git/info/exclude"), ".gossil/\n.claude/\n").unwrap();
+    git(&f.root, &["add", "src/a.rs"]);
+    git(&f.root, &["commit", "-q", "-m", "one"]);
     f.write(".claude/plan.md", "p\n");
     f.write("src/b.rs", "b\n");
     let code = refused(f.here(&[
@@ -688,16 +718,18 @@ fn hash_of(line: &str) -> String {
 }
 
 /// A commit records the code on the branch of the working copy, and the working files of
-/// a private compartment in a private check-in C on `gossil-compartment/ID`, in one
+/// a private compartment in a private check-in C on `gossil-compartment/ID/trunk`, in one
 /// transaction. The first C follows the shared root with the T cards of a new private
-/// branch, and a later C follows it with no T card. A commit of one kind writes only that
-/// check-in, and a commit of the compartment alone keeps the head of the working copy.
+/// branch, and a later C follows it with no T card of a branch. Each C names the code
+/// check-in of the working copy in a card `T +gossil-code`. A commit of one kind writes
+/// only that check-in, and a commit of the compartment alone keeps the head of the working
+/// copy.
 #[test]
 fn a_commit_records_the_code_and_each_compartment() {
     let f = Fixture::new();
     ok(f.here(&["i", "init"]));
     let agent = id_of(&f, "agent");
-    let branch = format!("gossil-compartment/{agent}");
+    let branch = format!("gossil-compartment/{agent}/trunk");
     f.write("a.txt", "code\n");
     f.write(".agents/notes.md", "secret\n");
     ok(f.here(&["v", "add", "--path", "a.txt", "--path", ".agents/notes.md"]));
@@ -742,6 +774,10 @@ fn a_commit_records_the_code_and_each_compartment() {
     assert!(cards.contains(&format!("T *sym-{branch} *")), "{cards:?}");
     assert!(cards.contains(&"T -sym-trunk *".to_owned()), "{cards:?}");
     assert!(
+        cards.contains(&format!("T +gossil-code * {shared}")),
+        "{cards:?}"
+    );
+    assert!(
         cards
             .iter()
             .any(|card| card.starts_with("F .agents/notes.md ")),
@@ -766,8 +802,12 @@ fn a_commit_records_the_code_and_each_compartment() {
     let second = hash_of(out.lines().next().unwrap());
     let cards = manifest(&f, &second);
     assert!(cards.contains(&format!("P {first}")), "{cards:?}");
-    assert!(
-        !cards.iter().any(|card| card.starts_with("T ")),
+    assert_eq!(
+        cards
+            .iter()
+            .filter(|card| card.starts_with("T "))
+            .collect::<Vec<_>>(),
+        [&format!("T +gossil-code * {shared}")],
         "{cards:?}"
     );
     assert_eq!(
@@ -812,7 +852,7 @@ fn a_commit_records_the_code_and_each_compartment() {
     );
     let timeline = ok(f.here(&["v", "timeline", "--format", "text"]));
     assert!(
-        timeline.contains(&format!("tags: {branch} compartment: agent)")),
+        timeline.contains(&format!("tags: {branch} compartment: agent code: ")),
         "{timeline}"
     );
     let repo = f.repo_text();
@@ -982,11 +1022,12 @@ fn verify_refuses_rows_of_a_compartment_that_differ() {
     );
 }
 
-/// A working copy that is not at the open leaf of its branch records a change of a
-/// compartment alone, since it writes no check-in of the code there. A change of the code
-/// beside it is refused as `would fork`, and nothing is recorded.
+/// A working copy that is not at the open leaf of its branch records no change in Gossil
+/// alone: a change of the code and a change of a compartment alone are both refused as
+/// `would fork`, which names `--branch`, and nothing is recorded. `--branch NAME` then
+/// records the change of the compartment alone there (CBR-04, CBR-05).
 #[test]
-fn a_working_copy_off_the_leaf_records_only_the_compartment() {
+fn a_working_copy_off_the_leaf_records_only_on_a_new_branch() {
     let f = Fixture::new();
     ok(f.here(&["i", "init"]));
     f.write("a.txt", "one\n");
@@ -1010,21 +1051,22 @@ fn a_working_copy_off_the_leaf_records_only_the_compartment() {
     assert!(refusal.contains("would fork"), "{refusal}");
     assert_eq!(events(), before);
     ok(f.here(&["v", "revert", "--path", "a.txt"]));
-    // An option of the code check-in makes the refusal of the open leaf stand.
-    let refusal = refused(f.here(&["v", "commit", "-m", "tagged", "--tag", "t1"]));
-    assert!(refusal.contains("would fork"), "{refusal}");
-    assert_eq!(events(), before);
-    let out = ok(f.here(&["v", "commit", "-m", "notes"]));
+    for args in [
+        vec!["v", "commit", "-m", "tagged", "--tag", "t1"],
+        vec!["v", "commit", "-m", "notes"],
+    ] {
+        let refusal = refused(f.here(&args));
+        assert!(
+            refusal.contains("would fork") && refusal.contains("--branch NAME"),
+            "{args:?}: {refusal}"
+        );
+        assert_eq!(events(), before, "{args:?}");
+    }
+    let out = ok(f.here(&["v", "commit", "-m", "notes", "--branch", "side"]));
     assert!(
-        out.starts_with("Recorded private check-in of the compartment agent: "),
+        out.starts_with("Recorded private check-in: ")
+            && out.contains("Recorded private check-in of the compartment agent: "),
         "{out}"
-    );
-    assert_eq!(
-        rows(
-            &f.repo,
-            "SELECT head FROM g_checkout WHERE checkout_id='work'"
-        ),
-        [first]
     );
     let repo = f.repo_text();
     ok(f.here(&["v", "verify", "--repository", &repo]));
@@ -1100,31 +1142,62 @@ fn one_commit_that_starts_several_branches_from_the_root_verifies() {
     }
 }
 
-/// `--branch`, `--tag` and `--close` name the check-in of the code, so a commit that
-/// changes only the working files of a compartment refuses them and records nothing.
+/// `--tag` and `--close` name the check-in of the code, so a commit that changes only the
+/// working files of a compartment refuses them and records nothing. `--branch NAME` with
+/// such a change writes a private check-in of the code that holds the tree of its parent,
+/// and a C on `gossil-compartment/ID/NAME` that names it (CBR-05).
 #[test]
 fn a_commit_of_a_compartment_alone_refuses_the_options_of_the_code() {
     let f = Fixture::new();
     ok(f.here(&["i", "init"]));
+    let agent = id_of(&f, "agent");
     f.write("a.txt", "a\n");
     f.write(".agents/notes.md", "secret\n");
     ok(f.here(&["v", "add", "--path", "a.txt", "--path", ".agents/notes.md"]));
-    ok(f.here(&["v", "commit", "-m", "first"]));
+    let first = hash_of(
+        ok(f.here(&["v", "commit", "-m", "first"]))
+            .lines()
+            .next()
+            .unwrap(),
+    );
     f.write(".agents/notes.md", "edited\n");
     let events = || rows(&f.repo, "SELECT CAST(count(*) AS TEXT) FROM event");
     let before = events();
-    for args in [
-        vec!["v", "commit", "-m", "x", "--tag", "v1"],
-        vec!["v", "commit", "-m", "x", "--branch", "feat"],
-    ] {
-        let refusal = refused(f.here(&args));
-        assert!(
-            refusal.starts_with("commit refuses --branch, --tag and --close here"),
-            "{args:?}: {refusal}"
-        );
-        assert_eq!(events(), before, "{args:?}");
-    }
-    ok(f.here(&["v", "commit", "-m", "notes"]));
+    let refusal = refused(f.here(&["v", "commit", "-m", "x", "--tag", "v1"]));
+    assert!(
+        refusal.starts_with("commit refuses --branch, --tag and --close here"),
+        "{refusal}"
+    );
+    assert_eq!(events(), before);
+    let out = ok(f.here(&["v", "commit", "-m", "x", "--branch", "feat"]));
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("Recorded private check-in: "), "{out}");
+    assert!(
+        lines[1].starts_with("Recorded private check-in of the compartment agent: "),
+        "{out}"
+    );
+    let code = manifest(&f, &hash_of(lines[0]));
+    let parent = manifest(&f, &first);
+    let files = |cards: &[String]| -> Vec<String> {
+        cards
+            .iter()
+            .filter(|card| card.starts_with("F "))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(files(&code), files(&parent));
+    assert!(code.contains(&format!("P {first}")), "{code:?}");
+    let c = manifest(&f, &hash_of(lines[1]));
+    assert!(
+        c.contains(&format!("T *branch * gossil-compartment/{agent}/feat")),
+        "{c:?}"
+    );
+    assert!(
+        c.contains(&format!("T +gossil-code * {}", hash_of(lines[0]))),
+        "{c:?}"
+    );
+    let repo = f.repo_text();
+    ok(f.here(&["v", "verify", "--repository", &repo]));
 }
 
 /// The proof refuses each row of a working copy that breaks a rule of the branch of a
@@ -1197,7 +1270,7 @@ fn verify_refuses_each_broken_rule_of_a_compartment_branch() {
             format!(
                 "UPDATE g_checkout_compartment SET head='{c}'; UPDATE g_vfile SET vid={c_rid} WHERE compartment IS NOT NULL"
             ),
-            "but it is not on the branch",
+            "but it is not on a branch of that compartment",
         ),
         (
             "UPDATE g_vfile SET isexe=1 WHERE pathname='.agents/a.md'".into(),
@@ -1236,11 +1309,10 @@ fn update_refuses_a_version_that_holds_a_path_of_a_compartment() {
     ok(f.here(&["v", "commit", "-m", "drop"]));
     ok(f.here(&["v", "compartment", "new", "private", "--path", "notes.txt"]));
     ok(f.here(&["v", "add", "--path", "notes.txt"]));
+    // In Gossil alone the move would take the path as code (CBR-T26), and the pending add
+    // of the compartment is an unsaved change that stops it.
     let refusal = refused(f.here(&["v", "update", &first]));
-    assert!(
-        refusal.contains("which this working copy tracks for a compartment; nothing was changed"),
-        "{refusal}"
-    );
+    assert!(refusal.contains("ADDED    notes.txt"), "{refusal}");
     assert_eq!(
         std::fs::read_to_string(f.root.join("notes.txt")).unwrap(),
         "public\n"

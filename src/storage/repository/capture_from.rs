@@ -2,14 +2,19 @@
 //! compartment, for `gos v capture --from PATH --as NAME`.
 //!
 //! A capture stores each regular file of `PATH` at `.gossil/capture/NAME/REL` in a new C
-//! on the branch of the compartment, on top of its tip. No pattern and no working file
-//! can have a path whose first part is `.gossil`, so a captured path is never the path
-//! of a working file. The C keeps every other path of the tip, the working files and the
-//! other captures, as they are. A file of an earlier capture of NAME that `PATH` no
-//! longer holds keeps its last version. A file whose bytes and mode equal its version in
-//! the tip stores nothing, so a capture that changes nothing records no C and exits 1.
-//! The old version of a changed file becomes a delta of the new one, as in a commit, so
-//! a transcript that grows stores a small delta.
+//! of the compartment, on top of its tip. In Gossil alone the new C names the head, and the
+//! tip is the paired C of the head. As a commit does, the capture first writes a pin C for
+//! each child of the head on another branch, and counts each C in the generation
+//! (CBR-05a). Over a Git worktree the tip is the newest C of `gossil-compartment/ID`.
+//!
+//! No pattern and no working file can have a path whose first part is `.gossil`, so a
+//! captured path is never the path of a working file. The C keeps every other path of the
+//! tip, the working files and the other captures, as they are, less each path that a purge
+//! removed. A file of an earlier capture of NAME that `PATH` no longer holds keeps its last
+//! version. A file whose bytes and mode equal its version in the tip stores nothing, so a
+//! capture that changes nothing records no C and exits 1. The old version of a changed file
+//! becomes a delta of the new one, as in a commit, so a transcript that grows stores a
+//! small delta.
 //!
 //! A capture writes no working file. When the working part of the tip, its files outside
 //! `.gossil/capture/`, is the working part of the C that the working copy shows, the
@@ -28,7 +33,9 @@ use super::recording::{
     recording_clock,
 };
 use super::recording_deltas::DeltaPlan;
-use super::recording_manifest::{BranchStart, PrivateManifestSpec, PrivateParents};
+use super::recording_manifest::{
+    BranchStart, CardKind, CodeCard, PrivateManifestSpec, PrivateParents,
+};
 use super::tracking::{
     TrackingLimits, capture,
     capture::outside::{Fence, SkippedEntry, Source},
@@ -208,9 +215,11 @@ impl LocalOwnerRepository {
                     }
                 }
             };
+            let targets = tx.checkout_targets(checkout, &mut work).await?;
             let shown = tx
-                .validate_compartment_rows(&self.principal, checkout, limits, &mut work, &mut parse)
+                .compartment_rows(&self.principal, checkout, targets, limits, &mut work, &mut parse)
                 .await?;
+            super::compartment_branch::refuse_git_change(&shown, targets)?;
             let compartment = shown
                 .into_iter()
                 .find(|compartment| compartment.id == id)
@@ -219,16 +228,41 @@ impl LocalOwnerRepository {
             let (shared_root, _) = tx
                 .read_shared_root(&self.principal, &root, &mut work, &mut parse)
                 .await?;
-            // The new C follows the tip of the branch, or the shared root before the first.
-            let (parent, cancel) = match &compartment.tip {
-                Some(tip) => (
-                    tx.recorded_version(&self.principal, tip, limits, &mut work, &mut parse)
-                        .await?,
-                    None,
-                ),
-                None => (shared_root.clone(), Some("trunk")),
+            // In Gossil alone the new C names the head, which must be the open leaf of its
+            // branch (CBR-04), and goes on the compartment branch of that branch. Over a
+            // Git worktree it names the commit of HEAD, on the one branch of the
+            // compartment (CBR-09).
+            let alone = tx.checkout_targets(checkout, &mut work).await?
+                == super::compartment_branch::Targets::Alone;
+            let (head_rid, head_hash) = tx.checkout_head(checkout, &mut work).await?;
+            let width = limits.parser.input_bytes;
+            let (branch, git_head) = if alone {
+                let head_branch = if head_hash == shared_root.hash {
+                    "trunk".to_owned()
+                } else {
+                    tx.checkin_branch(head_rid, width, &mut work).await?.unwrap_or_default()
+                };
+                if head_branch.is_empty() || !tx.is_open_leaf(head_rid, &mut work).await? {
+                    return Err(StorageError::state(format!(
+                        "capture refuses: the working copy is at {head_hash}, which is not the open leaf of a branch, and a capture names the check-in of the code that the working copy is at. Run gos v branch new NAME current to start a branch here, then gos v update NAME, and capture again; nothing was recorded"
+                    )));
+                }
+                (super::compartment_branch::code_branch_name(&compartment.id, &head_branch), None)
+            } else {
+                (branch_name(&compartment.id), Some(super::recording::git_head_oid(&before.registered_root)?))
             };
-            let base: &[RecordedFile] = if cancel.is_some() { &[] } else { &parent.files };
+            // The new C follows the paired C of the head, or the shared root before the
+            // first.
+            let parent = match &compartment.tip {
+                Some(tip) => {
+                    tx.recorded_version(&self.principal, tip, limits, &mut work, &mut parse)
+                        .await?
+                }
+                None => shared_root.clone(),
+            };
+            let cancel = super::recording::c_cancel(&mut tx, &parent, &shared_root, &branch, width, &mut work).await?;
+            let cancel = cancel.as_deref();
+            let base: &[RecordedFile] = if parent.hash == shared_root.hash { &[] } else { &parent.files };
             // A name that differs from an earlier name only in letter case would hold two
             // folders that a folder of a system that folds case cannot tell apart.
             if let Some(other) = base
@@ -344,8 +378,34 @@ impl LocalOwnerRepository {
                 tracking.paths
             ));
             (tree.len() <= tracking.paths).then_some(()).ok_or(full)?;
-            let files: Vec<RecordedFile> = tree.into_values().collect();
-            let branch = branch_name(&compartment.id);
+            // Each writer of a C leaves out each path that a purge removed.
+            let files: Vec<RecordedFile> = tree.into_values().filter(|file| file.rid != 0).collect();
+            // Before a C that names the head, each child of the head on another branch
+            // keeps the notes that it started with (CBR-05a).
+            let mut written = 0;
+            if alone {
+                let pin = super::recording::Pin {
+                    compartment: (&compartment.id, &compartment.name),
+                    x: (head_rid, &head_hash),
+                    paired: &parent,
+                    actor: request.actor,
+                    date,
+                    receipt,
+                };
+                written = tx.write_pins(&self.principal, &pin, &shared_root, 0, limits, &mut work, &mut parse).await?;
+            }
+            let later;
+            let date = if written == 0 {
+                date
+            } else {
+                later = crate::date_option::after_newest(0, tx.latest_event_date(&mut work).await?, true)
+                    .map_err(StorageError::state)?;
+                later.as_bytes()
+            };
+            let card = match &git_head {
+                Some(oid) => CodeCard { kind: CardKind::Git, value: oid },
+                None => CodeCard { kind: CardKind::Code, value: &head_hash },
+            };
             let latest = latest_checkin(&mut tx, &mut work).await?;
             let spec = PrivateManifestSpec {
                 parents: PrivateParents::Branch {
@@ -359,6 +419,7 @@ impl LocalOwnerRepository {
                 date,
                 branch: &branch,
                 tags: &[],
+                code: Some(card),
             };
             let commit = NewCheckIn {
                 spec,
@@ -440,10 +501,12 @@ impl LocalOwnerRepository {
                 i64::try_from(value).map_err(|_| StorageError::state("recording generation"))
             };
             let (generation, pending) = (old(before.generation)?, old(before.pending_version)?);
-            // The pending version stays above the generation, also for a working copy
-            // that tracked nothing before, whose counters are both 0.
-            let next = generation.checked_add(1).ok_or(StorageError::state("recording generation exhausted"))?;
-            let next_pending = pending.checked_add(1).ok_or(StorageError::state("recording pending exhausted"))?.max(next + 1);
+            // The C of the capture and each pin C count, as in a commit (CBR-05a). The
+            // pending version stays above the generation, also for a working copy that
+            // tracked nothing before, whose counters are both 0.
+            let steps = written.checked_add(1).ok_or(StorageError::state("recording generation exhausted"))?;
+            let next = generation.checked_add(steps).ok_or(StorageError::state("recording generation exhausted"))?;
+            let next_pending = pending.checked_add(steps).ok_or(StorageError::state("recording pending exhausted"))?.max(next + 1);
             let count = tx
                 .recording_execute(
                     "UPDATE g_checkout SET generation=?1,pending_version=?2 WHERE checkout_id=?3 AND generation=?4 AND pending_version=?5 AND availability='ready'",
