@@ -1490,9 +1490,12 @@ impl WriteTransaction<'_> {
         // receive record, so a file can arrive in a record before its check-in.
         let mut stock_files: BTreeSet<i64> = BTreeSet::new();
         let private_checkins = &tables.replay.private;
+        // The creation, the payload and the carrier of each published Git entry are public.
+        let published = |rid: i64| admitted.published.binary_search(&rid).is_ok();
         let expect_private = |rid: i64, public_file: bool| {
             rid != tables.shared_rid
                 && !cluster(rid)
+                && !published(rid)
                 && controls.public.binary_search(&rid).is_err()
                 && !is_wiki(rid)
                 && (issue_rids.binary_search(&rid).is_ok()
@@ -1547,10 +1550,13 @@ impl WriteTransaction<'_> {
                 let in_cluster = clusters.names.contains(uuid);
                 // Gossil wrote each private check-in and each issue, so each has a row of
                 // the private ledger.
-                let unlisted = private
+                // A published artifact has no row of the ledger, since the publish took it
+                // out in the transaction that made it public.
+                let unlisted = (private
                     && *ledger == 0
                     && (issue_rids.binary_search(rid).is_ok()
-                        || private_checkins.binary_search(rid).is_ok());
+                        || private_checkins.binary_search(rid).is_ok()))
+                    || (published(*rid) && *ledger == 1);
                 if private != expect_private(*rid, *public_file == 1)
                     || (private && (unclustered || in_cluster))
                     || (!private && !unclustered && !in_cluster && !made_public)

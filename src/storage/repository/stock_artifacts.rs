@@ -89,41 +89,6 @@ pub(super) async fn refuse_unread_events(
     Ok(())
 }
 
-/// The refusal of an `attachment` row other than a private attachment that carries a record
-/// on a Gest artifact, which is the only attachment that Gossil writes, in `gos v source add`.
-///
-/// An attachment that stock Fossil adds to a private task or project, through its web
-/// pages, is a public artifact whose A card holds the private ticket ID, so a push from
-/// the file would send that ID. That refusal names the attachment and starts its
-/// recovery with `Do not push this file`, as rule 6 of the public artifacts does. Each
-/// other such attachment gets the refusal `unsupported nonempty table: attachment`.
-/// # Arguments
-/// * `tx` - The transaction.
-/// # Returns
-/// The refusal to return.
-/// # Errors
-/// A failed query.
-pub(super) async fn attachment_refusal(
-    tx: &mut WriteTransaction<'_>,
-) -> Result<StorageError, StorageError> {
-    let rows = tx
-        .query_bound(
-            "SELECT CAST(b.uuid AS BLOB),CAST(a.target AS BLOB) FROM attachment a JOIN blob b ON b.rid=a.attachid WHERE a.attachid NOT IN(SELECT rid FROM private) AND EXISTS(SELECT 1 FROM tag t JOIN tagxref y ON y.tagid=t.tagid WHERE t.tagname='tkt-'||a.target AND y.rid IN(SELECT rid FROM private)) ORDER BY a.attachid LIMIT 1",
-            vec![],
-        )
-        .await?;
-    Ok(match rows.first().map(Vec::as_slice) {
-        Some([hash, ticket]) => {
-            let hash = text_value(hash, DIFFERS)?;
-            let ticket = text_value(ticket, DIFFERS)?;
-            StorageError::state(format!(
-                "the public attachment {hash} that stock Fossil added names the ticket {ticket} of a private task or project, so a push from this file would send its ticket ID to a clone; an attachment that the web pages of stock Fossil add to a private task writes such an artifact. Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, run fossil purge artifacts with its hash in each stock clone that holds it, and change tasks only with gos i"
-            ))
-        }
-        _ => StorageError::state("unsupported nonempty table: attachment"),
-    })
-}
-
 impl WriteTransaction<'_> {
     /// Admit each wiki page of the repository, and refuse each other kind of artifact
     /// that only stock Fossil writes.

@@ -1060,7 +1060,7 @@ $ printf '.gossil/\n.agents/*\n.claude/*\n.jlog/*\n.agent/*\n' >> .git/info/excl
 $ git status --short
 ?? agent-notes/
 $ gos v source list
-wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	private
   qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-
 ```
 
@@ -1081,7 +1081,7 @@ $ git worktree add -q ../hello-two
 $ gos v source locate wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
 added the location vtlqmoznyrkswuxpnlmqtzorkvywulsp at ~/demo/hello-two to the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello)
 $ gos v source list
-wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1
+wvokslxqkzqtkoxpmnlotklqmskxwxlk	hello	git	sha1	private
   qnmzkrtuwolxpvsyqmnktzrolwpuvxsk	~/demo/hello	default	-
   vtlqmoznyrkswuxpnlmqtzorkvywulsp	~/demo/hello-two	-	-
 $ gos v source forget wvokslxqkzqtkoxpmnlotklqmskxwxlk --path ../hello-two
@@ -1091,6 +1091,45 @@ $ git worktree remove ../hello-two
 
 Each location has its own current change, and a `gos v change` command takes the location of the current
 folder. The [command reference](cli.md#add-or-forget-a-location-of-an-entry) gives the rules.
+
+A team that shares the SQLite file can know the Git repository by one registry ID. `gos v source
+publish` makes the entry public, so a stock clone, pull or push carries it. With `--dry-run` it lists
+each artifact and field that would become public, and writes nothing. Each location, change, point and
+task stays private:
+
+```text
+$ gos v source publish wvokslxqkzqtkoxpmnlotklqmskxwxlk --dry-run
+source publish would make these public, for the registry entry wvokslxqkzqtkoxpmnlotklqmskxwxlk (hello):
+  the creation of the ticket 5b1e0c9d7a3f4e2b8c6d1a0f9e8d7c6b5a4f3e2d, the artifact 3f9a1c7e5b2d8f4a6c0e9b1d7f3a5c2e8b4d6f0a1c3e5b7d9f2a4c6e8b0d1f3a:
+    D 2026-12-15T09:30:12.412305118
+    J archived_at null
+    J body ""
+    J created_at "2026-12-15T09:30:12.412305118+00:00"
+    J gest_id "wvokslxqkzqtkoxpmnlotklqmskxwxlk"
+    J gossil_declaration "8e2c4a6f0b1d3e5a7c9f2b4d6e8a0c1f3b5d7e9a2c4f6b8d0e1a3c5f7b9d2e4a"
+    J gossil_deleted false
+    J gossil_kind artifact
+    J gossil_schema 1
+    J metadata {}
+    J project_id "lzwvnyntnrnnxryxkouussvmrmspvovl"
+    J title "hello"
+    J updated_at "2026-12-15T09:30:12.412305118+00:00"
+    K 5b1e0c9d7a3f4e2b8c6d1a0f9e8d7c6b5a4f3e2d
+    U me
+  the payload of the declaration, the artifact 8e2c4a6f0b1d3e5a7c9f2b4d6e8a0c1f3b5d7e9a2c4f6b8d0e1a3c5f7b9d2e4a:
+    {"anchor_commits":["3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a"],"backend":"git","object_format":"sha1","record_kind":"compartment","registry":{"key":"wvokslxqkzqtkoxpmnlotklqmskxwxlk","kind":"artifact","repository_id":"caeb2e5696fe8fdf5fda9f369102245231429e9f","ticket_uuid":"5b1e0c9d7a3f4e2b8c6d1a0f9e8d7c6b5a4f3e2d"},"role":"code","schema_version":1}
+  the carrier of the declaration, an attachment on the ticket 5b1e0c9d7a3f4e2b8c6d1a0f9e8d7c6b5a4f3e2d, the artifact 1a7d3e9c5f2b8a4e6d0c3f9b1e7a5d2c8f4b6e0a3d9c7f1b5e2a8d4c6f0b3e9a:
+    A gossil-compartment-8e2c4a6f0b1d3e5a7c9f2b4d6e8a0c1f3b5d7e9a2c4f6b8d0e1a3c5f7b9d2e4a.json 5b1e0c9d7a3f4e2b8c6d1a0f9e8d7c6b5a4f3e2d 8e2c4a6f0b1d3e5a7c9f2b4d6e8a0c1f3b5d7e9a2c4f6b8d0e1a3c5f7b9d2e4a
+    D 2026-12-15T09:30:12.412305119
+    U me
+  the config row gossil-compartment:hello, with the value {"id":"wvokslxqkzqtkoxpmnlotklqmskxwxlk","privacy":"shared","role":"code","store":"git"}
+These stay private: each location and its root, the current change of each location, each change with its versions, points, done marks and links, each task and project, and each check-in of a compartment.
+Dry run: nothing was written.
+```
+
+Without `--dry-run`, the publish cannot be undone, because each clone that gets the entry keeps it.
+This tutorial keeps the entry private. The [command reference](cli.md#publish-an-entry) gives the
+table of what becomes public and the refusals.
 
 ## Make another compartment
 

@@ -54,7 +54,7 @@ pub(crate) const OPEN_CAUSE: &str = "open";
 pub(crate) const BACKUP_CAUSE: &str = "backup";
 
 /// The refusal of a public artifact while the guard stands.
-pub(crate) const GUARD_REFUSAL: &str = "this SQLite file holds a restore guard, so Gossil writes nothing public: no commit on trunk or a shared branch, no shared branch and no shared tag. A restore, a backup put back in place, or a gos v open that bound a folder holding working files to this SQLite file, may have brought an older list of path patterns, so a working file that was private may now look like code. Run gos v backup --repository REPO --restore-done, where REPO is this SQLite file, to list the working files that no pattern claims now. When each of them is right, run it again with --yes to clear the guard";
+pub(crate) const GUARD_REFUSAL: &str = "this SQLite file holds a restore guard, so Gossil writes nothing public: no commit on trunk or a shared branch, no shared branch, no shared tag and no publish of a registry entry. A restore, a backup put back in place, or a gos v open that bound a folder holding working files to this SQLite file, may have brought an older list of path patterns, so a working file that was private may now look like code. Run gos v backup --repository REPO --restore-done, where REPO is this SQLite file, to list the working files that no pattern claims now. When each of them is right, run it again with --yes to clear the guard";
 
 /// Give the cause of a guard from its token.
 /// # Arguments

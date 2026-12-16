@@ -4,7 +4,7 @@
 //! Its caller must authenticate those sealed facts and the unchanged public S.
 //!
 //! ## Recommendations
-//! Admit this family only together with the immutable catalog 23 boundary.
+//! Admit this family only together with the immutable catalog 24 boundary.
 use super::history_proof::{Replay, SharedTables};
 use super::issue_ticket::assign_tags;
 use super::recording_manifest::{
@@ -947,7 +947,7 @@ pub(super) const CHECKIN_RECOVERY: &str = "Do not push this file. This build has
 
 /// The recovery from private content that stock Fossil made public in place, as
 /// `fossil publish` does.
-pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk or gos v tag add --scope shared. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
+pub(super) const PUBLISHED_RECOVERY: &str = "Do not push this file. Restore the backup that you made before you ran stock Fossil on it with gos v backup --repository REPO --restore BACKUP, and make content public only with gos, such as with a commit on trunk, gos v tag add --scope shared or gos v source publish. The restore writes the restore guard, so before a public commit, check the working files with gos v backup --repository REPO --restore-done and clear the guard with --yes";
 
 /// The first public artifact that shows private data in the rows of Fossil, the part
 /// of [`WriteTransaction::refuse_exposed`] that SQL reads. Each row gives the RID and
@@ -2346,7 +2346,7 @@ impl WriteTransaction<'_> {
     /// stored as a delta through its chain, and the cache of `work` keeps each
     /// manifest that the walk read, so the next older one applies one delta.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 23 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 24 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Content/parser ceilings.
     /// * `work` - Caller-owned content/SQL/hash allowance.
@@ -3741,6 +3741,14 @@ impl WriteTransaction<'_> {
                 "the receive records of Gossil in g_receive differ from rcvfrom, which only an edit of the file by hand does; restore a backup with gos v backup --repository REPO --restore BACKUP",
             ));
         }
+            // A ticket of Gossil is public only as a published Git entry, and each attachment
+            // has the privacy of its ticket and of its payload.
+            if let Some(error) = self.published_ticket_refusal().await? {
+                return Err(error);
+            }
+            if let Some(error) = self.attachment_privacy_refusal().await? {
+                return Err(error);
+            }
             // Check the privacy of each branch after the ledger, so that the refusal of a
             // stock `fossil publish` of a private branch names the artifact that it published.
             return super::branches::refuse_branch_rows(self, work).await;
@@ -3829,7 +3837,7 @@ impl WriteTransaction<'_> {
     /// the proof report in the order of the earlier proof, which read each table whole.
     /// The tables are then counted and read in pages.
     /// # Arguments
-    /// * `principal` - Owner authenticated by the enclosing catalog 23 admission.
+    /// * `principal` - Owner authenticated by the enclosing catalog 24 admission.
     /// * `shared_hash` - Immutable empty public S authenticated by that admission.
     /// * `limits` - Whole-operation content/parser ceilings.
     /// * `work` - Caller-owned cumulative content/SQL/hash allowance.

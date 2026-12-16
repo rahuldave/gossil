@@ -220,11 +220,11 @@ fn src_t01_two_repositories_get_their_own_ids() {
     // default mark and no current change.
     let mut expected = vec![
         (
-            format!("{first}\troot\tgit\tsha1"),
+            format!("{first}\troot\tgit\tsha1\tprivate"),
             format!("\t{}\tdefault\t-", home.join("root").display()),
         ),
         (
-            format!("{second}\tsecond <one>\tgit\tsha1"),
+            format!("{second}\tsecond <one>\tgit\tsha1\tprivate"),
             format!("\t{}\tdefault\t-", other.display()),
         ),
     ];
@@ -972,7 +972,7 @@ fn a_sha256_repository_is_registered_with_its_format() {
     let id = added.lines().next().unwrap();
     let list = gos(&home, &["v", "source", "list"]);
     let (entry, location) = list.split_once('\n').unwrap();
-    assert_eq!(entry, format!("{id}\tsha\tgit\tsha256"));
+    assert_eq!(entry, format!("{id}\tsha\tgit\tsha256\tprivate"));
     assert!(
         location.ends_with(&format!("\t{}\tdefault\t-\n", sha.display())),
         "{list}"
@@ -1256,7 +1256,7 @@ fn a_folder_name_that_is_not_utf8_needs_a_label() {
         String::from_utf8_lossy(&output.stderr)
     );
     let list = gos(&home, &["v", "source", "list"]);
-    assert!(list.contains("\todd\tgit\tsha1\n"), "{list}");
+    assert!(list.contains("\todd\tgit\tsha1\tprivate\n"), "{list}");
     // The root is not UTF-8, so the entry has a location and no default location.
     let repo = home.join("repo");
     assert_eq!(
@@ -1537,7 +1537,7 @@ fn a_closed_stdout_exits_74() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(74), "{stderr}");
     assert!(stderr.starts_with("gossil: stdout failed: "), "{stderr}");
-    assert!(gos(&home, &["v", "source", "list"]).contains("\troot\tgit\tsha1\n"));
+    assert!(gos(&home, &["v", "source", "list"]).contains("\troot\tgit\tsha1\tprivate\n"));
 }
 
 /// Add waits for the write lock that another connection holds, tries a second time

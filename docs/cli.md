@@ -54,7 +54,7 @@ writes the file again. The command first resolves each symbolic link in the path
 | `init` | The file name of the new repository |
 | `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
 | `source add` | From the locator, or from a `--repository` that agrees with it; the checkout must have a project |
-| `source locate`, `source forget` | From the locator, or from a `--repository` that agrees with it |
+| `source locate`, `source forget`, `source publish` | From the locator, or from a `--repository` that agrees with it |
 | `source list` | `--repository`, or the repository that the locator names; it needs no checkout |
 
 Each `--path` of `add`, `rm`, `revert`, `cat` and `diff` is relative to the
@@ -3500,12 +3500,14 @@ gos v source add --backend git --path PATH [--label TEXT] [--repository REPO]
 gos v source locate REG_ID --path PATH [--default] [--replace LOCATION_ID] [--repository REPO]
 gos v source forget REG_ID --path PATH [--repository REPO]
 gos v source list [--repository REPO]
+gos v source publish REG_ID [-n|--dry-run] [--repository REPO]
 ```
 
 When the code of a project lives in Git, Gossil can hold the traces of the agents and the tasks.
 The source registry of the repository names each Git repository of the project. Each entry has a
-registry ID, which is 32 letters from `k` to `z`, as a Gest ID is. The entry is private, so no
-public artifact and no stock clone holds it.
+registry ID, which is 32 letters from `k` to `z`, as a Gest ID is. A new entry is private, so no
+public artifact and no stock clone holds it. [`source publish`](#publish-an-entry) makes an entry
+public.
 
 `source add` opens the Git worktree at `PATH` and reads it only. It writes nothing under the Git
 directory. It reads the object format, `sha1` or `sha256`, and the anchor commits, which are the
@@ -3549,7 +3551,8 @@ does. It refuses a row that differs, with status 74. It does not check the attac
 
 `source list` then prints one line for each Git entry. A compartment of `gos v compartment new` is
 also an entry of the registry, and [`gos v compartment list`](#make-a-compartment) lists it. The fields
-are the registry ID, the label, the backend and the object format, with a tab between each two.
+are the registry ID, the label, the backend, the object format, and `private` or `shared`, with a tab
+between each two. An entry is `shared` after `source publish`.
 
 Below the line of the entry, `source list` prints one line for each location of the entry, in the order
 of the bytes of the roots. Each line starts with two spaces. Its fields are the location ID, the root, `default` for the default location or
@@ -3557,7 +3560,7 @@ of the bytes of the roots. Each line starts with two spaces. Its fields are the 
 
 ```text
 $ gos v source list
-pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1
+pmmuppwmrxkptkovqlpuzpmnonkntxuo	hello	git	sha1	private
   wqlrmzmtpxnkxvwsnrnqyuoklyqpztlo	/home/me/demo/hello	default	-
 ```
 
@@ -3646,6 +3649,79 @@ and an attachment that carries it. A clone and a push carry none of them. `fossi
 writes the same native rows again, and drops the Gossil tables, as for every repository.
 `gos v verify` replays each entry and compares every row. `just record-oracle` checks these facts
 with the pinned Fossil.
+
+### Publish an entry
+
+`source publish REG_ID` makes the entry of a Git repository public, under the same registry ID and the
+same ticket ID. A stock clone, pull or push then carries it, so a team that shares the SQLite file
+knows the Git repository by one ID. Each other part of the entry stays private. Here is what becomes
+public and what does not:
+
+| Part | After `source publish` |
+| ---- | ---------------------- |
+| The creation of the ticket of the entry: its ticket ID, the registry ID, the label, the ID of the project, the dates, the user and the hash of the payload | Public |
+| The payload of the declaration: the backend, the object format, the anchor commits, the registry ID, the ticket ID and the ID of the SQLite file | Public |
+| The attachment that carries the payload: its file name, the ticket ID, the date and the user | Public |
+| The config row `gossil-compartment:LABEL` | Written, with the privacy `shared` |
+| Each location: its ID, its root, its common Git directory, its device and inode | Private, in rows that no artifact holds |
+| The default location and the current change of each location | Private, in rows that no artifact holds |
+| Each change, version, point, done mark, link and description | Private |
+| Each task and project, and each native compartment with its patterns and check-ins | Private |
+
+The publish writes no new artifact and no receive record. It removes the rows of the three
+artifacts in the table `private` and in the private ledger, and adds them to the table `unclustered`.
+A stock push then names each of them to the remote, and sends it only when the remote lacks it. The
+ID of the project becomes public, because the ticket holds it.
+
+Stock `fossil publish` also adds the artifacts to the table `unsent`, so that a push sends them
+unasked. The publish of Gossil adds no row to `unsent`. Fossil 2.29 fails the whole push when it sends
+an attachment to a clone that already holds it, with `UNIQUE constraint failed: attachment.attachid`.
+So with an `unsent` row, the first push to a clone made after the publish would fail. `gos v verify`
+refuses an `unsent` row of a published artifact.
+
+`-n` or `--dry-run` prints the list of what would become public, and writes nothing. The list gives
+the payload, the config row, and each card of the ticket and of the attachment except the Z card. A
+publish prints the same list, and then says that it cannot be undone. No `gos` command makes an
+artifact private again, and each clone that holds it keeps it. For an entry that is public already,
+the command writes nothing, says so and exits with status 0.
+
+The publish runs in one transaction. It checks the repository as each write does, then makes the three
+artifacts public. It runs the full proof of `gos v verify` before it commits, so a SQLite file that the
+proof refuses gets no publish. A dry run runs the same proof and rolls back.
+
+`source publish` refuses these, and writes nothing:
+
+| Status | Case |
+| ------ | ---- |
+| 64 | A usage error, such as a missing `REG_ID`, an argument that is no registry ID and no name of a compartment, or the label of a Git entry in place of its ID. |
+| 74 | The restore guard, which refuses each public write until `gos v backup --restore-done --yes` clears it. Another failure to read or write. |
+| 78 | A `REG_ID` that names no entry. `main`, the code of the repository. `issues`, the compartment of the tasks. Each native compartment, `agent` included, by name or by ID, because its name and its patterns would enter a public ticket. |
+
+The Fossil lock of `gos v lock` does not stop a publish, because it stops only stock Fossil.
+
+`gos v verify` and each write admit a published entry only in one state. The ticket of the entry has
+one artifact, and the ticket, the payload and the attachment are all public, or all private. A
+published artifact has no row of the private ledger. A write of a record and `verify` also check that
+the config row names the entry as shared, and other writes do not read that row.
+
+`gos v verify` and each write refuse each of these, by the hash of the artifact:
+
+- an entry that is half published, such as a public ticket with a private attachment, which a stock
+  `fossil publish` of one artifact leaves;
+- a public ticket of a task, a project, a native compartment or a change;
+- a second artifact on the ticket of a published entry, such as a stock `fossil ticket change`;
+- a public attachment that is not the carrier of the declaration, such as a stock
+  `fossil attachment add`.
+
+A stock clone of the SQLite file has none of the tables of Gossil, so `gos` does not open it. No command
+yet lets a second SQLite file of Gossil use the published entry. With the pinned Fossil,
+`just record-oracle` checks that both clone forms and a push hold the three artifacts. It also checks
+that they hold no byte of a location, a change, a point, a task or a check-in of a compartment. It
+checks clones made before the publish and clones made after it. The first push and the first pull to
+each clone pass, and `gos v verify` passes after each.
+
+Every version, point, change and link that this build writes stays private. A publish of a change, a
+task or a point is in the section [Not yet in Gossil](tutorial.md#not-yet-in-gossil) of the tutorial.
 
 ## Make a compartment
 
@@ -3805,9 +3881,10 @@ refuse a SQLite file of this build by its marker. Each command also refuses the 
 `gossil-agentic-glob`, where 0.62.0 kept the agentic paths. The message names the row and the
 way to remove it.
 
-Only a shared compartment, `main` in this build, has a row `gossil-compartment:NAME` in the table
-`config`. Stock `fossil clone` of the SQLite file, in both forms `FILE` and `file://`, keeps every row
-of `config`, so a private compartment has no such row. `gos v verify` refuses a row of a private
+Only a shared compartment has a row `gossil-compartment:NAME` in the table `config`. The shared
+compartments are `main` and each Git entry that `gos v source publish` made public. Stock
+`fossil clone` of the SQLite file, in both forms `FILE` and `file://`, keeps every row of `config`, so
+a private compartment has no such row. `gos v verify` refuses a row of a private
 compartment, a row that differs from the registry, and two compartments that hold one pattern.
 `just tutorial-fossil` checks with the pinned Fossil that no clone of the SQLite file holds the name,
 the ID, the ticket or a pattern of a private compartment.

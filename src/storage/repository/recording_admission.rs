@@ -948,18 +948,18 @@ impl WriteTransaction<'_> {
             // `accesslog` and `admin_log` are left out: stock Fossil writes a row of a
             // login or of an admin change there. A row names no artifact, and a sync
             // never sends it.
-            // Each attachment must be a private carrier on an artifact entity. The full
-            // proof admits each carrier; this check scans the rows, whose count grows with
-            // the records.
+            // Each attachment must be a carrier on an artifact entity, and the rule of a
+            // published entry, which runs first, checks its privacy. The full proof admits
+            // each carrier. This check scans the rows, whose count grows with the records.
             (
                 "attachment",
-                "SELECT EXISTS(SELECT 1 FROM attachment a WHERE NOT (EXISTS(SELECT 1 FROM private p WHERE p.rid=a.attachid) AND EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=a.target AND k.gossil_kind='artifact')))",
+                "SELECT EXISTS(SELECT 1 FROM attachment a WHERE NOT EXISTS(SELECT 1 FROM ticket k WHERE k.tkt_uuid=a.target AND k.gossil_kind='artifact'))",
             ),
             ("chat", "SELECT EXISTS(SELECT 1 FROM chat)"),
             ("concealed", "SELECT EXISTS(SELECT 1 FROM concealed)"),
             ("forumpost", "SELECT EXISTS(SELECT 1 FROM forumpost)"),
             ("g_admission", "SELECT EXISTS(SELECT 1 FROM g_admission)"),
-            // The tables of catalog 23 that this build does not write yet, and the rules of
+            // The tables of catalog 24 that this build does not write yet, and the rules of
             // the seven that `gos v change start`, `bind`, `done`, `link` and `unlink`
             // write: a change, its links to tasks, the current change, a version, a point,
             // a withdrawal of a point and a done mark. The full proof replays each row;
@@ -1120,11 +1120,14 @@ impl WriteTransaction<'_> {
         // `g_purged` and `shun` hold the record of `gos v purge`, which its own rules
         // prove.
         self.prove_purges().await?;
+        // A private attachment needs a private ticket and payload, and a public one is the
+        // carrier of a published Git entry. A public ticket of another kind is left to
+        // `refuse_exposed`, which names it after the rule of the ledger.
+        if let Some(error) = self.attachment_privacy_refusal().await? {
+            return Err(error);
+        }
         for &(table, sql) in GUARDS {
             if self.query_bound(sql, vec![]).await? != vec![vec![Value::Integer(0)]] {
-                if table == "attachment" {
-                    return Err(super::stock_artifacts::attachment_refusal(self).await?);
-                }
                 return Err(StorageError::state(format!(
                     "unsupported nonempty table: {table}"
                 )));

@@ -65,13 +65,13 @@ pub use repository::{
     IssueMatch, IssueRecord, IssueTicket, LinkCheckin, LocalOwnerRepository, MaterializeKind,
     NamedChange, OtherLeaf, PathsChange, PathsEdit, PathsEdited, PendingAdd, PointAt, PointEntry,
     PointMember, PointUnlink, PointWritten, PointsAt, PrivateIssueRequest, PrivateRecordWrite,
-    PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest, PurgeOutcome, PurgePlan,
-    PurgeRequest, PurgeScope, PurgedEntry, RecordReference, RecordedCheckin, RevertAction,
-    RevertLine, RevertOutcome, RevertRequest, SharedView, SkippedEntry, SkippedPath, SourceEntry,
-    SourceForgotten, SourceLocate, SourceLocated, SourceLocation, TagEntry, TagOutcome, TagRequest,
-    TakenIn, TrackedChange, TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine,
-    UndoNote, UndoOutcome, UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary,
-    VersionStamp,
+    PrivateRecordingOutcome, PrivateRecordingRequest, ProjectInitRequest, PublishedArtifact,
+    PurgeOutcome, PurgePlan, PurgeRequest, PurgeScope, PurgedEntry, RecordReference,
+    RecordedCheckin, RevertAction, RevertLine, RevertOutcome, RevertRequest, SharedView,
+    SkippedEntry, SkippedPath, SourceEntry, SourceForgotten, SourceLocate, SourceLocated,
+    SourceLocation, SourcePublished, TagEntry, TagOutcome, TagRequest, TakenIn, TrackedChange,
+    TrackedState, TrackingLimits, UndoAction, UndoDirection, UndoLine, UndoNote, UndoOutcome,
+    UndoRequest, UpdateOutcome, UpdateRequest, UserSource, VerifySummary, VersionStamp,
 };
 pub use repository::{CaptureEntry, CaptureExportOutcome, CaptureExportRequest, capture_shown};
 pub(crate) use repository::{EVENT_ROW_BYTES, FIXED_COMPARTMENT_NAMES, UNMETERED, to_hex};

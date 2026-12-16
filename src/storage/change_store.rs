@@ -143,21 +143,20 @@ fn json_string(text: &str) -> String {
 
 /// Give the privacy of one `g_compartment` row (D2).
 ///
-/// Only `main` is shared. `issues` and every registry entry are private.
+/// `main` is shared, and so is each Git entry that `gos v source publish` published. `issues`,
+/// each native compartment and each other Git entry are private.
 /// # Arguments
 /// * `row` - A row of `g_compartment`, in column order.
+/// * `published` - The registry ID of each published Git entry.
 /// # Returns
 /// `shared` or `private`.
-fn privacy_of(row: &[Value]) -> &'static str {
-    let name = row.get(2).and_then(Value::as_text).map(String::as_str);
-    if name == Some("main")
+fn privacy_of(row: &[Value], published: &BTreeSet<String>) -> &'static str {
+    let text = |at: usize| row.get(at).and_then(Value::as_text).map(String::as_str);
+    let main = text(2) == Some("main")
         && row.get(3) == Some(&Value::Text("code".into()))
-        && row.get(8) == Some(&Value::Null)
-    {
-        "shared"
-    } else {
-        "private"
-    }
+        && row.get(8) == Some(&Value::Null);
+    let git = text(5) == Some("git") && text(1).is_some_and(|id| published.contains(id));
+    if main || git { "shared" } else { "private" }
 }
 
 /// Give the expected config row of one `g_compartment` row (D3, as changed on 2026-12-09).
@@ -168,12 +167,13 @@ fn privacy_of(row: &[Value]) -> &'static str {
 /// the store of the compartment, with its keys in byte order and no space.
 /// # Arguments
 /// * `row` - A row of `g_compartment`, in column order.
+/// * `published` - The registry ID of each published Git entry.
 /// # Returns
 /// The key and the value, or `None` for a private compartment.
-fn config_row(row: &[Value]) -> Option<(String, String)> {
+fn config_row(row: &[Value], published: &BTreeSet<String>) -> Option<(String, String)> {
     let field = |at: usize| row.get(at).and_then(Value::as_text);
     let (id, name, role, store) = (field(1)?, field(2)?, field(3)?, field(4)?);
-    let privacy = privacy_of(row);
+    let privacy = privacy_of(row, published);
     if privacy != "shared" {
         return None;
     }
@@ -207,7 +207,7 @@ pub(super) fn main_config(id: &str) -> (String, String) {
         Value::Null,
     ];
     // The row has every column of `g_compartment`, so `config_row` gives a value.
-    config_row(&row).unwrap_or_default()
+    config_row(&row, &BTreeSet::new()).unwrap_or_default()
 }
 
 /// Refuse a registry entry whose ticket does not follow the rule of its backend for the
@@ -1399,6 +1399,8 @@ pub struct SourceEntry {
     /// The location ID and the change key of each location of the entry that has a current
     /// change, in the order of the location ID (SRC-11).
     pub currents: Vec<(String, String)>,
+    /// Whether `gos v source publish` published the entry, whose ticket is then public.
+    pub shared: bool,
 }
 
 /// One compartment, as `gos v compartment list` and `show` print it.
@@ -1445,6 +1447,11 @@ pub(super) struct AdmittedRecords {
     pub(super) compartments: Vec<Vec<Value>>,
     /// The K and the source of each change, by its key.
     pub(super) changes: BTreeMap<String, (String, Source)>,
+    /// The registry ID of each published Git entry.
+    pub(super) published: BTreeSet<String>,
+    /// The RID of each artifact of a published Git entry, its creation, its payload and
+    /// its carrier, sorted.
+    pub(super) published_rids: Vec<i64>,
 }
 
 /// Write bytes as lowercase hex.
@@ -1697,6 +1704,7 @@ impl WriteTransaction<'_> {
     /// registry with the stored rows, which the full proof checks against the tickets.
     /// # Arguments
     /// * `compartments` - The rows of `g_compartment`, in column order.
+    /// * `published` - The registry ID of each published Git entry.
     /// * `work` - The operation's content ledger.
     /// # Returns
     /// Success when the config rows are exactly the expected rows.
@@ -1706,11 +1714,12 @@ impl WriteTransaction<'_> {
     pub(super) async fn check_compartment_config(
         &mut self,
         compartments: &[Vec<Value>],
+        published: &BTreeSet<String>,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         let mut expected: BTreeMap<String, String> = compartments
             .iter()
-            .filter_map(|row| config_row(row))
+            .filter_map(|row| config_row(row, published))
             .collect();
         let held =
             bounded_rows(self, COMPARTMENT_CONFIG, vec![], usize::MAX, 1 << 16, work).await?;
@@ -1940,7 +1949,7 @@ impl WriteTransaction<'_> {
     /// The facts of each carrier, the expected `g_compartment` row of each entry, and the
     /// key, K and source of each change.
     /// # Errors
-    /// Refuses a public attachment through [`super::stock_artifacts::attachment_refusal`],
+    /// Refuses a public attachment through `attachment_privacy_refusal` of `source_publish.rs`,
     /// each broken rule above by name, a row that differs from replay with [`DIFFERS`] or
     /// [`CHANGES_DIFFER`], exhausted ceilings and SQL failures.
     pub(super) async fn admit_records(
@@ -1982,6 +1991,13 @@ impl WriteTransaction<'_> {
         let mut dones: BTreeMap<String, Vec<RecordRef>> = BTreeMap::new();
         let mut implemented: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut done_rows: Vec<Vec<Value>> = Vec::new();
+        // The registry ID and the artifacts of each published Git entry.
+        let mut published = BTreeSet::new();
+        let mut published_rids: Vec<i64> = entities
+            .values()
+            .filter(|entity| entity.public)
+            .map(|entity| entity.rid)
+            .collect();
         let mut after = i64::MIN;
         loop {
             work.charge_decoded(256 * 512 + 512)?;
@@ -2005,10 +2021,11 @@ impl WriteTransaction<'_> {
                 // `isLatest` is 1 for the carrier whose date is the latest of its target
                 // and filename, as Fossil sets it after each insert.
                 let latest = i64::from(row.get(5) == row.get(11));
-                // The carrier is private. The guard of the tables that stay empty, which
-                // the proof runs first, refuses a public attachment by name.
+                // The carrier has the privacy of its ticket, which is public only for a
+                // published Git entry. The rule of a published entry, which the proof runs
+                // first, refuses each other public attachment by name.
                 let expected = [
-                    Value::Integer(1),
+                    Value::Integer(i64::from(!entity.public)),
                     Value::Integer(latest),
                     Value::Text(carrier.payload_hash.clone()),
                     Value::Text(carrier.target.clone()),
@@ -2084,6 +2101,11 @@ impl WriteTransaction<'_> {
                     artifacts: &entity.artifacts,
                     before: Some(rid),
                 };
+                // `prove_ticket` admits on a public entity only the carrier of its declaration.
+                if entity.public {
+                    published.insert(entity.gest_id.clone());
+                    published_rids.extend([rid, fact.payload_rid]);
+                }
                 // `admit_carrier` refuses every other kind.
                 if let Record::Compartment(declaration) = record {
                     for anchor in &declaration.anchor_commits {
@@ -2377,7 +2399,11 @@ impl WriteTransaction<'_> {
         }
         let mut compartments: Vec<Vec<Value>> = compartments.into_values().collect();
         compartments.sort_by(|a, b| a[1].as_text().cmp(&b[1].as_text()));
+        published_rids.sort_unstable();
+        published_rids.dedup();
         Ok(AdmittedRecords {
+            published,
+            published_rids,
             facts,
             compartments,
             changes: changes
@@ -2443,18 +2469,14 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        let [row] = payload.as_slice() else {
+        let [_] = payload.as_slice() else {
             return Err(StorageError::state(format!(
                 "the record carrier {hash} names the payload {}, which the repository does not hold",
                 carrier.payload_hash
             )));
         };
-        if row.get(2) != Some(&Value::Integer(1)) {
-            return Err(StorageError::state(format!(
-                "the record payload {} is public",
-                carrier.payload_hash
-            )));
-        }
+        // A payload has the privacy of its ticket. `attachment_privacy_refusal`, which runs
+        // before the proof, and `expect_shared_tables`, after it, refuse each other privacy.
         let (payload_rid, payload_receipt, bytes) = self
             .recorded_content(principal, &carrier.payload_hash, work)
             .await?;
@@ -3782,7 +3804,9 @@ impl WriteTransaction<'_> {
             budget,
         )
         .await?;
-        tx.check_compartment_config(&rows, budget).await?;
+        let published = tx.published_registry().await?;
+        tx.check_compartment_config(&rows, &published, budget)
+            .await?;
         tx.refuse_overlaps(&native, budget).await?;
         Ok(slots
             .into_iter()
@@ -3988,6 +4012,7 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits, &mut budget).await?;
             let mut entries = Vec::new();
             let mut git = BTreeSet::new();
+            let published = tx.published_registry().await?;
             for (row, declaration) in tx.declared_entries(&self.principal, &mut budget).await? {
                 let registry_id = text(row.first())?;
                 let ticket = text(row.get(4))?;
@@ -4024,6 +4049,7 @@ impl LocalOwnerRepository {
                 let currents = bounded_rows(&mut tx, "SELECT x.location_id,x.change_key FROM g_current_change x JOIN g_source_location l ON l.owner_id=x.owner_id AND l.location_id=x.location_id WHERE x.owner_id=?1 AND l.registry_id=?2 ORDER BY x.location_id", vec![Value::Text(self.principal.owner.clone()), Value::Text(registry_id.clone())], usize::MAX, 1 << 10, &mut budget).await?;
                 let currents = currents.iter().map(|row| Ok((text(row.first())?, text(row.get(1))?))).collect::<Result<Vec<_>, StorageError>>()?;
                 entries.push(SourceEntry {
+                    shared: published.contains(&registry_id),
                     registry_id,
                     label: artifact.title.clone(),
                     backend,
@@ -4041,7 +4067,7 @@ impl LocalOwnerRepository {
             check_labels(entries.iter().map(|entry| entry.label.as_str()))?;
             tx.admit_locations(&self.principal, &git, row_bytes, &mut budget).await?;
             let rows = bounded_rows(&mut tx, ALL_COMPARTMENTS, vec![], usize::MAX, row_bytes, &mut budget).await?;
-            tx.check_compartment_config(&rows, &mut budget).await?;
+            tx.check_compartment_config(&rows, &published, &mut budget).await?;
             let mut all = Vec::new();
             for row in &rows {
                 let field = |at: usize| row.get(at).and_then(Value::as_text).cloned();
@@ -4053,7 +4079,7 @@ impl LocalOwnerRepository {
                     store: field(4).unwrap_or_default(),
                     // D2: the privacy of the registry, which the config row of a shared
                     // compartment repeats, as the check above proved.
-                    privacy: privacy_of(row).to_owned(),
+                    privacy: privacy_of(row, &published).to_owned(),
                     ticket: entry.map(|entry| entry.ticket.clone()),
                     paths: entry.and_then(|entry| entry.paths.clone()),
                     id,

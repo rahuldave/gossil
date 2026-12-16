@@ -848,7 +848,7 @@ async fn verify_refuses_each_changed_record_row() {
         ("the artifact title", "UPDATE g_gest_artifacts SET title='other'".to_owned(), "differ"),
         ("no artifact row", "DELETE FROM g_gest_artifacts".to_owned(), "differ"),
         ("a public carrier", "DELETE FROM private WHERE rid=(SELECT attachid FROM attachment)".to_owned(), "Do not push this file"),
-        ("a public payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}')"), "no longer in the table private"),
+        ("a public payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}')"), "is half published"),
         ("a deleted payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM g_private_ledger WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which the repository does not hold"),
         ("a purged payload", format!("DELETE FROM private WHERE rid=(SELECT rid FROM blob WHERE uuid='{payload}');DELETE FROM blob WHERE uuid='{payload}'"), "which no artifact holds"),
         ("a carrier on a project ticket", format!("UPDATE attachment SET target='{PROJECT_K}'"), attachment),
@@ -2281,4 +2281,40 @@ async fn locate_and_forget_check_again_in_the_transaction() {
         .await
         .unwrap_err();
     assert!(refused.to_string().contains("has no location"), "{refused}");
+}
+
+/// `publish_source` refuses an ID of no Git entry and writes nothing. A stale config row of
+/// the label of the entry, which no command writes, gets the value of the published entry,
+/// and `verify` admits the result.
+#[tokio::test]
+async fn publish_source_refuses_an_unknown_id_and_replaces_a_stale_config_row() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = repository(&temp.path().join("repo")).await;
+    add(&mut owner, K, "m", ANCHOR).await.unwrap();
+    let before = snapshot(&mut owner).await;
+    let refused = owner
+        .publish_source(&"k".repeat(32), false, limits().admission)
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("no registry entry of a Git repository has the ID"),
+        "{refused}"
+    );
+    assert_eq!(snapshot(&mut owner).await, before);
+    tamper(
+        &mut owner,
+        "INSERT INTO config(name,value,mtime) VALUES('gossil-compartment:proj-m','stale',0)",
+    )
+    .await;
+    let done = owner
+        .publish_source(&"m".repeat(32), false, limits().admission)
+        .await
+        .unwrap();
+    assert!(!done.already);
+    assert_eq!(done.artifacts.len(), 3);
+    owner.verify(limits().admission).await.unwrap();
+    let entries = owner.source_entries(limits().admission).await.unwrap();
+    assert!(entries[0].shared);
 }

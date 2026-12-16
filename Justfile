@@ -268,6 +268,7 @@ record-oracle:
         exit 5
     fi
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test vcs_source_cli stock_fossil_reads_a_source_entry -- --ignored --exact
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test source_publish_cli stock_fossil_clones_a_published_entry_and_nothing_private -- --ignored --exact
 
 # Add the same tree with fossil add DIR and gos v add --path DIR in the pinned Fossil reference, compare the tracked paths, their row order and the file list of each check-in, and check the gos repository with stock Fossil; exit 5 means not-run.
 add-oracle:

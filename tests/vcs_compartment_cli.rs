@@ -1506,7 +1506,12 @@ fn the_proof_refuses_each_edited_row_of_a_ticket_change() {
 /// and to free a path that a working copy keeps for an undo.
 #[test]
 fn edit_refuses_to_give_a_path_away_or_drop_an_undo_state() {
-    let (_temp, home) = fixture(true);
+    // Take a fixture whose agent ID sorts before "s", so that each new compartment
+    // below sorts after it with a chance of at least one half.
+    let (_temp, home) = (0..64)
+        .map(|_| fixture(true))
+        .find(|(_, home)| field_of(home, "agent", "id").as_str() < "s")
+        .unwrap();
     gos(
         &home,
         &["v", "compartment", "edit", "agent", "--add-path", "k/*"],
