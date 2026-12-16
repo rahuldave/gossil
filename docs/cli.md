@@ -49,7 +49,7 @@ writes the file again. The command first resolves each symbolic link in the path
 
 | Commands | Repository and checkout |
 |---|---|
-| `info`, `add`, `rm`, `status`, `commit`, `update`, `checkout`, `revert`, `undo`, `redo`, `timeline`, `log`, `cat`, `diff`, `branch`, `tag`, `close`, `user` | From the locator, or from `--repository` and `--checkout` that agree with it |
+| `info`, `add`, `rm`, `status`, `commit`, `update`, `checkout`, `revert`, `undo`, `redo`, `timeline`, `log`, `cat`, `diff`, `branch`, `tag`, `fork`, `close`, `user` | From the locator, or from `--repository` and `--checkout` that agree with it |
 | `open` | `--repository` and `--checkout`, always |
 | `init` | The file name of the new repository |
 | `verify`, `backup`, `lock`, `unlock` | `--repository`; they need no checkout |
@@ -73,7 +73,7 @@ root, as `fossil add`, `fossil rm`, `fossil revert` and `fossil diff` do.
 `just path-oracle` compares these paths with the pinned Fossil.
 
 A command that writes an artifact, `commit`, `branch new`, `branch close`,
-`branch reopen`, `tag add` and `tag cancel`, takes its user from `--user USER`. Without
+`branch reopen`, `tag add`, `tag cancel` and `fork`, takes its user from `--user USER`. Without
 it, the command takes the first of these, in the order of Fossil's `user_select`:
 
 1. The default user of the checkout, which `gos v user default USER` sets. It is the
@@ -2332,6 +2332,103 @@ A second history moves one working copy from the shared branch `release-1` to a
 private branch and back, with a commit on each branch. A rebuild gives the same
 native rows, and `fossil open` at each private check-in gives the files of
 `gos v checkout`. Both forms of a stock clone, and a push, hold no private content.
+
+## Fork a new working copy at a version
+
+`fork` starts a new branch at a version and opens a new working copy of it in another
+folder, in one command. Use it to try several ideas side by side, each with its own notes.
+
+```sh
+gos v fork A1 --root ../roses --branch roses
+```
+
+It does the work of `branch new NAME VERSION` and of `open --root DIR` at the new branch. The
+working copy where the fork runs keeps its head, its notes, its rows and its working files. The fork
+finds the SQLite file and that working copy from the folder where it runs, as each `gos v` command
+does. It takes these arguments:
+
+- **VERSION** is any name of a version of the code that `update` takes, `point:PREFIX` included.
+  The fork reads `current` and `prev` in the working copy where it runs. Without VERSION the fork
+  starts at the head of that working copy. With `point:PREFIX` the fork starts at the one check-in
+  of the code of the point.
+- **`--root DIR`** names the folder of the new working copy. When DIR is missing, the fork creates it,
+  with the mode that the umask gives. It creates only the last part of the path, so the parent of DIR
+  must exist. An existing DIR must be an empty folder. A fork makes a new tree, so it refuses a folder
+  that holds any entry, even a `.gossil` folder, and names the first entry. To open a working copy in a
+  folder with working files, use `gos v open --root DIR`.
+- **`--branch NAME`** names the new branch, under the name rules of `branch new`.
+- **`--scope shared`** makes the branch shared. Without it the branch is private.
+- **`--checkout ID`** names the new working copy. Without it the ID is NAME.
+- **`--user`, `--date-override` and `--allow-future`** work as for `branch new`. The fork has no
+  `--dry-run`, because `open` has none.
+
+The fork prints `New branch: HASH`, then the line `Opened checkout ...` of `open`, then the lines of
+its update, as `update` prints them. With `point:PREFIX`, a line `NOTE:` follows for each
+compartment whose check-in in the point differs from the notes that the new working copy shows. Each
+such line names the `gos v cat -r` that reads the notes of the point, and the `gos v revert -r` that
+brings them onto the new branch.
+
+The first check-in of NAME holds the tree of VERSION, as `branch new` writes it, and the fork writes
+no check-in of a compartment. The new working copy shows, for each compartment, the notes of the
+version. The first commit of notes there starts the compartment branch of NAME, after those notes.
+When VERSION is the open leaf of its branch, a later commit of notes at VERSION first pins the notes
+of the new branch. So the fork keeps the notes that it started with.
+
+The fork does not carry unsaved changes. On standard error it names each changed path of the working
+copy where it runs, and it leaves the changes there.
+
+A private fork writes a private check-in, as `branch new` does. A shared fork writes a public check-in
+with the bytes of `fossil branch new` and the config row `gossil-branch:NAME`. A shared fork refuses a
+private VERSION, and refuses while the restore guard stands. A fork never writes the guard, because
+it takes only a new or empty folder.
+
+### When a fork stops
+
+The fork works in three steps. One write transaction registers the new working copy at the shared
+root and writes the first check-in of NAME. Then the fork writes the locator of DIR, and then the
+update of `open` moves the new working copy to that check-in.
+
+A refusal before the transaction commits writes nothing, and removes a DIR that the fork created.
+The transaction reads DIR again by its descriptor, so an entry that appeared in DIR since the first
+check refuses there too.
+
+After the transaction commits, the branch and the working copy stay. DIR was empty, so the update can
+then fail only in these cases:
+
+- A failure of the disk.
+- An entry that appeared in DIR after the transaction.
+- A concurrent write. It is another writer that holds the lock past the busy timeout, or a
+  `gos v purge files` of a path of the new branch.
+
+In each case the fork exits 1 and names `gos v update NAME`. The refusal of the update follows, and it
+says that nothing was changed. The message is true only of the update, because the branch and the
+working copy stay.
+
+Fix the cause, then run `gos v update NAME` in DIR. Until then the working copy is at the shared root, and
+`gos v status` there may name the tip of `trunk` and a plain `gos v update`. Do not run that plain
+update, because it goes to the tip of `trunk` and not to NAME.
+
+When the locator is missing, run `gos v open --repository REPO --checkout ID` in DIR, then `gos v
+update NAME`. The open writes the restore guard, as each rebuild of a lost locator does. While the
+guard stands, Gossil refuses each public write. Run `gos v backup --repository REPO --restore-done` to
+list the working files to check, then `gos v backup --repository REPO --restore-done --yes` to clear the
+guard. To
+remove a fork that stopped, run `gos v close --force` in DIR and `gos v branch close NAME`.
+
+### Refusals of a fork
+
+| Case | Status |
+|---|---|
+| DIR exists and is no folder or holds an entry, its parent is missing, it overlaps a working copy, or the ID is registered | 1 |
+| A name that `branch new` refuses, the name of an open branch, or the name of the branch of VERSION | 1 |
+| `--scope shared` at a private VERSION, or while the restore guard stands | 1 |
+| A check-in of a compartment or `task:ID` as VERSION, a point with no one check-in of the code, or a version that `update` refuses, such as one that holds a working file that `gos v purge` removed or a path in a folder `.gossil` | 1 |
+| No `--user` and no default user | 1 |
+| `--scope` in another form, `--dry-run`, and the other flags of `fossil open` that this build lacks | 69 |
+| `.git` at the root of DIR or of the working copy where the fork runs | 78 |
+
+When the ID is NAME and another working copy has that ID, the refusal names `--checkout ID`. Over a
+Git worktree the code forks in Git, so the fork exits 78 and writes nothing.
 
 ## Tag a check-in
 
@@ -4777,7 +4874,7 @@ point with two or more needs `--compartment NAME`, and `main` names the code. An
 changes stops the move, as the section [write one part](#write-one-part) says, and `gos v undo` takes an
 `update` back.
 
-`revert`, `branch`, `tag` and `capture export` take no point. A new working copy shows a version of the
+`fork` starts at the one check-in of the code of a point. `revert`, `branch`, `tag` and `capture export` take no point. A new working copy shows a version of the
 code, so `open` refuses a point and a task as its VERSION. It exits with status 1 before it registers
 the working copy.
 

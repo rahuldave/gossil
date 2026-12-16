@@ -161,89 +161,29 @@ impl LocalOwnerRepository {
         )?;
         let (root, metadata) = real_directory(root, limits)?;
         let mut tx = self.store.begin_write().await?;
-        let result =
-            async {
-                tx.check_admission_budgeted(&self.principal, &mut budget)
-                    .await?;
-                tx.require_native_checkout().await?;
-                tx.check_recording_state(&self.principal, limits, &mut budget)
-                    .await?;
-                let count = tx.checkout_inventory().await?;
-                // The admission above checked each registration, so each row decodes.
-                let registered = tx
-                    .query_bound("SELECT CAST(c.checkout_id AS BLOB),CAST(c.root AS BLOB),CAST(o.root_device AS BLOB),CAST(o.root_inode AS BLOB) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id ORDER BY c.checkout_id", vec![])
-                    .await?;
-                for row in &registered {
-                    let (id, other, _, _) = super::recording_admission::decode_registration_row(row)?;
-                    refuse_overlap(checkout_id, &root, &id, Path::new(&other))?;
-                }
-                let head = tx.public_root().await?;
-                registration_boundary(8)?;
-                tx.execute_bound(
-                    "INSERT INTO g_checkout(checkout_id,root,head,generation,pending_version,availability) VALUES(?1,?2,?3,0,0,'ready')",
-                    vec![
-                        Value::Text(checkout_id.into()),
-                        Value::Text(root.to_str().unwrap().into()),
-                        Value::Text(head.clone()),
-                    ],
-                )
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut budget)
                 .await?;
-                registration_boundary(1)?;
-                tx.execute_bound(
-                    "INSERT INTO g_checkout_owner VALUES(?1,?2,?3,?4)",
-                    vec![
-                        Value::Text(checkout_id.into()),
-                        Value::Text(self.principal.owner.clone()),
-                        Value::Text(metadata.dev().to_string()),
-                        Value::Text(metadata.ino().to_string()),
-                    ],
-                )
+            tx.require_native_checkout().await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
                 .await?;
-                registration_boundary(2)?;
-                require_checkout_count_update(tx.execute_bound(
-                "UPDATE g_storage SET checkout_count=checkout_count+1 WHERE singleton=1 AND checkout_count=?1",
-                vec![Value::Integer(i64::try_from(count).map_err(|_| StorageError::state("checkout count overflow"))?)],
-            ).await?)?;
-                registration_boundary(3)?;
-                let fingerprint = tx
-                    .initial_checkout_fingerprint(limits.parser.input_bytes)
-                    .await?;
-                let ids = tx
-                    .query_bound(
-                        "SELECT rid FROM blob WHERE uuid=?1",
-                        vec![Value::Text(head.clone())],
-                    )
-                    .await?;
-                let rid = initial_rid(&ids)?;
-                for (index, (name, value)) in [
-                    ("checkout", rid.to_string()),
-                    ("checkout-hash", head.clone()),
-                    ("fingerprint", fingerprint),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    tx.execute_bound(
-                        "INSERT INTO g_vvar VALUES(?1,?2,?3)",
-                        vec![
-                            Value::Text(checkout_id.into()),
-                            Value::Text(name.into()),
-                            Value::Text(value),
-                        ],
-                    )
-                    .await?;
-                    registration_boundary(4 + index)?;
-                }
-                tx.guard_new_binding(&root).await?;
-                tx.check_recording_state(&self.principal, limits, &mut budget)
-                    .await?;
-                let view = tx
-                    .read_checkout_view_budgeted(&self.principal, checkout_id, &mut budget)
-                    .await?;
-                registration_boundary(7)?;
-                Ok(view)
-            }
-            .await;
+            tx.insert_registration(
+                &self.principal,
+                checkout_id,
+                &root,
+                &metadata,
+                limits.parser.input_bytes,
+            )
+            .await?;
+            tx.check_recording_state(&self.principal, limits, &mut budget)
+                .await?;
+            let view = tx
+                .read_checkout_view_budgeted(&self.principal, checkout_id, &mut budget)
+                .await?;
+            registration_boundary(7)?;
+            Ok(view)
+        }
+        .await;
         let result = tx.record(result);
         tx.commit().await?;
         result
@@ -412,6 +352,97 @@ impl WriteTransaction<'_> {
             return Err(StorageError::state("native checkout requires catalog7"));
         }
         Ok(())
+    }
+
+    /// Insert the rows of one new registration at the shared root, and run the binding rule
+    /// of the restore guard for its folder.
+    ///
+    /// `register_checkout` and `fork_checkout` call it in their own transaction, after the
+    /// admission of the SQLite file.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `checkout_id` - The new ID, already bounded by `check_id`.
+    /// * `root` - The canonical folder, from `real_directory`.
+    /// * `metadata` - Its metadata, whose device and inode the registration keeps.
+    /// * `width` - The ceiling of one value, from the parser limits.
+    /// # Returns
+    /// Whether the binding rule wrote the restore guard.
+    /// # Errors
+    /// Refuses an ID or a root that a registration holds, a root inside a registered root
+    /// or holding one, and SQL failures.
+    pub(super) async fn insert_registration(
+        &mut self,
+        principal: &Principal,
+        checkout_id: &str,
+        root: &Path,
+        metadata: &std::fs::Metadata,
+        width: usize,
+    ) -> Result<bool, StorageError> {
+        let count = self.checkout_inventory().await?;
+        // The admission above checked each registration, so each row decodes.
+        let registered = self
+            .query_bound("SELECT CAST(c.checkout_id AS BLOB),CAST(c.root AS BLOB),CAST(o.root_device AS BLOB),CAST(o.root_inode AS BLOB) FROM g_checkout c JOIN g_checkout_owner o ON o.checkout_id=c.checkout_id ORDER BY c.checkout_id", vec![])
+            .await?;
+        for row in &registered {
+            let (id, other, _, _) = super::recording_admission::decode_registration_row(row)?;
+            refuse_overlap(checkout_id, root, &id, Path::new(&other))?;
+        }
+        let head = self.public_root().await?;
+        registration_boundary(8)?;
+        self.execute_bound(
+            "INSERT INTO g_checkout(checkout_id,root,head,generation,pending_version,availability) VALUES(?1,?2,?3,0,0,'ready')",
+            vec![
+                Value::Text(checkout_id.into()),
+                Value::Text(root.to_str().unwrap().into()),
+                Value::Text(head.clone()),
+            ],
+        )
+        .await?;
+        registration_boundary(1)?;
+        self.execute_bound(
+            "INSERT INTO g_checkout_owner VALUES(?1,?2,?3,?4)",
+            vec![
+                Value::Text(checkout_id.into()),
+                Value::Text(principal.owner.clone()),
+                Value::Text(metadata.dev().to_string()),
+                Value::Text(metadata.ino().to_string()),
+            ],
+        )
+        .await?;
+        registration_boundary(2)?;
+        require_checkout_count_update(self.execute_bound(
+            "UPDATE g_storage SET checkout_count=checkout_count+1 WHERE singleton=1 AND checkout_count=?1",
+            vec![Value::Integer(i64::try_from(count).map_err(|_| StorageError::state("checkout count overflow"))?)],
+        ).await?)?;
+        registration_boundary(3)?;
+        let fingerprint = self.initial_checkout_fingerprint(width).await?;
+        let ids = self
+            .query_bound(
+                "SELECT rid FROM blob WHERE uuid=?1",
+                vec![Value::Text(head.clone())],
+            )
+            .await?;
+        let rid = initial_rid(&ids)?;
+        for (index, (name, value)) in [
+            ("checkout", rid.to_string()),
+            ("checkout-hash", head.clone()),
+            ("fingerprint", fingerprint),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            self.execute_bound(
+                "INSERT INTO g_vvar VALUES(?1,?2,?3)",
+                vec![
+                    Value::Text(checkout_id.into()),
+                    Value::Text(name.into()),
+                    Value::Text(value),
+                ],
+            )
+            .await?;
+            registration_boundary(4 + index)?;
+        }
+        self.guard_new_binding(root).await
     }
 
     /// Derive Fossil `db_fingerprint(0,1)` from this reservation's actual receive record.

@@ -1851,3 +1851,49 @@ async fn current_means_the_tip_for_update_and_here_for_checkout() {
 /// The tests of revert, undo and redo, which share the fixture of the update.
 #[path = "storage_undo.rs"]
 mod undo;
+
+/// The transaction of a fork reads DIR again by its descriptor. A folder that holds an
+/// entry other than `.gossil`, which the CLI refuses first, refuses there too, and the
+/// fork writes nothing.
+#[tokio::test]
+async fn a_fork_into_a_folder_with_an_entry_refuses_in_its_transaction() {
+    let mut f = Fixture::new().await;
+    let dir = f.root.parent().unwrap().join("forked");
+    std::fs::create_dir_all(dir.join(".gossil")).unwrap();
+    std::fs::write(dir.join("late"), b"x").unwrap();
+    let error = f
+        .owner
+        .fork_checkout(
+            "work",
+            crate::storage::ForkRequest {
+                expected: &f.view,
+                version: None,
+                name: "forked",
+                checkout_id: "forked",
+                id_given: false,
+                root: &dir,
+                shared: false,
+                actor: b"User",
+                date: b"2026-11-20T00:00:09",
+                clock: None,
+                tracking: tracking(),
+            },
+            bounds(),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("the folder holds \"late\""), "{error}");
+    let database = libsql::Builder::new_local(&f.repository)
+        .build()
+        .await
+        .unwrap();
+    let mut rows = database
+        .connect()
+        .unwrap()
+        .query("SELECT group_concat(checkout_id) FROM g_checkout", ())
+        .await
+        .unwrap();
+    let ids: String = rows.next().await.unwrap().unwrap().get(0).unwrap();
+    assert_eq!(ids, "work");
+}

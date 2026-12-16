@@ -144,6 +144,10 @@ const CASES: &[Case] = &[
     case(&["v", "branch", "close", "-n", "feat"], Kind::Dry),
     case(&["v", "branch", "close", "feat"], Kind::Write),
     case(&["v", "branch", "reopen", "feat"], Kind::Write),
+    case(
+        &["v", "fork", "--root", "{home}/forked", "--branch", "forked"],
+        Kind::Write,
+    ),
     case(&["v", "tag", "add", "-n", "t1", "trunk"], Kind::Dry),
     case(&["v", "tag", "add", "t1", "trunk"], Kind::Write),
     case(&["v", "tag", "list"], Kind::Read),

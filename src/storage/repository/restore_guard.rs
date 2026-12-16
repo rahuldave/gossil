@@ -432,7 +432,11 @@ mod tests {
         found.sort();
         assert_eq!(
             found,
-            ["create_configured", "rebind_checkout", "register_checkout"]
+            [
+                "create_configured",
+                "insert_registration",
+                "rebind_checkout"
+            ]
         );
     }
 }

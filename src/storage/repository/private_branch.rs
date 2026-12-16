@@ -329,6 +329,21 @@ pub struct BranchNewOutcome {
     pub hash: String,
 }
 
+/// The first check-in of a new branch, for [`WriteTransaction::write_branch_first`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FirstCheckIn<'a> {
+    /// The name of the new branch.
+    pub(super) name: &'a str,
+    /// The user of the check-in.
+    pub(super) actor: &'a [u8],
+    /// Its native date token, unread when `clock` is set.
+    pub(super) date: &'a [u8],
+    /// Date it by the clock in the write transaction.
+    pub(super) clock: Option<super::ClockDate>,
+    /// True for a public S of a shared branch, false for a private W.
+    pub(super) shared: bool,
+}
+
 /// One request of `gos v branch close` or `branch reopen`.
 #[derive(Clone, Copy, Debug)]
 pub struct BranchMarkRequest<'a> {
@@ -500,7 +515,7 @@ impl WriteTransaction<'_> {
     /// Success after the update of the one row.
     /// # Errors
     /// Refuses exhausted counters, a changed checkout and SQL failures.
-    async fn advance_branch_counters(
+    pub(super) async fn advance_branch_counters(
         &mut self,
         checkout: &str,
         before: &CheckoutView,
@@ -526,6 +541,126 @@ impl WriteTransaction<'_> {
         )
         .await?;
         ensure(count == 1, "recording checkout changed")
+    }
+
+    /// Write the first check-in of a new branch, with the tree of its basis, as `fossil
+    /// branch new` writes it.
+    ///
+    /// A private branch gets a private W with its row of the private ledger, and a shared
+    /// branch a public S. `gos v branch new` and `gos v fork` write it through this one
+    /// writer, so a fork writes the bytes of `branch new`.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `walk` - The walk of the tips.
+    /// * `basis` - The hash of the basis.
+    /// * `first` - The name, the user, the date and the scope.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The hash of the new check-in.
+    /// # Errors
+    /// Gives the refusals of [`Self::branch_start`] and [`Self::shared_branch_start`], a
+    /// date that does not follow every check-in, the refusal of the restore guard of a
+    /// public check-in, and the refusals of the write.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one first check-in takes its basis, its request and the ledgers"
+    )]
+    pub(super) async fn write_branch_first(
+        &mut self,
+        principal: &Principal,
+        walk: &Walk,
+        basis: &str,
+        first: FirstCheckIn<'_>,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<String, StorageError> {
+        let comment = format!("Create new branch named \"{}\"", htmlize(first.name));
+        let (parent, cancel) = if first.shared {
+            let start = self
+                .shared_branch_start(principal, walk, basis, first.name, limits, work, parse)
+                .await?;
+            (start.parent, start.cancel)
+        } else {
+            let start = self
+                .branch_start(principal, walk, basis, first.name, limits, work, parse)
+                .await?;
+            (start.first, start.cancel)
+        };
+        let cancel = cancel.as_deref();
+        let latest = latest_checkin(self, work).await?;
+        let after = latest.max(parent.julian);
+        // A branch dated by the clock takes its date after the newest check-in and
+        // control artifact.
+        let newest = if first.clock.is_some() {
+            self.latest_event_date(work).await?
+        } else {
+            latest
+        };
+        let chosen = super::recording::clock_date(first.clock, newest)?;
+        let date = chosen.as_deref().map_or(first.date, str::as_bytes);
+        let began = super::recording::recording_clock(self, work).await?;
+        let receipt = self.recording_receipt(began, work).await?;
+        let start = Some(BranchStart { cancel });
+        let commit = NewCheckIn {
+            spec: PrivateManifestSpec {
+                parents: if first.shared {
+                    PrivateParents::Shared {
+                        parent: manifest_parent(&parent),
+                        start,
+                        close: false,
+                    }
+                } else {
+                    PrivateParents::Branch {
+                        first: manifest_parent(&parent),
+                        start,
+                        close: false,
+                    }
+                },
+                files: &[],
+                actor: first.actor,
+                comment: comment.as_bytes(),
+                date,
+                branch: first.name,
+                tags: &[],
+                code: None,
+            },
+            files: &parent.files,
+            parents: Parents {
+                root: &walk.shared,
+                primary: &parent,
+                included: None,
+                private: !first.shared,
+                branch: Some(BranchParent {
+                    name: first.name,
+                    cancel,
+                    start: true,
+                    origin: (0, 0.0),
+                    close: false,
+                    extra: &[],
+                }),
+            },
+            after,
+            receipt,
+            ready: None,
+        };
+        // A public check-in names what it makes public; a private one makes nothing public.
+        let mut published = Vec::new();
+        let (_, hash, _) = self
+            .write_check_in(
+                principal,
+                commit,
+                first.shared.then_some(&mut published),
+                DeltaPlan::default(),
+                limits,
+                work,
+                parse,
+                PHASES,
+            )
+            .await?;
+        Ok(hash)
     }
 
     /// Give the branch of a basis: `trunk` for the root, and otherwise the branch of
@@ -1121,76 +1256,21 @@ impl LocalOwnerRepository {
                 .await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
-            let start = tx
-                .branch_start(
+            let hash = tx
+                .write_branch_first(
                     &self.principal,
                     walk,
                     &basis,
-                    request.name,
-                    limits,
-                    &mut work,
-                    &mut parse,
-                )
-                .await?;
-            let comment = format!("Create new branch named \"{}\"", htmlize(request.name));
-            let cancel = start.cancel.as_deref();
-            let latest = latest_checkin(&mut tx, &mut work).await?;
-            let after = latest.max(start.first.julian);
-            // A branch dated by the clock takes its date after the newest check-in and
-            // control artifact.
-            let newest = if request.clock.is_some() {
-                tx.latest_event_date(&mut work).await?
-            } else {
-                latest
-            };
-            let chosen = super::recording::clock_date(request.clock, newest)?;
-            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
-            let began = super::recording::recording_clock(&mut tx, &mut work).await?;
-            let receipt = tx.recording_receipt(began, &mut work).await?;
-            let commit = NewCheckIn {
-                spec: PrivateManifestSpec {
-                    parents: PrivateParents::Branch {
-                        first: manifest_parent(&start.first),
-                        start: Some(BranchStart { cancel }),
-                        close: false,
-                    },
-                    files: &[],
-                    actor: request.actor,
-                    comment: comment.as_bytes(),
-                    date,
-                    branch: request.name,
-                    tags: &[],
-                    code: None,
-                },
-                files: &start.first.files,
-                parents: Parents {
-                    root: &walk.shared,
-                    primary: &start.first,
-                    included: None,
-                    private: true,
-                    branch: Some(BranchParent {
+                    FirstCheckIn {
                         name: request.name,
-                        cancel,
-                        start: true,
-                        origin: (0, 0.0),
-                        close: false,
-                        extra: &[],
-                    }),
-                },
-                after,
-                receipt,
-                ready: None,
-            };
-            let (_, hash, _) = tx
-                .write_check_in(
-                    &self.principal,
-                    commit,
-                    None,
-                    DeltaPlan::default(),
+                        actor: request.actor,
+                        date: request.date,
+                        clock: request.clock,
+                        shared: false,
+                    },
                     limits,
                     &mut work,
                     &mut parse,
-                    PHASES,
                 )
                 .await?;
             tx.advance_branch_counters(checkout, &before, &mut work)
@@ -1269,77 +1349,21 @@ impl LocalOwnerRepository {
                 .await?;
             let basis = line.versions[index].hash.clone();
             let walk = &line.walk;
-            let start = tx
-                .shared_branch_start(
+            let hash = tx
+                .write_branch_first(
                     &self.principal,
                     walk,
                     &basis,
-                    request.name,
-                    limits,
-                    &mut work,
-                    &mut parse,
-                )
-                .await?;
-            let comment = format!("Create new branch named \"{}\"", htmlize(request.name));
-            let cancel = start.cancel.as_deref();
-            let latest = latest_checkin(&mut tx, &mut work).await?;
-            let after = latest.max(start.parent.julian);
-            // A branch dated by the clock takes its date after the newest check-in and
-            // control artifact.
-            let newest = if request.clock.is_some() {
-                tx.latest_event_date(&mut work).await?
-            } else {
-                latest
-            };
-            let chosen = super::recording::clock_date(request.clock, newest)?;
-            let date = chosen.as_deref().map_or(request.date, str::as_bytes);
-            let began = super::recording::recording_clock(&mut tx, &mut work).await?;
-            let receipt = tx.recording_receipt(began, &mut work).await?;
-            let commit = NewCheckIn {
-                spec: PrivateManifestSpec {
-                    parents: PrivateParents::Shared {
-                        parent: manifest_parent(&start.parent),
-                        start: Some(BranchStart { cancel }),
-                        close: false,
-                    },
-                    files: &[],
-                    actor: request.actor,
-                    comment: comment.as_bytes(),
-                    date,
-                    branch: request.name,
-                    tags: &[],
-                    code: None,
-                },
-                files: &start.parent.files,
-                parents: Parents {
-                    root: &walk.shared,
-                    primary: &start.parent,
-                    included: None,
-                    private: false,
-                    branch: Some(BranchParent {
+                    FirstCheckIn {
                         name: request.name,
-                        cancel,
-                        start: true,
-                        origin: (0, 0.0),
-                        close: false,
-                        extra: &[],
-                    }),
-                },
-                after,
-                receipt,
-                ready: None,
-            };
-            let mut published = Vec::new();
-            let (_, hash, _) = tx
-                .write_check_in(
-                    &self.principal,
-                    commit,
-                    Some(&mut published),
-                    DeltaPlan::default(),
+                        actor: request.actor,
+                        date: request.date,
+                        clock: request.clock,
+                        shared: true,
+                    },
                     limits,
                     &mut work,
                     &mut parse,
-                    PHASES,
                 )
                 .await?;
             tx.advance_branch_counters(checkout, &before, &mut work)

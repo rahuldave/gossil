@@ -1569,6 +1569,13 @@ fn actions() -> Vec<Action> {
             private: &["b16code"],
         },
         Action {
+            key: "A private fork from `gos v fork`, with a commit of notes in the new working copy",
+            // `gv` gives `--checkout work`, which names the new working copy of a fork, so
+            // the script runs `gos v fork` in the working copy itself.
+            script: r#"cd "$CK" && gos v fork --user me --date-override 2026-12-02T10:00:00.000 --root "$RUN/b17fork" --branch b17fork >/dev/null && cd "$RUN/b17fork" && mkdir -p .agents && echo B17PRIV > .agents/b17.md && gos v add --path .agents/b17.md >/dev/null && gos v commit --user me --comment B17NOTE --date-override 2026-12-02T10:01:00 >/dev/null"#,
+            private: &["b17fork", "B17PRIV", "B17NOTE", "gossil-compartment/"],
+        },
+        Action {
             key: "A second checkout from `gos v open`, and `gos v close` of it",
             script: r#"mkdir "$RUN/two" && gos v open --repository "$R" --checkout two --root "$RUN/two" && cd "$RUN/two" && gos v close --repository "$R" --checkout two"#,
             private: &[],

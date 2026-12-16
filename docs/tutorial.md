@@ -870,6 +870,104 @@ The add took `agent-notes/questions.md`, because `trunk` tracks the folder `agen
 so the folder goes. The questions have answers already, so `gos v rm` drops their pending add. The
 [command reference](cli.md#rules-of-add-for-compartments) gives these rules of add.
 
+## Fork two branches from one version
+
+Say you want an agent to try two ideas side by side, from the version that you have now, each with
+its own notes. `gos v fork` starts a new private branch at a version, the head of the working copy by
+default. It opens a new working copy of that branch in a new folder, with the notes of the version.
+The working copy where you run it does not change:
+
+```text
+$ gos v fork --root ~/demo/roses --branch roses --date-override 2026-12-01T09:14:46
+New branch: 9c4e2a7b1d3f5e6a8b0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e1f3a5b7c9d0e2f4a
+Opened checkout roses at ~/demo/roses (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 9c4e2a7b1d3f5e6a8b0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e1f3a5b7c9d0e2f4a)
+ADD .agents/session.log
+ADD README.md
+ADD agent-notes/plan.md
+ADD hello.py
+-------------------------------------------------------------------------------
+updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+updated-to:   9c4e2a7b1d3f5e6a8b0c2d4e6f8a1b3c5d7e9f0a 2026-12-01 09:14:46 UTC
+changes:      4 files modified.
+compartment:  agent at 2b8e6f1d4c3a5978e0f2d1c4b6a8e9f0d3c5b7a9
+User: me (from USER)
+$ gos v fork --root ~/demo/herbs --branch herbs --date-override 2026-12-01T09:14:47
+New branch: 4d6f8a0b2c4e6a8d0f2b4d6e8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b2d4a6c
+Opened checkout herbs at ~/demo/herbs (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 4d6f8a0b2c4e6a8d0f2b4d6e8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b2d4a6c)
+ADD .agents/session.log
+ADD README.md
+ADD agent-notes/plan.md
+ADD hello.py
+-------------------------------------------------------------------------------
+updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
+updated-to:   4d6f8a0b2c4e6a8d0f2b4d6e8a0c2e4f6b8d0a2c 2026-12-01 09:14:47 UTC
+changes:      4 files modified.
+compartment:  agent at 2b8e6f1d4c3a5978e0f2d1c4b6a8e9f0d3c5b7a9
+User: me (from USER)
+```
+
+The agent in each new working copy writes its own plan. A commit there records the notes on the
+compartment branch of `roses` or `herbs`, after the notes of the version:
+
+```text
+$ cd ~/demo/roses
+$ printf 'Plant roses\n' > .agents/idea.md
+$ gos v add --path .agents/idea.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	".agents/idea.md"
+R	".agents/session.log"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --comment "Plan roses" --date-override 2026-12-01T09:14:48
+Recorded private check-in of the compartment agent: 6a8c0e2f4b6d8a0c2e4b6f8d0a2c4e6b8f0d2a4c6e8b0f2d4a6c8e0b2f4d6a8c
+User: me (from USER)
+$ cd ~/demo/herbs
+$ printf 'Plant herbs\n' > .agents/idea.md
+$ gos v add --path .agents/idea.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	".agents/idea.md"
+R	".agents/session.log"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v commit --comment "Plan herbs" --date-override 2026-12-01T09:14:49
+Recorded private check-in of the compartment agent: 8e0a2c4f6d8b0e2a4c6f8d0b2e4a6c8f0d2b4e6a8c0f2d4b6e8a0c2f4d6b8e0a
+User: me (from USER)
+```
+
+Each working copy keeps its own notes, and `gos v cat -r` reads the notes of the other branch:
+
+```text
+$ cat .agents/idea.md
+Plant herbs
+$ gos v cat -r roses --compartment agent --path .agents/idea.md
+Plant roses
+$ cd ~/demo/hello
+$ gos v branch list
+#  herbs
+#  later
+#  plans
+#  roses
+ * trunk
+```
+
+When you are done with the two working copies, close them. Their branches and notes stay in the
+SQLite file:
+
+```text
+$ cd ~/demo/roses
+$ gos v close
+Closed checkout roses; its files stay in ~/demo/roses
+$ cd ~/demo/herbs
+$ gos v close
+Closed checkout herbs; its files stay in ~/demo/herbs
+$ cd ~/demo/hello
+```
+
+The [command reference](cli.md#fork-a-new-working-copy-at-a-version) gives each option and refusal of
+the fork.
+
 ## Capture a transcript from outside the working copy
 
 Some agents write their transcripts outside the working copy, for example under `~/.claude/projects/`.
@@ -1468,7 +1566,7 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 22 check-ins, 3 issues, 15 tables compared
+verified: 26 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
@@ -1579,7 +1677,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 22 check-ins, 3 issues, 15 tables compared
+verified: 26 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1791,6 +1889,7 @@ file name, and `verify`, `backup`, `lock` and `unlock` take only `--repository`.
 | List the changed files | `git status` | `fossil status` | `gos v status` |
 | Record the edits | `git commit -a` | `fossil commit` | `gos v commit` |
 | Start a branch | `git switch -c NAME`, then `git commit` | `fossil commit --branch NAME` | `gos v commit --branch NAME`, private, or with `--scope shared` |
+| Start a branch in a new working copy | `git worktree add -b NAME DIR REV` | `fossil branch new NAME REV`, then `fossil open FILE NAME --workdir DIR` | `gos v fork REV --root DIR --branch NAME` |
 | Close a branch | `git branch -d NAME` | `fossil branch close NAME` | `gos v branch close NAME` |
 | Tag a version | `git tag NAME REV` | `fossil tag add NAME REV` | `gos v tag add NAME REV`, private, or with `--scope shared` |
 | Make public check-ins | `git push` | `fossil commit` with autosync, or `fossil push` | `gos v commit` on `trunk`, then `fossil push` from the Gossil file to a clone |

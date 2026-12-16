@@ -1263,7 +1263,7 @@ async fn first_update(
 /// Success when committed repository, checkout and root facts match the prepared assertion.
 /// # Errors
 /// Reject a committed view whose repository, checkout or root differs from the prepared assertion.
-fn registration_matches(
+pub(crate) fn registration_matches(
     view: &CheckoutView,
     value: &locator::Locator,
     root: &Path,

@@ -378,6 +378,28 @@ tip, by `checkout_targets`; `validate_compartment_rows`, which the proof runs, f
 `tests/compartment_branches_cli.rs` holds the cases, and `just tutorial-fossil` runs its ignored
 oracles with the pinned Fossil.
 
+Fork: `gos v fork [VERSION] --root DIR --branch NAME [--scope shared] [--checkout ID]`, in
+`src/vcs_fork.rs` and `src/storage/repository/fork.rs`, builds slice 6 of the compartment branches
+amendment. It refuses `.git` at the root of DIR or of the working copy where it runs with exit 78. It
+creates a missing DIR, only the last part of the path, and removes it again when it fails before its
+transaction commits (`Made::remove`, which takes only that empty folder). It takes only a new or empty
+folder, and the transaction checks again by descriptor (`first_entry` of `tracking/capture.rs`), so a
+fork never writes the restore guard and its update meets nothing in DIR.
+
+`fork_checkout` registers the
+new working copy at the shared root through `insert_registration` of `checkout.rs`, the rows of
+`register_checkout`, with the binding rule of the restore guard. In the same transaction it writes the
+first check-in of NAME through `write_branch_first` of `private_branch.rs`, the one writer of `branch
+new`, and counts it in the generation of the new working copy. It writes no C.
+
+The CLI then publishes
+the locator and runs the update of `open` to that check-in, which takes each compartment to its paired
+C. The ID defaults to NAME, and a taken or invalid ID names `--checkout`. `point:PREFIX` starts at the
+code member of the point. `refuse_unshowable` of `update.rs`, the rule of `update`, refuses a version
+that no working copy can show before any write.
+A shared fork refuses while the guard stands. `tests/fork_cli.rs` holds CBR-T35 to CBR-T43, and
+`just tutorial-fossil` runs its ignored oracle.
+
 Take-in: `src/storage/repository/take_in.rs` brings a working copy to the target of a
 compartment. In Gossil alone the target is the paired C of the head, and over a Git worktree the tip.
 In Gossil alone `update`, `checkout` and `open` move the code and every compartment to the paired C
@@ -833,11 +855,11 @@ Keep the detail in `docs/vcs.md`, `docs/issues.md` and `docs/cli.md`, and link t
 them from the tutorial.
 
 Version names: `src/storage/repository/version_name.rs` reads each name of a
-version, for update, checkout, cat, diff and revert. It takes the keywords, a hash
+version, for update, checkout, cat, diff, revert and fork. It takes the keywords, a hash
 prefix, a branch or tag name, and the prefixes `private:`, `shared:` and `tag:`. A
 plain name that both scopes hold is refused. A plain name that starts like a date
 selects a branch or tag of that name first. `point:PREFIX` names a point, which only
-update, checkout, cat and diff take, and `task:ID` exits 1. Dates and every other
+update, checkout, cat, diff and fork take, and `task:ID` exits 1. Dates and every other
 prefix exit 69.
 
 `branch list`, `branch current` and `branch info`, in `src/vcs_branch.rs` and
@@ -1157,8 +1179,8 @@ row `gossil-restore-guard`, in `src/storage/repository/restore_guard.rs`:
   not fresh.
 
 A SQLite file is fresh when it holds no check-in other than the shared root, no native compartment
-and no ticket. `register_checkout` and `rebind_checkout` call `guard_new_binding` in their
-transactions, and the test `each_registration_calls_the_binding_rule` fails for a registration that
+and no ticket. `insert_registration` of `checkout.rs`, which `register_checkout` and `fork_checkout` run, and
+`rebind_checkout` call `guard_new_binding` in their transactions, and the test `each_registration_calls_the_binding_rule` fails for a registration that
 does not. The restore writes it into its copy of the backup, so it holds in the one write. A backup
 holds it, so a backup put back by hand is guarded too.
 
@@ -1413,7 +1435,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.82.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.83.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
