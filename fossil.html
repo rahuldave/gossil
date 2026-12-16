@@ -487,6 +487,13 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 <td>The clone gets the ticket of the entry, the payload of its declaration and the attachment that carries it, so it holds the label, the registry ID and the anchor commits. Each location, change, point and task stays private. A clone has no Gossil tables, so <code>gos</code> does not open it.</td>
 </tr>
 <tr>
+<td>A private fork from <code>gos v fork</code>, with a commit of notes in the new working copy</td>
+<td>nothing</td>
+<td>the private part</td>
+<td>destroys Gossil tables</td>
+<td>The first check-in of the branch and the check-in of the notes are private, and the new working copy lives in the Gossil tables. A shared fork gives the clone its first check-in, as a shared branch does.</td>
+</tr>
+<tr>
 <td>A second checkout from <code>gos v open</code>, and <code>gos v close</code> of it</td>
 <td>nothing</td>
 <td>nothing private</td>
