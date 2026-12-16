@@ -827,18 +827,7 @@ impl LocalOwnerRepository {
             let target = line
                 .version(&mut tx, &self.principal, target_index, limits, &mut work, &mut parse)
                 .await?;
-            // A version whose file `gos v purge` removed cannot be shown, so the move
-            // refuses it before any write, where stock Fossil stops at `missing content`.
-            if let Some(file) = target.files.iter().find(|file| file.rid == 0) {
-                let at = tx
-                    .purged_on(&file.hash)
-                    .await?
-                    .map_or_else(String::new, |(_, at)| format!(" on {at}"));
-                return Err(StorageError::state(format!(
-                    "update refuses: the version {} holds {}, which gos v purge removed{at}, so no working copy can show it; choose another version",
-                    target.hash, file.path
-                )));
-            }
+            tx.refuse_unshowable("update", &target, None).await?;
             tx.validate_recorded_tracking(
                 checkout,
                 &current,
@@ -1998,6 +1987,45 @@ pub(super) async fn stamp(
         hash: version.hash.clone(),
         date,
     })
+}
+
+impl WriteTransaction<'_> {
+    /// Refuse a version that no working copy can show.
+    ///
+    /// Such a version holds a working file that `gos v purge` removed, where stock Fossil
+    /// stops at `missing content`. With path ceilings, it is also a version whose tree
+    /// [`check_target_paths`] refuses. `update` and `fork` run this one rule, so a fork
+    /// never writes a branch that no update can open.
+    /// # Arguments
+    /// * `command` - The command, for the refusal.
+    /// * `target` - The version.
+    /// * `tracking` - The path ceilings, or `None` when the caller checks the paths
+    ///   itself.
+    /// # Returns
+    /// Success when a working copy can show the version.
+    /// # Errors
+    /// Refuses a purged working file, and the paths that [`check_target_paths`] refuses.
+    pub(super) async fn refuse_unshowable(
+        &mut self,
+        command: &str,
+        target: &RecordedCommit,
+        tracking: Option<TrackingLimits>,
+    ) -> Result<(), StorageError> {
+        if let Some(file) = target.files.iter().find(|file| file.rid == 0) {
+            let at = self
+                .purged_on(&file.hash)
+                .await?
+                .map_or_else(String::new, |(_, at)| format!(" on {at}"));
+            return Err(StorageError::state(format!(
+                "{command} refuses: the version {} holds {}, which gos v purge removed{at}, so no working copy can show it; choose another version",
+                target.hash, file.path
+            )));
+        }
+        match tracking {
+            Some(tracking) => check_target_paths(target, tracking, FOLDS_CASE),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Refuse a target tree with a reserved path or, on a file system that ignores case,

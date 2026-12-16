@@ -75,6 +75,7 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v branch list ",
         "gos v branch new ",
         "gos v branch close ",
+        "gos v fork ",
         "gos v tag add ",
         "gos v tag list ",
         "gos v tag find ",

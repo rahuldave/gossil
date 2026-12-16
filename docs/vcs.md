@@ -1074,6 +1074,14 @@ check-in. Each working copy has its own working files, version, branch, pending 
 command in one working copy changes nothing in another. An agent can then commit on a private branch in
 one working copy while you work on `trunk` in another.
 
+`gos v fork VERSION --root DIR --branch NAME` does both steps at once. It starts the private branch
+NAME at VERSION, the head of the working copy by default, and opens a new working copy of it in DIR.
+DIR must be missing or an empty folder, and the fork creates it when it is missing. The new working
+copy shows the notes of each compartment at VERSION, and its first commit of notes starts the
+compartment branch of NAME. The working copy where the fork runs does not change. The [command
+reference](cli.md#fork-a-new-working-copy-at-a-version) gives the options, the refusals and what to run
+when a fork stops.
+
 When two working copies commit on the same branch, the second commit is refused as `would fork`, as in
 two Fossil checkouts. Run `gos v update` in the checkout that is behind, then commit again.
 `gos v close` removes a checkout and keeps its files. The [command reference](cli.md#close-a-checkout) gives the rules of close, and of a

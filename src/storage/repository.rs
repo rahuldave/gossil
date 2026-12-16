@@ -31,6 +31,9 @@ pub use reading::RecordedCheckin;
 /// List the branches, and name the branch of a checkout, for `branch`.
 mod branches;
 pub use branches::{BranchEntry, BranchInfo, BranchListRequest, BranchState};
+/// Start a branch at a version and register a new working copy of it, for `fork`.
+mod fork;
+pub use fork::{ForkOutcome, ForkRequest};
 mod private_branch;
 pub use private_branch::{
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest,

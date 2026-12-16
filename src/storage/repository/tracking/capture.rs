@@ -161,6 +161,35 @@ pub(in crate::storage::repository) fn open_root(
     OpenedRoot::open(path, device, inode)
 }
 
+/// Give the first entry of an open root other than the names that the caller skips,
+/// read by its descriptor.
+/// # Arguments
+/// * `root` - The open root.
+/// * `skip` - The names that do not count, such as `.gossil`.
+/// # Returns
+/// The name of the first other entry in the order of the folder, or `None` when the
+/// folder holds no other entry.
+/// # Errors
+/// Refuses a failure to read the folder.
+pub(in crate::storage::repository) fn first_entry(
+    root: &OpenedRoot,
+    skip: &[&[u8]],
+) -> Result<Option<Vec<u8>>, StorageError> {
+    let mut first = None;
+    // The read stops at the first other entry, by a refusal that only this caller sees.
+    let read = unix::entries(root.descriptor(), |name| {
+        if skip.contains(&name) {
+            return Ok(());
+        }
+        first = Some(name.to_vec());
+        Err(StorageError::state("an entry was found"))
+    });
+    match (read, first) {
+        (_, Some(name)) => Ok(Some(name)),
+        (read, None) => read.map(|_| None),
+    }
+}
+
 /// Turn the result of a system call into the error that it set.
 /// # Arguments
 /// * `result` - The result, negative on failure.

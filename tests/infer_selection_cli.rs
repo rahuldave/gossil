@@ -201,6 +201,7 @@ fn each_command_finds_its_checkout() {
         &["v", "rm", "--path", "e/m.txt"],
         &["v", "add", "--path", "e/m.txt"],
         &["v", "user", "default", "tester"],
+        &["v", "fork", "--root", "../../forked", "--branch", "forked"],
     ];
     for args in writes {
         refused(f.run(&f.home, args), &["no checkout holds", "gos v open"]);
