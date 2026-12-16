@@ -598,11 +598,11 @@ private compartment <code>agent</code>. <code>gos v compartment show agent --pat
 .claude/*
 .jlog/*
 .agent/*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Add tracks a working file that a pattern matches for its compartment, and <code>gos v commit</code> records it in a
-private check-in on the branch of the compartment. The name of that branch is <code>gossil-compartment/</code>
-followed by the ID of the compartment.
-The code stays on <code>trunk</code>, and a commit of the log alone leaves the working copy at its check-in of
-<code>trunk</code>:</p>
+<p>Add tracks a working file that a pattern matches for its compartment. <code>gos v commit</code> records it in a
+private check-in of the compartment. That check-in names the check-in of the code that it belongs to. It
+goes on a private branch named <code>gossil-compartment/</code>, the ID of the compartment, a slash and the branch of
+the code, here <code>trunk</code>. The check-ins of a compartment are the notes of the agent. The code stays on
+<code>trunk</code>, and a commit of the log alone leaves the working copy at its check-in of <code>trunk</code>:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb36"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir .agents
 $ printf &#x27;Asked for a greeting script\nWrote hello.py\n&#x27; &gt; .agents/session.log
 $ gos v add --path .agents/session.log
@@ -616,7 +616,8 @@ Recorded private check-in of the compartment agent: 4e1d0c9b7a2f3e5d6c8b9a0f1e2d
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v status</code> lists the code first, then the working files of each compartment under a heading that
 names the check-in of the compartment. <code>gos v log --compartment agent</code> lists the check-ins of that
-compartment only, and <code>--compartment main</code> would list those of the code:</p>
+compartment that belong to the code of the working copy, and <code>--compartment main</code> would list those of the
+code. <code>code:</code> names the check-in of the code of each one:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb37"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v status
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	&quot;README.md&quot;
@@ -626,12 +627,12 @@ Compartment agent at check-in 4e1d0c9b7a2f3e5d6c8b9a0f1e2d3c4b5a6f7e8d9c0b1a2f3e
 R	&quot;.agents/session.log&quot;
 $ gos v log --compartment agent --format text
 === 2026-12-01 ===
-09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk compartment: agent)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+09:14:30 [4e1d0c9b7a] *PRIVATE* Log the session (user: me tags: gossil-compartment/ywxsqxlmrnokvtmzklrvqtqnwspvnzsk/trunk compartment: agent code: 5112e4b075)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>gos v diff</code> and <code>gos v cat</code> read the compartments too. The
 <a href="cli.html#read-the-code-and-the-compartments">command reference</a> gives the rules.</p>
-<p><code>revert</code>, <code>undo</code>, <code>redo</code>, <code>commit</code>, <code>update</code> and <code>checkout</code> take <code>--compartment NAME</code> too, and then act on one
-part. Here revert drops the line of text that <code>printf</code> added to the log, undo brings it back, and the
-commit records the log alone. The code keeps any edit that it has:</p>
+<p><code>revert</code>, <code>undo</code>, <code>redo</code> and <code>commit</code> take <code>--compartment NAME</code> too, and then act on one part. Here
+revert drops the line of text that <code>printf</code> added to the log, undo brings it back, and the commit records
+the log alone. The code keeps any edit that it has:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;Ran hello.py\n&#x27; &gt;&gt; .agents/session.log
 $ gos v revert --compartment agent
 REVERT   .agents/session.log
@@ -641,7 +642,10 @@ UNDO   .agents/session.log
 $ gos v commit --compartment agent --comment &quot;Log the run&quot; --date-override 2026-12-01T09:14:45
 Recorded private check-in of the compartment agent: 2b8e6f1d4c3a5978e0f2d1c4b6a8e9f0d3c5b7a9e1f2d4c6b8a0e3f5d7c9b1a2
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The <a href="cli.html#write-one-part">command reference</a> gives the rules of each command.</p>
+<p><code>gos v update</code> and <code>gos v checkout</code> move the code and each compartment together. A move to a version of
+the code brings the notes that belong to it. A move to a version that has none removes the working
+files of the compartment.
+The <a href="cli.html#write-one-part">command reference</a> gives the rules of each command.</p>
 <p>A stock clone gets no working file of the agent, because each check-in of the compartment is private:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb39"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ fossil clone ~/demo/hello.gossil ~/demo/check.fossil
 Repository cloned into ~/demo/check.fossil
@@ -691,7 +695,9 @@ so the folder goes. The questions have answers already, so <code>gos v rm</code>
 <p>Some agents write their transcripts outside the working copy, for example under <code>~/.claude/projects/</code>.
 <code>gos v capture --from PATH --as NAME</code> records the file or the folder at PATH in a private check-in of
 a compartment, at <code>.gossil/capture/NAME/</code>. It writes no working file, and <code>gos v status</code> does not
-list a captured path. Here a folder <code>~/demo/session</code> stands in for the folder of the agent:</p>
+list a captured path. Like a commit of notes, the new check-in names the check-in of the code of the
+working copy. That check-in must be the newest of its branch. Here a folder <code>~/demo/session</code> stands in
+for the folder of the agent:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/session
 $ printf &#x27;{&quot;role&quot;:&quot;user&quot;,&quot;text&quot;:&quot;Write a greeting script&quot;}\n&#x27; &gt; ~/demo/session/chat.jsonl
 $ gos v capture --from ~/demo/session --as claude --date-override 2026-12-01T09:14:50
@@ -735,25 +741,25 @@ branch that starts at the empty first check-in holds no public working file. Go 
 commit the token on a new private branch, then remove the working file and commit again. The tip of
 the branch must not hold the path:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v update 71da2f1854
+REMOVE .agents/session.log
 REMOVE README.md
 REMOVE agent-notes/plan.md
 REMOVE hello.py
 -------------------------------------------------------------------------------
 updated-from: 5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 updated-to:   71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
-changes:      3 files modified.
+changes:      4 files modified.
+compartment:  agent at no check-in
  &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ printf &#x27;API_TOKEN=sk-live-1234\n&#x27; &gt; token.txt
 $ gos v add --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	&quot;.agents/session.log&quot;
 A	&quot;token.txt&quot;
 $ gos v commit --branch agent --comment &quot;Save the token&quot; --date-override 2026-12-01T09:15:00
 Recorded private check-in: f8ec399493a25c508b25b98353683c1fce51f6110a79a91a837d7ca6acd29c9e
 User: me (from USER)
 $ gos v rm --path token.txt
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	&quot;.agents/session.log&quot;
 D	&quot;token.txt&quot;
 $ rm token.txt
 $ gos v commit --comment &quot;Drop the token&quot; --date-override 2026-12-01T09:16:00
@@ -775,7 +781,25 @@ Each backup made before the purge still holds these bytes; gos v purge does not 
 $ gos v cat -r prev --path token.txt  # exit status 1
 token.txt: purged on 2026-12-09 14:06:04
 $ gos v purge list
-e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:06:04 token.txt
+e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:06:04 token.txt</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos v cat</code> says when the purge removed the bytes. <code>gos v purge list</code> prints the hash of each removed
+version, the time of the purge and the path. A backup made before the purge still holds the token, so
+change the token in any case. The <a href="cli.html#remove-a-path-from-the-private-commits">command reference</a>
+gives the refusals and the limits of a purge.</p>
+<p>This build cannot purge a working file of a compartment in a working copy with no Git. There each
+check-in of a compartment follows a branch of the code, and <code>gos v purge files</code> of such a path exits
+with status 69 and removes nothing. So keep a secret out of the folders that a compartment claims,
+such as <code>.agents/</code>.</p>
+</section>
+<section id="keep-the-code-in-git" class="level2">
+<h2 class="anchored" data-anchor-id="keep-the-code-in-git">Keep the code in Git</h2>
+<p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. In a working copy
+with no Git, each check-in of a compartment names a check-in of the code. In a working copy over Git, it
+names a Git commit. So make a folder a Git worktree only while its working copy shows no check-in of a
+compartment. Otherwise each write there refuses, and names <code>gos v close</code> and <code>gos v open</code>.</p>
+<p>The working copy is still at the end of the branch <code>agent</code> of the purge, which shows no check-in of a
+compartment. Make the folder a Git worktree, go back to <code>trunk</code>, and commit the code to Git:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
 $ gos v update trunk
 ADD README.md
 ADD agent-notes/plan.md
@@ -784,54 +808,23 @@ ADD hello.py
 updated-from: e49f2d6b2fd9bc9dfbf737ce4ee5587c80374114 2026-12-01 09:16:00 UTC
 updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
 changes:      3 files modified.
- &quot;gos v undo&quot; is available to undo changes to the working checkout.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>gos v cat</code> says when the purge removed the bytes. <code>gos v purge list</code> prints the hash of each removed
-version, the time of the purge and the path. A backup made before the purge still holds the token, so
-change the token in any case. The <a href="cli.html#remove-a-path-from-the-private-commits">command reference</a>
-gives the refusals and the limits of a purge.</p>
-<p>The purge of a working file of a compartment needs no private branch, because each check-in of a
-compartment is private. The tip of the compartment must not hold the path, so commit its removal first.
-<code>gos v rm</code> keeps the working file. A pattern of the compartment still matches it, so a later
-<code>gos v add</code> would track it again. Delete the working file too:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb46"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ printf &#x27;API_TOKEN=sk-live-5678\n&#x27; &gt; .agents/token.txt
-$ gos v add --path .agents/token.txt
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	&quot;.agents/session.log&quot;
-A	&quot;.agents/token.txt&quot;
-R	&quot;README.md&quot;
-R	&quot;agent-notes/plan.md&quot;
-R	&quot;hello.py&quot;
-$ gos v commit --compartment agent --comment &quot;Save the token of the agent&quot; --date-override 2026-12-01T09:16:30
-Recorded private check-in of the compartment agent: 6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
-User: me (from USER)
-$ gos v rm --path .agents/token.txt
-Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
-R	&quot;.agents/session.log&quot;
-D	&quot;.agents/token.txt&quot;
-R	&quot;README.md&quot;
-R	&quot;agent-notes/plan.md&quot;
-R	&quot;hello.py&quot;
-$ rm .agents/token.txt
-$ gos v commit --compartment agent --comment &quot;Drop the token of the agent&quot; --date-override 2026-12-01T09:16:40
-Recorded private check-in of the compartment agent: c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
-User: me (from USER)
-$ gos v purge files .agents/token.txt --yes
-purge .agents/token.txt: removed 1 versions from 1 private commits of the compartment agent, which keep their hashes
-  version 3d7b1f5a9c2e6d0b4f8a3c7e1b5d9f2a6c0e4b8d3f7a1c5e9b2d6f0a4c8e3b7d
-  commit  6f3a9c1e5b7d2f8a4c0e6b1d9f3a7c5e2b8d4f0a6c1e9b3d7f5a2c8e4b0d6f1a
-Each backup made before the purge still holds these bytes; gos v purge does not reach it.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The first line of the output names the compartment. When the private commits of the code and of a compartment both name a
-path, the purge refuses and names both parts. Then give <code>--compartment NAME</code> for each part to purge,
-with <code>main</code> for the code. The purge also refuses while another working copy shows the path, and names
-the command to run there.</p>
-</section>
-<section id="keep-the-code-in-git" class="level2">
-<h2 class="anchored" data-anchor-id="keep-the-code-in-git">Keep the code in Git</h2>
-<p>Your code can stay in Git while Gossil holds the traces of your agents and your tasks. Make the folder
-of the checkout a Git worktree, and commit the code there:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ git init -q -b main
+ &quot;gos v undo&quot; is available to undo changes to the working checkout.
 $ git add README.md hello.py
 $ git -c user.name=me -c user.email=me@example.com commit -q -m &quot;Add the greeting script&quot;</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The update wrote no working file of <code>agent</code>. Over Git, the check-ins of a compartment form one chain of
+commits of their own, and that chain is still empty. The agent logs the move, and the commit starts the
+chain:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb47"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir -p .agents
+$ printf &#x27;Moved the code to Git\n&#x27; &gt; .agents/session.log
+$ gos v add --path .agents/session.log
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+A	&quot;.agents/session.log&quot;
+R	&quot;README.md&quot;
+R	&quot;agent-notes/plan.md&quot;
+R	&quot;hello.py&quot;
+$ gos v commit --comment &quot;Log the move to Git&quot;
+Recorded private check-in of the compartment agent: 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
+User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Then register the Git repository in the source registry of the Gossil repository. <code>gos v source add</code>
 reads the Git repository, writes nothing into it, and prints the registry ID of the new entry. It then
 prints the lines that keep the files of Gossil out of Git:</p>
@@ -921,7 +914,7 @@ hello	code	git	private	wvokslxqkzqtkoxpmnlotklqmskxwxlk</code></pre></div><butto
 <p><code>main</code> holds the code and is shared. <code>issues</code> holds the tasks, and <code>hello</code> is the Git repository of the
 section above. Two compartments may not claim one path, so <code>new</code> refuses a pattern that another
 compartment holds. <code>gos v add</code> now tracks each path below <code>drafts</code> for the compartment <code>drafts</code>, and
-<code>gos v commit</code> records it on the private branch of that compartment. The
+<code>gos v commit</code> records it on a private branch of that compartment. The
 <a href="cli.html#make-a-compartment">command reference</a> gives the options and the refusals.</p>
 <p><code>gos v compartment edit</code> changes the patterns of a compartment later. Give the drafts of the agent a
 second folder:</p>
@@ -974,7 +967,7 @@ $ gos v change bind --commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
 bound the Git commit 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a to the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx, private
 point:5d2b8e4f1a
   version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-  checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+  checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
   task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 $ gos v change show task:nsuztslk
 change: pwqmxorlkzsnuvtyqrklmnopqrstuvwx
@@ -988,7 +981,7 @@ versions:
 points:
   point:5d2b8e4f1a
     version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The point and the version are private, so no clone holds them or the hash of the check-in of
 <code>agent</code>. A second bind of the same commit with the same members writes nothing and prints the point
@@ -1105,7 +1098,7 @@ versions:
 points:
   point:5d2b8e4f1a
     version git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
-    checkin agent c8e2f4a6b0d1c3e5f7a9b2d4c6e8f0a1b3d5e7f9a2c4b6d8e0f1a3c5b7d9e2f4
+    checkin agent 9a4c6e8b0d2f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
     task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
   point:e4a7c2f9b1
     version git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
@@ -1133,7 +1126,6 @@ of the change is that working copy:</p>
 $ cd ~/demo/native
 $ gos v open --repository ~/demo/hello.gossil --checkout native --root ~/demo/native
 Opened checkout native at ~/demo/native (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4)
-ADD .agents/fix.log
 ADD .agents/session.log
 ADD README.md
 ADD agent-notes/plan.md
@@ -1141,8 +1133,8 @@ ADD hello.py
 -------------------------------------------------------------------------------
 updated-from: 71da2f18545131285fd6ce9a8fa2c36b4b879fa5 2026-12-01 09:00:00 UTC
 updated-to:   5112e4b07521d3b624b936b420afa0be92fd3215 2026-12-01 09:06:00 UTC
-changes:      5 files modified.
-compartment:  agent at 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1
+changes:      4 files modified.
+compartment:  agent at 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d
 $ gos v change start task:nsuztslk
 made the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms for the task nsuztslknqpqyrkmrtsswqkmuzwuvrzu, source native, private
 current change: kkxkqkmqmpllzwksnoolmwzqkvmvnqms</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1155,7 +1147,7 @@ $ gos v commit --branch names --comment &quot;Greet the names&quot;
 Recorded private check-in: ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
 Wrote point:4b6aa9d669 of the change kkxkqkmqmpllzwksnoolmwzqkvmvnqms, private:
   version native ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
-  checkin agent 7b3e91c0d5a2f8e4b6c1d9a3f7e5b2c8d0a4f6e1b9c3d7a5e2f8b0c6d4a1e9f3
+  checkin agent 0d2f4b6e8a1c3e5d7f9b2a4c6e8d0f1b3a5c7e9d2f4b6a8c0e1d3f5b7a9c2e4d
   checkin main ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b
   task nsuztslknqpqyrkmrtsswqkmuzwuvrzu
 User: me (from USER)</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1175,13 +1167,20 @@ $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="cod
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb68"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
-verified: 20 check-ins, 3 issues, 15 tables compared
+verified: 22 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The 16 check-ins are the three of <code>plans</code>, one each of <code>idea</code> and <code>later</code>, the two of <code>agent</code>, the
-three of <code>trunk</code>, the two of the shared branch <code>docs</code> and the four of the compartment <code>agent</code>. The two check-ins of the branch <code>agent</code>
-and the four of the compartment keep their hashes after the purges, and the proof accepts both purged tokens. The count leaves out the empty
-check-in of <code>gos v init</code>. It also leaves out the records of the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.</p>
+<p>Of the 22 check-ins, three are on <code>plans</code>, one each on <code>idea</code>, <code>later</code> and <code>names</code>, and two on the
+branch <code>agent</code>. Three are on <code>trunk</code> and two on the shared branch <code>docs</code>. The other nine are check-ins
+of the compartment <code>agent</code>. Four of them hold the notes of <code>trunk</code>, which are the two logs and the two
+captures. The working copy over Git wrote two, which are the log of the move and the snapshot of the
+hook.</p>
+<p>The last three hold no working file. The first commit of notes at the tip of <code>trunk</code> wrote them, one for
+each of <code>idea</code>, <code>later</code> and <code>docs</code>, which start at that check-in. So each of these branches keeps the
+notes that it started with, and no notes of <code>trunk</code> that came after.</p>
+<p>The two check-ins of the branch <code>agent</code> keep their hashes after the purge, and the proof accepts the
+purged token. The count leaves out the empty check-in of <code>gos v init</code>. It also leaves out the records of
+the closes and the tags, which are not check-ins. The 3 issues are the project and the two tasks.</p>
 </section>
 <section id="back-up-the-repository" class="level2">
 <h2 class="anchored" data-anchor-id="back-up-the-repository">Back up the repository</h2>
@@ -1259,7 +1258,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: &quot;~/demo/hello.gossil&quot;
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 20 check-ins, 3 issues, 15 tables compared
+verified: 22 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -1404,8 +1403,8 @@ and refuses when the move would write over one. <code>git pull</code> fetches co
 branch of the checkout, and with autosync it pulls first. Given a version, it goes there. It merges
 your edits into the new files.</li>
 <li><strong>Gossil</strong> has <code>gos v update</code>. With no version, it goes to the newest check-in of the branch of
-the working copy. Given a version, it writes the tree of that check-in, as <code>fossil update</code> does. It
-does not pull, because Gossil cannot sync.</li>
+the working copy. Given a version, it writes the tree of that check-in, as <code>fossil update</code> does, and
+the notes of each compartment that belong to it. It does not pull, because Gossil cannot sync.</li>
 </ul>
 <p><code>gos v update</code> and <code>gos v checkout</code> refuse to run while the working copy has an edit, and name each
 edit.</p>
@@ -1733,7 +1732,7 @@ then refuses and names the working file.</li>
 <li><strong>More forms of purge.</strong> <code>gos v purge files</code> removes a path only from private check-ins. Gossil
 cannot yet purge a path of <code>trunk</code> or of another shared branch, before or after a push. It cannot
 yet remove every commit of a branch, as <code>fossil purge checkins</code> does, or carry a purge to your
-other computers.</li>
+other computers. In a working copy with no Git, it cannot yet purge a working file of a compartment.</li>
 <li><strong>The other issue commands.</strong> Gossil runs <code>init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code>. It
 refuses each other <code>gos i</code> command, such as <code>task update</code> or <code>task complete</code>, with status 69.</li>
 <li><strong>More of the binding of a commit to a trace and a task.</strong> Gossil binds a Git commit to a change,

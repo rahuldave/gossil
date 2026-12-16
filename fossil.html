@@ -470,7 +470,7 @@ A rebuild keeps the list of private artifacts, but Gossil refuses the rebuilt fi
 <td>nothing</td>
 <td>the private part</td>
 <td>destroys Gossil tables</td>
-<td>The commit records the working file in a private check-in on the branch <code>gossil-compartment/ID</code> of the compartment, with the comment of the commit. A working file that the working copy tracked before the pattern stays on its branch, and a commit on <code>trunk</code> makes it public.</td>
+<td>The commit records the working file in a private check-in with the comment of the commit. The check-in goes on the branch <code>gossil-compartment/ID/BRANCH</code> of the compartment, where BRANCH is the branch of the code. Over a Git worktree, the branch is <code>gossil-compartment/ID</code>. A working file that the working copy tracked before the pattern stays on its branch, and a commit on <code>trunk</code> makes it public.</td>
 </tr>
 <tr>
 <td><code>gos v source add</code> of a Git repository</td>

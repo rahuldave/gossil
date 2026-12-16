@@ -320,15 +320,23 @@ The section <a href="cli.html#record-a-check-in">record a check-in</a> of the co
 <p>An agent writes logs, plans and transcripts beside your code. A compartment is a named set of path
 patterns for such working files. <code>gos i init</code> makes the private compartment <code>agent</code>, with the patterns
 <code>.agents/*</code>, <code>.claude/*</code>, <code>.jlog/*</code> and <code>.agent/*</code>. <code>gos v add</code> tracks such a working file for its
-compartment, and <code>gos v commit</code> records it on the private branch of the compartment, beside the code:</p>
+compartment, and <code>gos v commit</code> records it on a private branch of the compartment, beside the code:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v add --path .agents/session.log
 gos v commit -m <span class="st">&quot;Log the session&quot;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The commit writes a private check-in on the branch <code>gossil-compartment/ID</code>, where <code>ID</code> is the registry
-ID of the compartment. When the code changed too, it first writes the check-in of the code, in the same
-transaction. Every working copy shares the branch of a compartment. <code>gos v open</code> of a new working copy
-and a plain <code>gos v update</code> write the working files of each compartment at the newest check-in of its
-branch. A commit first takes in each check-in that another working copy recorded there, which means
-that it writes the working files of that check-in. The
+<p>The commit writes a private check-in of the compartment, which names one check-in of the code. When the
+code changed too, it first writes the check-in of the code, in the same transaction, and the check-in of
+the compartment names it. Otherwise it names the check-in of the code of the working copy, which must be
+the newest of its branch. The branch of the check-in is <code>gossil-compartment/ID/BRANCH</code>, where <code>ID</code> is the
+registry ID of the compartment and <code>BRANCH</code> the branch of the code. These check-ins are the notes of the
+agent, and their branches follow the branches of the code.</p>
+<p><code>gos v update</code>, <code>gos v checkout</code> and <code>gos v open</code> move the code to a version, and each compartment to the
+notes of that version. The notes of a version are the newest check-in of the compartment that names the
+version, or else the notes of its first parent. A move to a version with no notes removes the working files of the
+compartment. Two working copies at one check-in of the code share its notes. So a commit first takes in
+each check-in of notes that the other one recorded, and writes its working files.</p>
+<p>Over a Git worktree, each compartment keeps one branch <code>gossil-compartment/ID</code> for every working copy.
+Each check-in there names the Git commit of <code>HEAD</code>. When the root of a working copy gained or lost <code>.git</code>
+after the commit of its notes, each write there refuses and names <code>gos v close</code> and <code>gos v open</code>. The
 <a href="cli.html#commit-the-working-files-of-a-compartment">command reference</a> gives the rules.</p>
 <p><code>gos v status</code>, <code>diff</code>, <code>cat</code>, <code>timeline</code> and <code>log</code> read the code and each compartment. Status lists
 the working files of each compartment in a group of its own. It says when another working copy
@@ -338,16 +346,20 @@ recorded a later check-in of the compartment. <code>--compartment NAME</code> re
 gos v diff --compartment main
 gos v log --compartment agent --format text</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A version of <code>diff -r</code> or <code>cat -r</code> may be the hash of a check-in of a compartment. The command then
-reads the code and each other compartment at the check-in that it had at that time. The
-<a href="cli.html#read-the-code-and-the-compartments">command reference</a> gives the rules.</p>
-<p><code>commit</code>, <code>revert</code>, <code>undo</code>, <code>redo</code>, <code>update</code> and <code>checkout</code> take <code>--compartment NAME</code> too, and then act
-on that part only. Each other part keeps its working files and their edits:</p>
+reads the code at the check-in that it names, and each other compartment at the notes of that check-in.
+<code>timeline --compartment NAME</code> lists the notes along the code of the working copy, or of <code>-r VERSION</code>.
+The <a href="cli.html#read-the-code-and-the-compartments">command reference</a> gives the rules.</p>
+<p><code>commit</code>, <code>revert</code>, <code>undo</code> and <code>redo</code> take <code>--compartment NAME</code> too, and then act on that part only.
+Each other part keeps its working files and their edits:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22"><pre class="sourceCode sh code-with-copy"><code class="sourceCode sh">gos v commit -m <span class="st">&quot;Log the session&quot;</span> --compartment agent
 gos v revert --compartment main
-gos v update --compartment agent HASH</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>update --compartment agent HASH</code> moves the compartment to its check-in <code>HASH</code>, and leaves the code
-where it is. <code>undo --compartment NAME</code> takes back a revert or an update only when it changed that part
-alone. The <a href="cli.html#write-one-part">command reference</a> gives the rules.</p>
+gos v revert -r VERSION --compartment agent</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>revert -r VERSION --compartment agent</code> writes the notes of <code>VERSION</code> into the working files of <code>agent</code>,
+and keeps the code and its check-in. The next commit records them on the current branch. In a working
+copy with no Git, <code>update --compartment</code> and <code>checkout --compartment</code> exit with status 69. They name
+<code>cat -r</code> to look at other notes, and <code>revert -r</code> to bring them in. <code>undo --compartment NAME</code> takes back
+a revert or an update only when it changed that part alone. The <a href="cli.html#write-one-part">command reference</a> gives the
+rules.</p>
 <p>Three rules of <code>gos v add</code> come from the patterns:</p>
 <ul>
 <li><strong>The patterns guard add.</strong> A pattern also claims a path when the match differs only in letter case.
@@ -403,9 +415,10 @@ gos v capture list
 gos v capture <span class="bu">export</span> --as claude --to ~/claude-read-back</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When only one compartment can take a capture, such as <code>agent</code>, <code>--compartment</code> may be left out. A
 second capture of the same NAME records the new bytes on top of the last capture. So a transcript that
-grows stores a small delta.
-A capture writes no working file, and status, diff, update and revert never show a captured path as a
-working file. <code>cat</code> reads it, and <code>gos v purge files</code> removes it. The
+grows stores a small delta.</p>
+<p>As a commit of notes does, a capture names the check-in of the code of the working copy. That check-in
+must be the newest of its branch. A capture writes no working file, and status, diff, update and revert
+never show a captured path as a working file. <code>cat</code> reads it. Over a Git worktree, <code>gos v purge files</code> removes it. The
 <a href="cli.html#capture-a-file-from-outside-the-working-copy">command reference</a> gives the rules.</p>
 <p><code>gos v capture list</code> names each capture, and <code>gos v capture export</code> writes every file of one capture
 into a new folder outside each working copy. That folder holds private bytes, and no <code>gos</code>
@@ -725,12 +738,16 @@ changes:      2 files modified.
  &quot;gos v undo&quot; is available to undo changes to the working checkout.</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The purge cannot reach a backup made before it, another computer or a <code>fossil clone --private</code>, and
 each of them still holds the token. Each commit also keeps the hash of each version of <code>token.txt</code>. A
-person who guesses the whole content of the working file can check the guess against that hash. So change the token in any case.</p>
+person who guesses the whole content of the working file can check the guess against that hash. So
+change the token in any case.</p>
 <p>A purge also writes one row of Fossil’s table <code>shun</code> for each removed version. The row holds the hash
 of the version and the fixed comment <code>gossil purge</code>. A <code>fossil clone</code>, a <code>fossil configuration push all</code> and a <code>fossil configuration pull shun</code> copy these rows, so a public clone gets the hash, but not
 the path. The path stays only in the Gossil table <code>g_purged</code>, which no stock command sends.</p>
-<p>Purge a working file of a compartment the same way. The purge takes it from the check-ins of the
-compartment, which are all private. First commit its removal with <code>gos v rm --path PATH</code> and
+<p>In a working copy with no Git, this build cannot purge a working file of a compartment. The purge exits
+with status 69 and removes nothing. With <code>--branch NAME</code> or <code>--compartment main</code>, it purges only the
+versions of the code and keeps each check-in of the compartment.</p>
+<p>Over a Git worktree, purge such a working file the same way. The purge takes it from the check-ins of
+the compartment, which are all private. First commit its removal with <code>gos v rm --path PATH</code> and
 <code>gos v commit --compartment NAME</code>. Then delete the working file, because a pattern of the compartment
 still matches it. When private commits of the code and of a compartment both name a path, the purge
 refuses and names both parts. Then give <code>--compartment NAME</code> for each part to purge, with <code>main</code> for
@@ -1008,7 +1025,7 @@ Fossil writes. It cannot sync, so it cannot send check-ins to another repository
 <code>fossil clone</code> sends the shared check-ins, as the section
 <a href="#share-files-with-a-team">share files with a team</a> shows.</p>
 <p>Each check-in is public or private as a whole, by its branch. A private working file beside the shared
-ones goes in a compartment. A commit records it on the private branch of the compartment, beside the
+ones goes in a compartment. A commit records it on a private branch of the compartment, beside the
 check-in of the code, as the section <a href="#keep-the-files-of-agents-private">keep the files of agents private</a> says. Each working copy
 takes in the check-ins of a compartment that another working copy recorded. This build cannot merge two
 edits of one working file of a compartment, so it refuses to take in a check-in that would need such a
