@@ -1238,10 +1238,15 @@ an unexpected failure. Its small tier runs in `just check`. See `docs/capacity.m
 Use `just oracles` to run each recipe that checks Gossil with the pinned Fossil or a
 reference `gest`, such as `just issue-demo` and `just shared-oracle`, except
 `just tutorial-fossil`, which the release workflow runs. It runs them all, after a
-failure too, and prints the status and time of each. It takes about 14 minutes. CI
-runs none of these recipes, so run `just oracles` before a release, and after each
-change to what `gos i init` or `gos v` writes. Add each new oracle recipe to its list.
+failure too, and prints the status and time of each. It takes about 14 minutes.
 Exit 1 means a failure, and exit 5 a not-run.
+
+The workflow `oracles`, in `.github/workflows/oracles.yml`, runs `just oracles` each
+night on `main`, and on a run by hand. It builds the pinned Fossil and the reference
+`gest` as the job `check` of the release workflow does. Exit 1 or 5 fails the job, so a
+pass of the job means that every recipe ran and passed. No pull request or push starts
+the workflow, and no merge waits for it. So still run `just oracles` before a release, and after each change to what
+`gos i init` or `gos v` writes. Add each new oracle recipe to its list.
 
 Use `just conformance CONFIG` for one suite and `just conformance-self-test`
 for runner controls. Use generic `just setup` for native reference setup and
@@ -1394,7 +1399,7 @@ that dies on a signal fails the test. The version line does not tell builds
 apart. The local `~/.local/bin/gest`, a later build of the fork, also prints
 `gest 0.6.0 (rahuldave)`.
 
-The check and release workflows restore a cache of the cargo registry and of
+The check, release and oracles workflows restore a cache of the cargo registry and of
 `target/`. Only a passed `just check` on a push to `main` saves it. The cache
 key holds the runner image, such as `ubuntu26`, the compiler and a hash of
 the files of `vendor/libsql-ffi`. With `JN_CI_PATH_DEP_TIMES=1`, the
