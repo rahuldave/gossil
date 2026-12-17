@@ -509,7 +509,8 @@ compartments may not claim one path, and two names may not differ only in letter
 `compartment edit NAME` adds patterns with `--add-path`, removes them with `--remove-path`, or
 replaces the list with `--paths-from FILE`. It writes a private change of the ticket of the
 compartment, and keeps each rule of `new`. It refuses to take a path from the compartment that tracks
-it, because the path would then belong to the code. The
+it, because the path would then belong to the code. For the same reason, it refuses to take a path
+that a check-in of the compartment holds on any branch. The
 [command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
 ## Capture a transcript from outside the working copy

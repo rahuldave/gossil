@@ -599,8 +599,12 @@ impl WriteTransaction<'_> {
     }
 
     /// Give the path of each working file of each check-in C of every branch of a
-    /// compartment, less the captured paths, so that an edit of its patterns cannot free a path that `update` or
-    /// `checkout` of an older C would write again.
+    /// compartment, less the captured paths.
+    ///
+    /// The branches are `gossil-compartment/ID/NAME` for each NAME and
+    /// `gossil-compartment/ID`. With these paths, an edit of the patterns cannot free a path
+    /// that `update` or `checkout` to an older code check-in would write again (point p, as
+    /// the compartment branches amendment widens it).
     /// # Arguments
     /// * `principal` - The authenticated owner.
     /// * `id` - The registry ID of the compartment.
@@ -608,7 +612,8 @@ impl WriteTransaction<'_> {
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// The paths, each once, in byte order, or none before the first C of the branch.
+    /// Each path once, in byte order, with the full hash of the newest C that holds it, or
+    /// none before the first C of the compartment.
     /// # Errors
     /// Gives the refusals of the reads.
     pub(super) async fn branch_paths(
@@ -618,7 +623,7 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
-    ) -> Result<std::collections::BTreeSet<String>, StorageError> {
+    ) -> Result<std::collections::BTreeMap<String, String>, StorageError> {
         let rows = bounded_rows(
             self,
             "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.tagtype>0 AND (x.value=?1 OR substr(x.value,1,length(?1)+1)=?1||'/') ORDER BY b.rid",
@@ -628,14 +633,17 @@ impl WriteTransaction<'_> {
             work,
         )
         .await?;
-        let mut paths = std::collections::BTreeSet::new();
+        let mut paths = std::collections::BTreeMap::new();
         for row in &rows {
             let hash = text_cell(row)?;
             let commit = self
                 .recorded_version(principal, &hash, limits, work, parse)
                 .await?;
-            // A captured path is no working file, and no pattern claims it.
-            paths.extend(working_part(commit).files.into_iter().map(|file| file.path));
+            // A captured path is no working file, and no pattern claims it. The rows come
+            // in RID order, so a later C takes the place of an earlier one.
+            for file in working_part(commit).files {
+                paths.insert(file.path, hash.clone());
+            }
         }
         Ok(paths)
     }

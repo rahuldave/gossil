@@ -1152,7 +1152,7 @@ fn edit_refuses_each_bad_request() {
         (
             &["edit", "mine", "--remove-path", "mine/*"][..],
             78,
-            "no pattern of the new list claims \"mine/x.md\", but a check-in of the branch of mine holds it for the compartment mine",
+            "of a branch of mine holds it for the compartment mine",
         ),
         (&["edit", "agent", "--add-path", "mine/x.md"][..], 78, ""),
     ] {
@@ -1248,7 +1248,7 @@ fn edit_names_the_paths_that_it_leaves_and_frees() {
     let (code, text) = refuse_edit(&["--remove-path", ".claude/*"]);
     assert_eq!(code, Some(78), "{text}");
     assert!(
-        text.contains("a check-in of the branch of agent holds it for the compartment agent"),
+        text.contains("of a branch of agent holds it for the compartment agent"),
         "{text}"
     );
     verified(&home, &[]);
@@ -1552,7 +1552,9 @@ fn edit_refuses_to_give_a_path_away_or_drop_an_undo_state() {
     );
     assert_eq!(code, Some(78), "{text}");
     assert!(
-        text.contains(&format!("the new list would give \"k/a\" to the compartment {bee}, but a check-in of the branch of agent holds it")),
+        text.contains(&format!(
+            "the new list would give \"k/a\" to the compartment {bee}, but the check-in "
+        )) && text.contains(" of a branch of agent holds it"),
         "{text}"
     );
     // A revert of a pending add keeps the add for an undo.

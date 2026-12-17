@@ -683,8 +683,10 @@ each check-in with the tag:
 ```text
 $ gos v tag add --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk "first release"
 User: me (from USER)
+NOTE: the tag v0.1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v0.1 gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag add --date-override 2026-12-01T09:14:00.000 try-next trunk
 User: me (from USER)
+NOTE: the tag try-next names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update try-next gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag list trunk
 branch=trunk
 trunk
@@ -694,8 +696,12 @@ $ gos v tag find v0.1
 {"hash":"5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4","date":"2026-12-01T09:06:00.000","actor":"me","comment":"Publish the plan","private":false,"branch":"trunk","tags":["trunk","try-next","v0.1"],"compartment":"main"}
 ```
 
-`v0.1` now works as a version name in every command, such as `gos v update v0.1`. `gos v commit --tag
-NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` takes a tag off. The
+`v0.1` now works as a version name in every command, such as `gos v update v0.1`. A tag names a check-in
+of the code, and the update brings the notes of the `agent` compartment that belong to that check-in. The tip
+of `trunk` is an open leaf, so a later commit of the notes alone there gives it newer notes. The `NOTE:`
+line says so. To fix code and notes together, link them in a point with `gos v change link`.
+
+`gos v commit --tag NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` takes a tag off. The
 [command reference](cli.md#tag-a-check-in) gives every rule of tags.
 
 ## Open a second checkout
@@ -1261,7 +1267,8 @@ path patterns: 2
 
 `--remove-path PATTERN` removes a pattern, and `--paths-from FILE` replaces the whole list. The edit is
 a private change of the ticket of the compartment, so a clone holds none of it. An edit never takes a
-tracked working file from its compartment, so that its bytes cannot reach the code. The
+tracked working file from its compartment, so that its bytes cannot reach the code. It also keeps each
+path that a check-in of the compartment holds on any branch. The
 [command reference](cli.md#change-the-patterns-of-a-compartment) gives the rules.
 
 ## Name the change of a task

@@ -2462,7 +2462,7 @@ or `-h` before `--` prints the usage.
 Like `branch close`, `add` and `cancel` take `--user USER` or the default user,
 and they take `--date-override DATE` and `--allow-future`. The date must follow each check-in and
 control artifact of the repository, as for `branch close`. They print nothing, as Fossil does, except the line of the default user when they took
-it. With `-n` or `--dry-run`, they print
+it. `add` can also print the `NOTE:` of [a tag and the notes of a compartment](#a-tag-and-the-notes-of-a-compartment). With `-n` or `--dry-run`, they print
 the control artifact and write nothing. A dry run of a public artifact prints the
 line `PUBLISH tag NAME` first.
 
@@ -2483,6 +2483,27 @@ release".`
 
 `commit --tag NAME` puts the card `T +sym-NAME *` in the new check-in, public or
 private. A dry run of a public commit prints `PUBLISH tag NAME` for each tag.
+
+### A tag and the notes of a compartment
+
+A tag names a check-in of the code, and Gossil writes no tag on a check-in C of a
+compartment. `tag add` on a C exits 1. `gos v update v1` and `gos v cat -r v1`
+reach the notes of each compartment through the paired C of the check-in of `v1`.
+The paired C is the newest C that names the check-in, or else the paired C of its
+first parent.
+
+A later commit of the notes alone at an open leaf gives that leaf newer notes.
+So in Gossil alone, while a native compartment exists, `tag add` on an open leaf
+of its branch prints this line. A dry run prints it too:
+
+```text
+NOTE: the tag v1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v1 gives; a point from gos v change link fixes the code and the notes together
+```
+
+`cancel`, a tag on a check-in with a child on its branch, and a tag on the leaf
+of a closed branch print no such line. Over a Git worktree a read takes the tip
+of the one branch of a compartment, so `tag add` there prints none either. To keep
+code and notes together, link both in one point with `gos v change link`.
 
 ### Read tags
 
@@ -4039,12 +4060,16 @@ is one of these:
 
 - a path that a working copy tracks for the compartment
 - a path that a working copy keeps for `gos v undo`
-- a path in any check-in of any branch of the compartment
+- a path in any check-in C of any branch of the compartment, `gossil-compartment/ID/NAME` for each
+  code branch NAME and `gossil-compartment/ID` beside Git
 
 Without this rule, the path would become a path of the code, and a commit could make its bytes public.
 
-So a pattern stays while a check-in of the compartment holds a path that only it claims, because
-`gos v update` to that check-in would write the path again. `gos v rm` drops a pending add, and a
+So a pattern stays while a check-in of the compartment holds a path that only it claims.
+`gos v update` to an older version would otherwise write the path again. The C may belong to a code
+branch other than the branch of the working copy. The refusal names the full hash of the newest C that
+holds the path, and `gos v cat -r HASH --compartment NAME --path PATH` prints the path as that C holds
+it. `gos v rm` drops a pending add, and a
 commit or `gos v checkout` clears the state that `gos v undo` keeps. After that, edit the list.
 
 An edit can leave an untracked working file of the current working copy with no pattern that claims it.

@@ -7,6 +7,10 @@
 //! prints the control artifact. A dry run of a public artifact first prints
 //! `PUBLISH tag NAME`.
 //!
+//! In Gossil alone, while a native compartment exists, `add` on the open leaf of a
+//! branch also prints a `NOTE:`. The note says that a later commit of notes alone on
+//! that leaf changes the notes that the tag reaches.
+//!
 //! `list` prints each tag name of the repository, or each tag of one check-in with its
 //! value, as `fossil tag list` does. `find` prints the check-ins that carry a tag,
 //! newest first, in the NDJSON of `gos v timeline`. Each Fossil flag that this build
@@ -124,6 +128,21 @@ fn refuse(name: &str, flag: &str) -> Error {
     Box::new(crate::storage::Unsupported(format!(
         "gossil: tag {name} does not support {flag} in this build{hint}"
     )))
+}
+
+/// Give the note of `tag add` on an open leaf in Gossil alone (CBR-03). A tag names a
+/// check-in of the code, and the notes of each compartment follow the paired C of that
+/// check-in, so a later commit of notes alone there changes what the tag gives.
+/// # Arguments
+/// * `name` - The name of the tag, as given.
+/// * `target` - The full hash of the tagged check-in.
+/// # Returns
+/// The `NOTE:` line, with its end of line.
+fn unfixed_note(name: &str, target: &str) -> String {
+    let short = target.get(..10).unwrap_or(target);
+    format!(
+        "NOTE: the tag {name} names the open leaf {short} of its branch, so a later commit of notes alone there changes the notes that gos v update {name} gives; a point from gos v change link fixes the code and the notes together\n"
+    )
 }
 
 /// Parse the arguments of `tag`.
@@ -438,6 +457,9 @@ async fn run_once(options: Options) -> Result<Vec<u8>, Error> {
             if !user_note.is_empty() {
                 output.extend_from_slice(format!("{user_note}\n").as_bytes());
             }
+            if outcome.unfixed_notes {
+                output.extend_from_slice(unfixed_note(&name, &outcome.target).as_bytes());
+            }
             Ok(output)
         }
         Subcommand::List(version) => {
@@ -492,6 +514,24 @@ mod tests {
         let mut values = BASE.to_vec();
         values.extend_from_slice(more);
         options(&os(&values))
+    }
+
+    /// The note of an open leaf names the tag, the first 10 hex digits of the check-in,
+    /// the update that the notes can change and the point that fixes both.
+    #[test]
+    fn the_note_of_an_open_leaf_names_the_tag_and_the_check_in() {
+        let note = unfixed_note("v2", &"ab".repeat(32));
+        assert!(
+            note.starts_with("NOTE: the tag v2 names the open leaf ababababab of"),
+            "{note}"
+        );
+        assert!(
+            note.contains("the notes that gos v update v2 gives"),
+            "{note}"
+        );
+        assert!(note.contains("gos v change link"), "{note}");
+        assert!(note.ends_with('\n') && note.lines().count() == 1, "{note}");
+        assert!(unfixed_note("v", "abc").contains("leaf abc of"));
     }
 
     /// Each subcommand reads its arguments, and the options may come before it.
