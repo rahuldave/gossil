@@ -23,6 +23,10 @@
 //! needs `--allow-future`. Without `--user`, a write takes the default user, through
 //! [`crate::vcs_user`], and prints `User: NAME (from SOURCE)`.
 //!
+//! `reopen` then prints the `NOTE:` of `tag add`, from [`crate::vcs_tag`], a dry run
+//! included. It prints the `NOTE:` for each tag of each leaf that it reopens, when a later
+//! commit of notes alone or a capture can change the notes of the tag.
+//!
 //! ## Recommendations
 //! Keep the output lines of Fossil, so that a person who knows Fossil reads them.
 use crate::storage::{
@@ -433,6 +437,8 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
     let mut output = String::new();
     let mut warnings = Vec::new();
     let mut user_note = String::new();
+    // The notes of a reopen come after the line of the default user, as in `tag add`.
+    let mut notes = String::new();
     let date = crate::date_option::resolve(
         options.write.date.as_deref(),
         options.write.allow_future,
@@ -538,6 +544,9 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
                     output.push_str("Dry-run mode: rolling back new artifact.\n");
                 }
             }
+            for (name, hash) in &outcome.unfixed_tags {
+                notes.push_str(&crate::vcs_tag::unfixed_note(name, hash));
+            }
         }
         Subcommand::List {
             state,
@@ -585,6 +594,7 @@ async fn run_once(options: Options) -> Result<(String, Vec<String>), Error> {
         output.push_str(&user_note);
         output.push('\n');
     }
+    output.push_str(&notes);
     Ok((output, warnings))
 }
 

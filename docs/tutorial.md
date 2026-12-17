@@ -683,10 +683,10 @@ each check-in with the tag:
 ```text
 $ gos v tag add --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk "first release"
 User: me (from USER)
-NOTE: the tag v0.1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v0.1 gives; a point from gos v change link fixes the code and the notes together
+NOTE: the tag v0.1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update v0.1 gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag add --date-override 2026-12-01T09:14:00.000 try-next trunk
 User: me (from USER)
-NOTE: the tag try-next names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update try-next gives; a point from gos v change link fixes the code and the notes together
+NOTE: the tag try-next names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update try-next gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag list trunk
 branch=trunk
 trunk
@@ -698,8 +698,9 @@ $ gos v tag find v0.1
 
 `v0.1` now works as a version name in every command, such as `gos v update v0.1`. A tag names a check-in
 of the code, and the update brings the notes of the `agent` compartment that belong to that check-in. The tip
-of `trunk` is an open leaf, so a later commit of the notes alone there gives it newer notes. The `NOTE:`
-line says so. To fix code and notes together, link them in a point with `gos v change link`.
+of `trunk` is an open leaf, so a later commit of the notes alone, or a capture, at that leaf gives it newer
+notes. The `NOTE:` line says so. `gos v commit --tag NAME` and `gos v branch reopen` print the same `NOTE:`
+for a tag of an open leaf. To fix code and notes together, link them in a point with `gos v change link`.
 
 `gos v commit --tag NAME` tags the new check-in as it records it. `gos v tag cancel NAME VERSION` takes a tag off. The
 [command reference](cli.md#tag-a-check-in) gives every rule of tags.

@@ -120,6 +120,10 @@ pub enum PrivateRecordingOutcome {
         stopped: Option<String>,
         /// The point of the change of the commit, when the commit wrote one.
         point: Option<super::change_commit::CommittedPoint>,
+        /// True when `--tag` tags the new check-in, and a later commit of notes alone or
+        /// a capture there can change the notes that the tag gives, by the rule of
+        /// `tag add` (CBR-03).
+        unfixed_notes: bool,
     },
     /// The check-in C of each private compartment whose working files changed, when the
     /// working files of the code did not change. The head of the working copy stays.
@@ -1245,8 +1249,13 @@ impl LocalOwnerRepository {
             let mut taken: Vec<super::take_in::TakenIn> = takes.iter().map(super::take_in::TakeIn::report).collect();
             taken.extend(held);
             taken.sort_by(|a, b| a.compartment.cmp(&b.compartment));
+            // The note of a tag of `--tag` follows the rule of `tag add`.
+            let unfixed_notes = match &code_name {
+                Some((rid, _)) if !tags.is_empty() => tx.unfixed_notes(*rid, &mut work).await?,
+                _ => false,
+            };
             Ok(match code_name {
-                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments,taken,stopped:None,point},
+                Some((_, name)) => PrivateRecordingOutcome::Recorded{view,native_name:name,private:!public,changed:stored,compartments,taken,stopped:None,point,unfixed_notes},
                 None => PrivateRecordingOutcome::Compartments{view,compartments,taken,stopped:None,point},
             })
         }.await;

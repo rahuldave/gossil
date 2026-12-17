@@ -87,10 +87,13 @@ it, the command takes the first of these, in the order of Fossil's `user_select`
    skipped, as in Fossil.
 
 With none, the command exits 1 with `cannot tell who you are`, and writes nothing. A
-command that took the default prints `User: NAME (from SOURCE)` as its last line of
-standard output, where `SOURCE` is `local check-out`, `repository` or the name of the
-variable. A stored default, like `--user`, need not be a login of the table `user`,
-because Gossil has no `user new`. Fossil requires one.
+command that took the default prints `User: NAME (from SOURCE)` on standard output,
+where `SOURCE` is `local check-out`, `repository` or the name of the variable. That
+`User:` line comes last, except for the `NOTE:` of
+[a tag and the notes of a compartment](#a-tag-and-the-notes-of-a-compartment), which
+`tag add`, `commit --tag` and `branch reopen` print after it. A stored default, like
+`--user`, need not be a login of the table `user`, because Gossil has no `user new`.
+Fossil requires one.
 
 `gos v user default [-v|--verbose] [USER]` works as `fossil user default` does in a
 checkout. With `USER` it sets the default of the checkout, and an empty name or
@@ -2141,6 +2144,9 @@ writes no artifact and exits 0.
 Fossil makes the control artifact of a private leaf public, so a stock clone
 holds a phantom of the private check-in that it names. Gossil writes it private.
 A commit at the closed tip of a branch exits 1, and names `branch reopen`.
+`branch reopen` can also print the `NOTE:` of
+[a tag and the notes of a compartment](#a-tag-and-the-notes-of-a-compartment) for each
+tag of a leaf that it reopens.
 
 A new branch cancels only the branch of its basis, with the card `-sym-OLD *`.
 `fossil branch new` writes a cancel card for each `sym-` tag of the basis, and
@@ -2482,7 +2488,9 @@ of Fossil, such as `Edit [HASH16|HASH10]: Add tag "v1.0" with note "first
 release".`
 
 `commit --tag NAME` puts the card `T +sym-NAME *` in the new check-in, public or
-private. A dry run of a public commit prints `PUBLISH tag NAME` for each tag.
+private. A dry run of a public commit prints `PUBLISH tag NAME` for each tag. A commit
+with `--tag` can also print the `NOTE:` of
+[a tag and the notes of a compartment](#a-tag-and-the-notes-of-a-compartment).
 
 ### A tag and the notes of a compartment
 
@@ -2492,18 +2500,39 @@ reach the notes of each compartment through the paired C of the check-in of `v1`
 The paired C is the newest C that names the check-in, or else the paired C of its
 first parent.
 
-A later commit of the notes alone at an open leaf gives that leaf newer notes.
-So in Gossil alone, while a native compartment exists, `tag add` on an open leaf
-of its branch prints this line. A dry run prints it too:
+A later commit of the notes alone, or a capture, at an open leaf gives that leaf
+newer notes. Over a Git worktree a read takes the tip of the one branch of a
+compartment, so a tag reaches no notes there. But another working copy of the same
+SQLite file can be in Gossil alone, and its commit of notes alone changes what the
+tag gives there. So `tag add` on an open leaf of its branch prints this `NOTE:` while
+a native compartment exists and any working copy of the SQLite file is in Gossil
+alone. It prints the `NOTE:` whichever working copy runs it, and a dry run prints it
+too:
 
 ```text
-NOTE: the tag v1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v1 gives; a point from gos v change link fixes the code and the notes together
+NOTE: the tag v1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update v1 gives; a point from gos v change link fixes the code and the notes together
 ```
 
+The same rule gives the `NOTE:` in two more commands:
+
+- `commit --tag NAME` prints it for each tag, in the order given, when the new
+  check-in is an open leaf. With `--close` the new check-in is a closed leaf, and
+  the commit prints none.
+- `branch reopen` prints it for each tag of each leaf that it reopens, a dry run
+  included, because a reopen makes the leaf open again.
+
 `cancel`, a tag on a check-in with a child on its branch, and a tag on the leaf
-of a closed branch print no such line. Over a Git worktree a read takes the tip
-of the one branch of a compartment, so `tag add` there prints none either. To keep
-code and notes together, link both in one point with `gos v change link`.
+of a closed branch print no such `NOTE:`. A check-in whose only child is on another
+branch is an open leaf, so a tag on it prints the `NOTE:`. When that child has a child
+on its own branch, a tag on that child prints none. That tag also keeps its notes,
+because a commit of the notes alone at the parent first writes a pin C for the child. Each
+`NOTE:` goes to standard output, after the `User:` line of the default user.
+
+The rule reads the working copies and the compartments at the time of the command.
+A tag added while each working copy was over Git, or before the first compartment,
+gets no `NOTE:`. Its notes can still move later, through a new working copy in Gossil
+alone, a root that loses `.git` or a new compartment. To keep code and notes together,
+link both in one point with `gos v change link`.
 
 ### Read tags
 
@@ -2604,7 +2633,7 @@ included, and so later than the root date. These examples assume a repository ma
 |---|---|
 | `--repository REPO`, `--checkout ID` | Must agree with the locator of the current folder, as the section [find the checkout, the paths and the user](#find-the-checkout-the-paths-and-the-user) says |
 | `--all-tracked` | Accepted and changes nothing. The commit records the complete tracked set, as `fossil commit` with no file name does; no path subset is accepted |
-| `--user ACTOR` | Nonempty actor text, at most 4096 UTF-8 bytes. Without it, the default user, which the commit prints on its last line |
+| `--user ACTOR` | Nonempty actor text, at most 4096 UTF-8 bytes. Without it, the default user, which the commit prints last, except for the `NOTE:` of a tag |
 | `--date-override DATE` | The date of the check-in, at most 64 UTF-8 bytes. Without it, or with `now`, the date is the time of the clock in UTC, to the millisecond, or one millisecond after the newest check-in or control artifact when the clock does not pass it. A date with a space for the `T`, or with an offset such as `+05:30`, `-0800` or `+05`, is converted to UTC |
 | `--allow-future` | Let a date pass that is more than one day after the clock. Without it, such a date exits 1, because each later check-in would need a later date too. With no `--date-override`, it lets the commit take the millisecond after the newest date of the repository when that date is more than one day after the clock |
 | `-b`, `--branch NAME` | Start a new branch at the head of the working copy: a private branch, as the section [make a private branch](#make-a-private-branch) says, or a shared one with `--scope shared`, as the section [make a shared branch](#make-a-shared-branch) says |

@@ -61,9 +61,10 @@ pub struct TagOutcome {
     pub artifact: Vec<u8>,
     /// True when the control artifact is public.
     pub shared: bool,
-    /// True when `add` names the open leaf of its branch, in Gossil alone, while a native
-    /// compartment exists. A later commit of notes alone at that check-in then changes the
-    /// notes that the tag reaches through the paired C (CBR-03).
+    /// True when `add` names the open leaf of its branch while a native compartment exists
+    /// and any working copy of the SQLite file is in Gossil alone. A later commit of notes
+    /// alone, or a capture, at that check-in then changes the notes that the tag reaches
+    /// through the paired C (CBR-03).
     pub unfixed_notes: bool,
 }
 
@@ -297,42 +298,6 @@ fn plan_card(
     Ok((card, private))
 }
 
-/// Tell whether a tag on a check-in leaves the notes that it reaches open to change.
-///
-/// The notes are open to change when the check-in is the open leaf of its branch, the
-/// working copy is in Gossil alone, and a native compartment exists (CBR-03). Beside Git a read takes the tip of the one branch
-/// of a compartment, so a tag reaches no notes there (CBR-09).
-/// # Arguments
-/// * `tx` - The write transaction.
-/// * `checkout` - The working copy of the command.
-/// * `target` - The full hash of the tagged check-in.
-/// * `work` - The operation ledger.
-/// # Returns
-/// True when a later commit of notes alone at the check-in changes what the tag gives.
-/// # Errors
-/// Refuses SQL failures and exhausted work.
-async fn unfixed_notes(
-    tx: &mut WriteTransaction<'_>,
-    checkout: &str,
-    target: &str,
-    work: &mut Budget,
-) -> Result<bool, StorageError> {
-    let native = super::recorded_history::bounded_scalar(
-        tx,
-        "SELECT EXISTS(SELECT 1 FROM g_compartment WHERE backend='native' AND declaration_payload IS NOT NULL)",
-        vec![],
-        work,
-    )
-    .await?;
-    if native != 1
-        || tx.checkout_targets(checkout, work).await? != super::compartment_branch::Targets::Alone
-    {
-        return Ok(false);
-    }
-    let rid = tx.checkin_rid(target, work).await?;
-    tx.is_open_leaf(rid, work).await
-}
-
 impl LocalOwnerRepository {
     /// Add or cancel a tag of one check-in, as `fossil tag add` and `fossil tag cancel`
     /// do, with one control artifact.
@@ -349,7 +314,8 @@ impl LocalOwnerRepository {
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
     /// The check-in and the control artifact, and whether `add` named an open leaf whose
-    /// notes a later commit can still change ([`TagOutcome::unfixed_notes`]).
+    /// notes a later commit of notes alone or a capture can still change
+    /// ([`TagOutcome::unfixed_notes`]).
     /// # Errors
     /// Refuses a name that the rules of a new tag refuse, and a value outside 1 to 4096
     /// bytes. Refuses a version that names no check-in or names the empty root, and the
@@ -404,8 +370,10 @@ impl LocalOwnerRepository {
                 )));
             }
             let target_private = tx.artifact_is_private(&target, &mut work).await?;
-            let unfixed_notes = !request.cancel
-                && unfixed_notes(&mut tx, checkout, &target, &mut work).await?;
+            let unfixed_notes = !request.cancel && {
+                let rid = tx.checkin_rid(&target, &mut work).await?;
+                tx.unfixed_notes(rid, &mut work).await?
+            };
             let bare = if request.cancel {
                 super::branches::branch_name(request.name)?.0
             } else {

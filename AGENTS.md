@@ -930,9 +930,12 @@ private. `validate_recorded_history` compares each
 of its basis. `just branch-oracle` also checks a history of tags against the
 pinned Fossil, a rebuild, both clone forms and a push.
 
-In Gossil alone, while a native compartment exists, `tag add` on an open leaf prints a `NOTE:`. It
-says that a later commit of notes alone there changes what the tag gives (`unfixed_notes` in
-`tags.rs`, slice 2 of the compartment branches amendment, CBR-T07).
+`tag add` on an open leaf prints a `NOTE:` while a native compartment exists and any working copy of
+the SQLite file is in Gossil alone. It says that a later commit of notes alone or a capture there
+changes what the tag gives. `unfixed_notes` in `compartment_branch.rs` is the one rule, and
+`unfixed_note` in `src/vcs_tag.rs` the one text. `commit --tag` prints it for each tag of its new
+check-in, and `branch reopen` for each tag of a leaf that it reopens (slice 2 of the compartment
+branches amendment and its follow-ups, CBR-T07).
 
 Catalog 8 adds `closed_generation` to `g_storage`, and lets the `g_journal` row
 of a first update lift the pending version to two above the new generation, in
@@ -1446,7 +1449,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.84.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.84.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

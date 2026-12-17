@@ -880,6 +880,64 @@ impl WriteTransaction<'_> {
         Ok(open == 1)
     }
 
+    /// Tell whether a later commit of notes alone, or a capture, at a check-in can change
+    /// the notes that a tag of that check-in gives (CBR-03).
+    ///
+    /// Such a write names the check-in in a new C only when the check-in is the open leaf
+    /// of its branch, in a working copy in Gossil alone. Each other check-in keeps its
+    /// paired C. A child on its branch blocks the write. A child on another branch first
+    /// gets a pin C, which names the child and holds the paired C of its parent unchanged
+    /// (CBR-05a). So the notes can move when a native compartment exists, any working copy
+    /// of the SQLite file is in Gossil alone, and the check-in is an open leaf. A working
+    /// copy over Git reads the tip of the one branch of a compartment (CBR-09). But another
+    /// working copy of the same SQLite file can still be in Gossil alone, so the rule asks
+    /// each registered working copy, and not only the working copy of the command.
+    /// # Arguments
+    /// * `rid` - The RID of the tagged check-in.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// True when the notes that a tag of the check-in gives can still change.
+    /// # Errors
+    /// Refuses SQL failures and exhausted work.
+    pub(super) async fn unfixed_notes(
+        &mut self,
+        rid: i64,
+        work: &mut Budget,
+    ) -> Result<bool, StorageError> {
+        let native = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT EXISTS(SELECT 1 FROM g_compartment WHERE backend='native' AND declaration_payload IS NOT NULL)",
+            vec![],
+            work,
+        )
+        .await?;
+        if native != 1 || !self.is_open_leaf(rid, work).await? {
+            return Ok(false);
+        }
+        let roots = bounded_rows(
+            self,
+            "SELECT root FROM g_checkout ORDER BY checkout_id",
+            vec![],
+            usize::MAX,
+            8192,
+            work,
+        )
+        .await?;
+        for row in &roots {
+            // As `checkout_targets` reads it: a root with no `.git`, or a root that is
+            // gone, is in Gossil alone.
+            let root = text_cell(row)?;
+            if std::path::Path::new(&root)
+                .join(".git")
+                .symlink_metadata()
+                .is_err()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Give the RID of a check-in by its full hash.
     /// # Arguments
     /// * `hash` - The full hash.

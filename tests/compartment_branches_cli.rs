@@ -2088,7 +2088,7 @@ fn a_tag_reaches_the_notes_through_the_paired_c() {
     assert_eq!(
         notes(&out),
         [format!(
-            "NOTE: the tag v2 names the open leaf {short} of its branch, so a later commit of notes alone there changes the notes that gos v update v2 gives; a point from gos v change link fixes the code and the notes together",
+            "NOTE: the tag v2 names the open leaf {short} of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update v2 gives; a point from gos v change link fixes the code and the notes together",
             short = &a3[..10]
         )]
     );
@@ -2159,6 +2159,11 @@ fn a_tag_prints_no_note_without_notes_to_move() {
     let a1 = a1.unwrap();
     let out = ok(f.w(&["v", "tag", "add", "v1", &a1]));
     assert!(notes(&out).is_empty(), "{out}");
+    // With no compartment, `commit --tag` on the new open leaf prints none either.
+    write(&f.w, "src/a.rs", "a2\n");
+    let out = ok(f.w(&["v", "commit", "-m", "a2", "--tag", "v0"]));
+    assert!(notes(&out).is_empty(), "{out}");
+    let a1 = recorded(&out).0.unwrap();
     ok(f.w(&["i", "init"]));
     // The working copy shows no C, so a root that gains .git refuses no write.
     std::fs::create_dir(f.w.join(".git")).unwrap();
@@ -2167,6 +2172,191 @@ fn a_tag_prints_no_note_without_notes_to_move() {
     std::fs::remove_dir(f.w.join(".git")).unwrap();
     let out = ok(f.w(&["v", "tag", "add", "v3", &a1]));
     assert_eq!(notes(&out).len(), 1, "{out}");
+    f.verify();
+}
+
+/// The note of a tag of `check_in`, as `tag add`, `commit --tag` and `branch reopen` print
+/// it.
+fn tag_note(name: &str, check_in: &str) -> String {
+    format!(
+        "NOTE: the tag {name} names the open leaf {short} of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update {name} gives; a point from gos v change link fixes the code and the notes together",
+        short = &check_in[..10]
+    )
+}
+
+#[test]
+fn a_working_copy_over_git_prints_the_note_while_another_is_in_gossil_alone() {
+    // CBR-T07: the note asks each working copy of the SQLite file, and not only the one
+    // that runs the command.
+    let f = Fixture::bare();
+    write(&f.w, "src/a.rs", "a1\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs"]));
+    let (a1, _) = f.commit(&f.w, &[]);
+    let a1 = a1.unwrap();
+    ok(f.w(&["i", "init"]));
+    let w2 = f.open("w2");
+    std::fs::create_dir(f.w.join(".git")).unwrap();
+    let out = ok(f.w(&["v", "tag", "add", "v1", &a1]));
+    assert_eq!(notes(&out), [tag_note("v1", &a1)]);
+    // The note holds: a commit of notes alone in w2, at the open leaf A1, changes what v1
+    // gives there.
+    write(&w2, PLAN, "w2\n");
+    ok(f.run(&w2, &["v", "add", "--path", PLAN]));
+    let (none, c) = f.commit(&w2, &[]);
+    assert_eq!(none, None);
+    assert_eq!(f.card(&c.unwrap()), a1);
+    let out = ok(f.run(
+        &w2,
+        &[
+            "v",
+            "cat",
+            "-r",
+            "v1",
+            "--compartment",
+            "agent",
+            "--path",
+            PLAN,
+        ],
+    ));
+    assert_eq!(out, "w2\n");
+    // With w2 closed, each working copy is over Git, and a tag prints no note.
+    ok(f.run(&w2, &["v", "close"]));
+    let out = ok(f.w(&["v", "tag", "add", "v2", &a1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    f.verify();
+}
+
+#[test]
+fn a_commit_tag_and_a_reopen_print_the_note_of_an_open_leaf() {
+    // CBR-T07: `commit --tag` and `branch reopen` follow the rule of `tag add`.
+    let f = Fixture::new();
+    let _ = f.example();
+    write(&f.w, "src/a.rs", "c1\n");
+    let out = ok(f.w(&[
+        "v", "commit", "-m", "c1", "--branch", "C", "--tag", "v5", "--tag", "v4",
+    ]));
+    let c1 = recorded(&out).0.unwrap();
+    // One note for each tag, in the order given, after the line of the default user.
+    assert_eq!(notes(&out), [tag_note("v5", &c1), tag_note("v4", &c1)]);
+    let user = out.lines().position(|line| line.starts_with("User: "));
+    let first = out.lines().position(|line| line.starts_with("NOTE: "));
+    assert!(user.unwrap() < first.unwrap(), "{out}");
+    // A dry run prints the note too.
+    write(&f.w, "src/a.rs", "c2\n");
+    let out = ok(f.w(&["v", "commit", "-m", "c2", "-n", "--tag", "v6"]));
+    assert_eq!(notes(&out).len(), 1, "{out}");
+    // --close leaves a closed leaf, so no note, and tag add on it prints none either.
+    let out = ok(f.w(&["v", "commit", "-m", "c2", "--tag", "v6", "--close"]));
+    let c2 = recorded(&out).0.unwrap();
+    assert!(notes(&out).is_empty(), "{out}");
+    let out = ok(f.w(&["v", "tag", "add", "v7", &c2]));
+    assert!(notes(&out).is_empty(), "{out}");
+    // A reopen prints the note of each tag of the leaf, by name, a dry run included. C1
+    // has the child C2 on its branch, so v4 and v5 stay fixed.
+    let out = ok(f.w(&["v", "branch", "reopen", "-n", "C"]));
+    assert_eq!(notes(&out), [tag_note("v6", &c2), tag_note("v7", &c2)]);
+    let out = ok(f.w(&["v", "branch", "reopen", "C"]));
+    assert_eq!(notes(&out), [tag_note("v6", &c2), tag_note("v7", &c2)]);
+    let user = out.lines().position(|line| line.starts_with("User: "));
+    let first = out.lines().position(|line| line.starts_with("NOTE: "));
+    assert!(user.unwrap() < first.unwrap(), "{out}");
+    // The note holds: a commit of notes alone at C2 changes what v6 gives, and not v5.
+    write(&f.w, PLAN, "n9\n");
+    let (none, c) = f.commit(&f.w, &[]);
+    assert_eq!(none, None);
+    assert_eq!(f.card(&c.unwrap()), c2);
+    let cat = |tag: &str| {
+        ok(f.w(&[
+            "v",
+            "cat",
+            "-r",
+            tag,
+            "--compartment",
+            "agent",
+            "--path",
+            PLAN,
+        ]))
+    };
+    assert_eq!(cat("v6"), "n9\n");
+    assert_eq!(cat("v5"), "n2\n");
+    // A close prints none, and neither does the reopen of a leaf with no tag.
+    let out = ok(f.w(&["v", "branch", "close", "C"]));
+    assert!(notes(&out).is_empty(), "{out}");
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, "src/a.rs", "d1\n");
+    f.commit(&f.w, &["--branch", "D", "--close"]);
+    let out = ok(f.w(&["v", "branch", "reopen", "D"]));
+    assert!(notes(&out).is_empty(), "{out}");
+    f.verify();
+}
+
+#[test]
+fn a_tag_of_a_check_in_with_a_child_keeps_its_notes_through_a_pin() {
+    // CBR-T07 and CBR-05a: an open leaf whose only child is on another branch prints the
+    // note, and a check-in with a child on its own branch keeps its notes, because a
+    // commit of notes alone at its parent writes a pin C first.
+    let f = Fixture::new();
+    let [_, _, a2, _] = f.example();
+    write(&f.w, "src/a.rs", "b1\n");
+    let (b1, none) = f.commit(&f.w, &["--branch", "B"]);
+    assert_eq!(none, None);
+    let b1 = b1.unwrap();
+    write(&f.w, "src/a.rs", "b2\n");
+    f.commit(&f.w, &[]);
+    let out = ok(f.w(&["v", "tag", "add", "va", &a2]));
+    assert_eq!(notes(&out), [tag_note("va", &a2)]);
+    let out = ok(f.w(&["v", "tag", "add", "vb", &b1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    ok(f.w(&["v", "update", &a2]));
+    write(&f.w, PLAN, "n7\n");
+    let (_, c) = f.commit(&f.w, &[]);
+    assert_eq!(f.card(&c.unwrap()), a2);
+    assert_eq!(f.naming(&b1).len(), 1);
+    let cat = |tag: &str| {
+        ok(f.w(&[
+            "v",
+            "cat",
+            "-r",
+            tag,
+            "--compartment",
+            "agent",
+            "--path",
+            PLAN,
+        ]))
+    };
+    assert_eq!(cat("va"), "n7\n");
+    assert_eq!(cat("vb"), "n2\n");
+    f.verify();
+}
+
+#[test]
+fn a_capture_at_a_tagged_open_leaf_changes_what_the_tag_gives() {
+    // CBR-T07 and CBR-T14: a capture names the open leaf, as a commit of notes alone does.
+    let f = Fixture::new();
+    let [_, _, a2, _] = f.example();
+    let out = ok(f.w(&["v", "tag", "add", "v1", &a2]));
+    assert_eq!(notes(&out), [tag_note("v1", &a2)]);
+    let source = f.home.join("source");
+    write(&source, "notes.txt", "outside\n");
+    ok(f.w(&[
+        "v",
+        "capture",
+        "--from",
+        source.to_str().unwrap(),
+        "--as",
+        "s",
+    ]));
+    let out = ok(f.w(&[
+        "v",
+        "cat",
+        "-r",
+        "v1",
+        "--compartment",
+        "agent",
+        "--path",
+        ".gossil/capture/s/notes.txt",
+    ]));
+    assert_eq!(out, "outside\n");
     f.verify();
 }
 
