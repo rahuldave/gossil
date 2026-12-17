@@ -542,10 +542,10 @@ a note, which <code>gos v tag list VERSION</code> prints after <code>=</code>. <
 each check-in with the tag:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v tag add --date-override 2026-12-01T09:13:00.000 --scope shared v0.1 trunk &quot;first release&quot;
 User: me (from USER)
-NOTE: the tag v0.1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v0.1 gives; a point from gos v change link fixes the code and the notes together
+NOTE: the tag v0.1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update v0.1 gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag add --date-override 2026-12-01T09:14:00.000 try-next trunk
 User: me (from USER)
-NOTE: the tag try-next names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update try-next gives; a point from gos v change link fixes the code and the notes together
+NOTE: the tag try-next names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update try-next gives; a point from gos v change link fixes the code and the notes together
 $ gos v tag list trunk
 branch=trunk
 trunk
@@ -555,8 +555,9 @@ $ gos v tag find v0.1
 {&quot;hash&quot;:&quot;5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4&quot;,&quot;date&quot;:&quot;2026-12-01T09:06:00.000&quot;,&quot;actor&quot;:&quot;me&quot;,&quot;comment&quot;:&quot;Publish the plan&quot;,&quot;private&quot;:false,&quot;branch&quot;:&quot;trunk&quot;,&quot;tags&quot;:[&quot;trunk&quot;,&quot;try-next&quot;,&quot;v0.1&quot;],&quot;compartment&quot;:&quot;main&quot;}</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>v0.1</code> now works as a version name in every command, such as <code>gos v update v0.1</code>. A tag names a check-in
 of the code, and the update brings the notes of the <code>agent</code> compartment that belong to that check-in. The tip
-of <code>trunk</code> is an open leaf, so a later commit of the notes alone there gives it newer notes. The <code>NOTE:</code>
-line says so. To fix code and notes together, link them in a point with <code>gos v change link</code>.</p>
+of <code>trunk</code> is an open leaf, so a later commit of the notes alone, or a capture, at that leaf gives it newer
+notes. The <code>NOTE:</code> line says so. <code>gos v commit --tag NAME</code> and <code>gos v branch reopen</code> print the same <code>NOTE:</code>
+for a tag of an open leaf. To fix code and notes together, link them in a point with <code>gos v change link</code>.</p>
 <p><code>gos v commit --tag NAME</code> tags the new check-in as it records it. <code>gos v tag cancel NAME VERSION</code> takes a tag off. The
 <a href="cli.html#tag-a-check-in">command reference</a> gives every rule of tags.</p>
 </section>

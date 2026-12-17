@@ -523,6 +523,11 @@ whatever they say.</p>
 <td>Vec&lt;Vec&lt;u8&gt;&gt;</td>
 <td>The bytes of each control artifact, in the order of <code>saved</code>.</td>
 </tr>
+<tr>
+<td><code>unfixed_tags</code></td>
+<td>Vec&lt;(String, String)&gt;</td>
+<td>Each tag of a reopened leaf whose notes a later commit of notes alone or a capture there can change, by the rule of <code>tag add</code> (CBR-03). Each entry holds the name of the tag and the hash of the leaf, in the order of the leaves and then of the names.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -1607,7 +1612,7 @@ of the dates.</p>
 </section>
 <section id="CommitOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CommitOptions">struct CommitOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L2144" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L2153" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CommitOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The options of <code>fossil commit</code> that <a href="storage.html#LocalOwnerRepository.commit_with_options"><code>LocalOwnerRepository::commit_with_options</code></a>
 takes.</p>
@@ -1698,7 +1703,7 @@ takes.</p>
 </section>
 <section id="CompartmentCheckIn" class="level2">
 <h2 class="anchored" data-anchor-id="CompartmentCheckIn">struct CompartmentCheckIn</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L174" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L178" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb43"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CompartmentCheckIn</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One private check-in C on the branch <code>gossil-compartment/ID</code> of a native compartment,
 which a commit recorded.</p>
@@ -3099,7 +3104,7 @@ over a Git worktree, and the refusals of the version name.</p>
 </section>
 <section id="LocalOwnerRepository.commit_private_tracked_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.commit_private_tracked_files">LocalOwnerRepository::commit_private_tracked_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L254" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L258" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb83"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_private_tracked_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3200,7 +3205,7 @@ hold. Each refusal changes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.commit_with_options" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.commit_with_options">LocalOwnerRepository::commit_with_options</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L294" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L298" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb85"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">commit_with_options</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3271,7 +3276,7 @@ commit against a closed leaf.</p>
 </section>
 <section id="LocalOwnerRepository.dry_run_tracked_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.dry_run_tracked_files">LocalOwnerRepository::dry_run_tracked_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L322" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L326" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb86"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">dry_run_tracked_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3615,7 +3620,7 @@ refusals of <code>branch new</code>. A shared fork also refuses while the restor
 </section>
 <section id="LocalOwnerRepository.new_private_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_private_branch">LocalOwnerRepository::new_private_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1216" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1220" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb96"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_private_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3669,7 +3674,7 @@ checkout.</p>
 </section>
 <section id="LocalOwnerRepository.new_shared_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_shared_branch">LocalOwnerRepository::new_shared_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1309" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1313" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb97"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_shared_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3724,7 +3729,7 @@ date that does not follow every check-in. Also gives the refusals of the proof o
 </section>
 <section id="LocalOwnerRepository.mark_branches" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.mark_branches">LocalOwnerRepository::mark_branches</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1402" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1408" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb98"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">mark_branches</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3770,7 +3775,7 @@ and the refusals of the proof of the checkout.</p>
 <tr>
 <td>returns</td>
 <td>Result&lt;BranchMarkOutcome, StorageError&gt;</td>
-<td>The marked leaves, the warnings, and each control artifact that was saved.</td>
+<td>The marked leaves, the warnings, each control artifact that was saved, and for a reopen each tag of a reopened leaf whose notes can still change (<a href="storage.html#BranchMarkOutcome"><code>BranchMarkOutcome::unfixed_tags</code></a>).</td>
 </tr>
 </tbody>
 </table>
@@ -3779,7 +3784,7 @@ and the refusals of the proof of the checkout.</p>
 </section>
 <section id="LocalOwnerRepository.tag_checkin" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_checkin">LocalOwnerRepository::tag_checkin</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L370" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L336" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb99"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_checkin</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3839,7 +3844,7 @@ every check-in and control artifact, and the refusals of the checks of each comm
 <tr>
 <td>returns</td>
 <td>Result&lt;TagOutcome, StorageError&gt;</td>
-<td>The check-in and the control artifact, and whether <code>add</code> named an open leaf whose notes a later commit can still change (<a href="storage.html#TagOutcome"><code>TagOutcome::unfixed_notes</code></a>).</td>
+<td>The check-in and the control artifact, and whether <code>add</code> named an open leaf whose notes a later commit of notes alone or a capture can still change (<a href="storage.html#TagOutcome"><code>TagOutcome::unfixed_notes</code></a>).</td>
 </tr>
 </tbody>
 </table>
@@ -3848,7 +3853,7 @@ every check-in and control artifact, and the refusals of the checks of each comm
 </section>
 <section id="LocalOwnerRepository.tag_names" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_names">LocalOwnerRepository::tag_names</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L481" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L449" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb101"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_names</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3904,7 +3909,7 @@ work.</p>
 </section>
 <section id="LocalOwnerRepository.tags_of" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tags_of">LocalOwnerRepository::tags_of</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L535" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L503" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb103"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tags_of</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3962,7 +3967,7 @@ entries, the checks of each command, SQL failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.tag_find" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_find">LocalOwnerRepository::tag_find</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L603" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L571" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb105"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_find</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -9476,7 +9481,7 @@ reads only regular files.</p>
 </section>
 <section id="TagEntry" class="level2">
 <h2 class="anchored" data-anchor-id="TagEntry">struct TagEntry</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L72" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L73" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb267"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> TagEntry</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One tag of <code>gos v tag list VERSION</code>.</p>
 <div class="sd-table">
@@ -9547,7 +9552,7 @@ reads only regular files.</p>
 <tr>
 <td><code>unfixed_notes</code></td>
 <td>bool</td>
-<td>True when <code>add</code> names the open leaf of its branch, in Gossil alone, while a native compartment exists. A later commit of notes alone at that check-in then changes the notes that the tag reaches through the paired C (CBR-03).</td>
+<td>True when <code>add</code> names the open leaf of its branch while a native compartment exists and any working copy of the SQLite file is in Gossil alone. A later commit of notes alone, or a capture, at that check-in then changes the notes that the tag reaches through the paired C (CBR-03).</td>
 </tr>
 </tbody>
 </table>

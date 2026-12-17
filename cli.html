@@ -131,10 +131,13 @@ checkout.</li>
 skipped, as in Fossil.</li>
 </ol>
 <p>With none, the command exits 1 with <code>cannot tell who you are</code>, and writes nothing. A
-command that took the default prints <code>User: NAME (from SOURCE)</code> as its last line of
-standard output, where <code>SOURCE</code> is <code>local check-out</code>, <code>repository</code> or the name of the
-variable. A stored default, like <code>--user</code>, need not be a login of the table <code>user</code>,
-because Gossil has no <code>user new</code>. Fossil requires one.</p>
+command that took the default prints <code>User: NAME (from SOURCE)</code> on standard output,
+where <code>SOURCE</code> is <code>local check-out</code>, <code>repository</code> or the name of the variable. That
+<code>User:</code> line comes last, except for the <code>NOTE:</code> of
+<a href="#a-tag-and-the-notes-of-a-compartment">a tag and the notes of a compartment</a>, which
+<code>tag add</code>, <code>commit --tag</code> and <code>branch reopen</code> print after it. A stored default, like
+<code>--user</code>, need not be a login of the table <code>user</code>, because Gossil has no <code>user new</code>.
+Fossil requires one.</p>
 <p><code>gos v user default [-v|--verbose] [USER]</code> works as <code>fossil user default</code> does in a
 checkout. With <code>USER</code> it sets the default of the checkout, and an empty name or
 <code>nobody</code> clears it. A <code>USER</code> over 4096 bytes exits 1 and stores no default. With no
@@ -2561,7 +2564,10 @@ is left to mark, the command prints <code>No tags added - nothing to do.</code> 
 writes no artifact and exits 0.</p>
 <p>Fossil makes the control artifact of a private leaf public, so a stock clone
 holds a phantom of the private check-in that it names. Gossil writes it private.
-A commit at the closed tip of a branch exits 1, and names <code>branch reopen</code>.</p>
+A commit at the closed tip of a branch exits 1, and names <code>branch reopen</code>.
+<code>branch reopen</code> can also print the <code>NOTE:</code> of
+<a href="#a-tag-and-the-notes-of-a-compartment">a tag and the notes of a compartment</a> for each
+tag of a leaf that it reopens.</p>
 <p>A new branch cancels only the branch of its basis, with the card <code>-sym-OLD *</code>.
 <code>fossil branch new</code> writes a cancel card for each <code>sym-</code> tag of the basis, and
 <code>fossil commit --branch</code> writes one for each propagating <code>sym-</code> tag only. A plain
@@ -3004,7 +3010,9 @@ control artifact.</li>
 has 1 to 4096 bytes. The event comment of the control artifact is the comment
 of Fossil, such as <code>Edit [HASH16|HASH10]: Add tag &quot;v1.0&quot; with note &quot;first release&quot;.</code></p>
 <p><code>commit --tag NAME</code> puts the card <code>T +sym-NAME *</code> in the new check-in, public or
-private. A dry run of a public commit prints <code>PUBLISH tag NAME</code> for each tag.</p>
+private. A dry run of a public commit prints <code>PUBLISH tag NAME</code> for each tag. A commit
+with <code>--tag</code> can also print the <code>NOTE:</code> of
+<a href="#a-tag-and-the-notes-of-a-compartment">a tag and the notes of a compartment</a>.</p>
 </section>
 <section id="a-tag-and-the-notes-of-a-compartment" class="level3">
 <h3 class="anchored" data-anchor-id="a-tag-and-the-notes-of-a-compartment">A tag and the notes of a compartment</h3>
@@ -3013,14 +3021,34 @@ compartment. <code>tag add</code> on a C exits 1. <code>gos v update v1</code> a
 reach the notes of each compartment through the paired C of the check-in of <code>v1</code>.
 The paired C is the newest C that names the check-in, or else the paired C of its
 first parent.</p>
-<p>A later commit of the notes alone at an open leaf gives that leaf newer notes.
-So in Gossil alone, while a native compartment exists, <code>tag add</code> on an open leaf
-of its branch prints this line. A dry run prints it too:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">NOTE: the tag v1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone there changes the notes that gos v update v1 gives; a point from gos v change link fixes the code and the notes together</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>A later commit of the notes alone, or a capture, at an open leaf gives that leaf
+newer notes. Over a Git worktree a read takes the tip of the one branch of a
+compartment, so a tag reaches no notes there. But another working copy of the same
+SQLite file can be in Gossil alone, and its commit of notes alone changes what the
+tag gives there. So <code>tag add</code> on an open leaf of its branch prints this <code>NOTE:</code> while
+a native compartment exists and any working copy of the SQLite file is in Gossil
+alone. It prints the <code>NOTE:</code> whichever working copy runs it, and a dry run prints it
+too:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb42"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">NOTE: the tag v1 names the open leaf 5112e4b075 of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update v1 gives; a point from gos v change link fixes the code and the notes together</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The same rule gives the <code>NOTE:</code> in two more commands:</p>
+<ul>
+<li><code>commit --tag NAME</code> prints it for each tag, in the order given, when the new
+check-in is an open leaf. With <code>--close</code> the new check-in is a closed leaf, and
+the commit prints none.</li>
+<li><code>branch reopen</code> prints it for each tag of each leaf that it reopens, a dry run
+included, because a reopen makes the leaf open again.</li>
+</ul>
 <p><code>cancel</code>, a tag on a check-in with a child on its branch, and a tag on the leaf
-of a closed branch print no such line. Over a Git worktree a read takes the tip
-of the one branch of a compartment, so <code>tag add</code> there prints none either. To keep
-code and notes together, link both in one point with <code>gos v change link</code>.</p>
+of a closed branch print no such <code>NOTE:</code>. A check-in whose only child is on another
+branch is an open leaf, so a tag on it prints the <code>NOTE:</code>. When that child has a child
+on its own branch, a tag on that child prints none. That tag also keeps its notes,
+because a commit of the notes alone at the parent first writes a pin C for the child. Each
+<code>NOTE:</code> goes to standard output, after the <code>User:</code> line of the default user.</p>
+<p>The rule reads the working copies and the compartments at the time of the command.
+A tag added while each working copy was over Git, or before the first compartment,
+gets no <code>NOTE:</code>. Its notes can still move later, through a new working copy in Gossil
+alone, a root that loses <code>.git</code> or a new compartment. To keep code and notes together,
+link both in one point with <code>gos v change link</code>.</p>
 </section>
 <section id="read-tags" class="level3">
 <h3 class="anchored" data-anchor-id="read-tags">Read tags</h3>
@@ -3217,7 +3245,7 @@ included, and so later than the root date. These examples assume a repository ma
 </tr>
 <tr>
 <td><code>--user ACTOR</code></td>
-<td>Nonempty actor text, at most 4096 UTF-8 bytes. Without it, the default user, which the commit prints on its last line</td>
+<td>Nonempty actor text, at most 4096 UTF-8 bytes. Without it, the default user, which the commit prints last, except for the <code>NOTE:</code> of a tag</td>
 </tr>
 <tr>
 <td><code>--date-override DATE</code></td>
