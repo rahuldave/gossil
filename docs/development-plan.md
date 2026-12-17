@@ -379,11 +379,11 @@ Each `key:` and each line of a `restore-keys: |` block must hold
 their indent. A save step may instead reuse the primary key of an earlier
 restore step of its job, as `key: ${{ steps.ID.outputs.cache-primary-key }}`.
 
-The release workflow builds the reference `gest` from source, so the checker
-checks that build. Each line that names the repository `rahuldave/gest` must be
+The release and oracles workflows build the reference `gest` from source, so the
+checker checks each build. Each line that names the repository `rahuldave/gest` must be
 a `git fetch` of `https://github.com/rahuldave/gest` at `"$GEST_COMMIT"`. So a
-download of a release of `gest`, or a build at a tag or a branch, fails. The
-workflow must set `GEST_COMMIT` once, as `GEST_COMMIT:` and a full commit hash,
+download of a release of `gest`, or a build at a tag or a branch, fails. Each
+such workflow must set `GEST_COMMIT` once, as `GEST_COMMIT:` and a full commit hash,
 and set it nowhere else. It must check that the fetched `HEAD` is that commit.
 Each workflow that sets `GEST_COMMIT` must set the same commit.
 
@@ -418,6 +418,13 @@ trees, long histories, shared commits, many tasks and many branches and tags, in
 It writes one record of
 each case under `evidence/capacity/`. Its small tier runs in `just integration`.
 See [the capacity suite](capacity.md).
+
+`just oracles` runs each recipe that checks Gossil with the pinned Fossil or a
+reference `gest`, except `just tutorial-fossil`, in about 14 minutes. It exits 1
+when a recipe fails, and 5 when a recipe does not run. The workflow `oracles` runs
+it each night on `main`, and on a run by hand. Either exit fails the job. No
+pull request or push starts the workflow. So run `just oracles` before a release,
+and after each change to what `gos i init` or `gos v` writes.
 
 Keep failed, blocked, skipped and disabled-feature observations distinct from
 passes. Installed tool copies and hook files do not prove actual executions.
