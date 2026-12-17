@@ -345,11 +345,11 @@ line <code>key:</code>. No line of the step may hold a comment.</p>
 <code>${{ steps.rust.outputs.image }}</code>. The checker finds the lines of that block by
 their indent. A save step may instead reuse the primary key of an earlier
 restore step of its job, as <code>key: ${{ steps.ID.outputs.cache-primary-key }}</code>.</p>
-<p>The release workflow builds the reference <code>gest</code> from source, so the checker
-checks that build. Each line that names the repository <code>rahuldave/gest</code> must be
+<p>The release and oracles workflows build the reference <code>gest</code> from source, so the
+checker checks each build. Each line that names the repository <code>rahuldave/gest</code> must be
 a <code>git fetch</code> of <code>https://github.com/rahuldave/gest</code> at <code>&quot;$GEST_COMMIT&quot;</code>. So a
-download of a release of <code>gest</code>, or a build at a tag or a branch, fails. The
-workflow must set <code>GEST_COMMIT</code> once, as <code>GEST_COMMIT:</code> and a full commit hash,
+download of a release of <code>gest</code>, or a build at a tag or a branch, fails. Each
+such workflow must set <code>GEST_COMMIT</code> once, as <code>GEST_COMMIT:</code> and a full commit hash,
 and set it nowhere else. It must check that the fetched <code>HEAD</code> is that commit.
 Each workflow that sets <code>GEST_COMMIT</code> must set the same commit.</p>
 <p>The key of the cache step of <code>gest</code> must hold <code>${{ env.GEST_COMMIT }}</code> and
@@ -379,6 +379,12 @@ trees, long histories, shared commits, many tasks and many branches and tags, in
 It writes one record of
 each case under <code>evidence/capacity/</code>. Its small tier runs in <code>just integration</code>.
 See <a href="capacity.html">the capacity suite</a>.</p>
+<p><code>just oracles</code> runs each recipe that checks Gossil with the pinned Fossil or a
+reference <code>gest</code>, except <code>just tutorial-fossil</code>, in about 14 minutes. It exits 1
+when a recipe fails, and 5 when a recipe does not run. The workflow <code>oracles</code> runs
+it each night on <code>main</code>, and on a run by hand. Either exit fails the job. No
+pull request or push starts the workflow. So run <code>just oracles</code> before a release,
+and after each change to what <code>gos i init</code> or <code>gos v</code> writes.</p>
 <p>Keep failed, blocked, skipped and disabled-feature observations distinct from
 passes. Installed tool copies and hook files do not prove actual executions.
 Complete the required checks and independent review before delivery to <code>main</code>.</p>
