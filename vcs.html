@@ -400,7 +400,8 @@ compartments may not claim one path, and two names may not differ only in letter
 <p><code>compartment edit NAME</code> adds patterns with <code>--add-path</code>, removes them with <code>--remove-path</code>, or
 replaces the list with <code>--paths-from FILE</code>. It writes a private change of the ticket of the
 compartment, and keeps each rule of <code>new</code>. It refuses to take a path from the compartment that tracks
-it, because the path would then belong to the code. The
+it, because the path would then belong to the code. For the same reason, it refuses to take a path
+that a check-in of the compartment holds on any branch. The
 <a href="cli.html#change-the-patterns-of-a-compartment">command reference</a> gives the rules.</p>
 </section>
 <section id="capture-a-transcript-from-outside-the-working-copy" class="level2">

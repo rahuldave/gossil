@@ -3779,7 +3779,7 @@ and the refusals of the proof of the checkout.</p>
 </section>
 <section id="LocalOwnerRepository.tag_checkin" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_checkin">LocalOwnerRepository::tag_checkin</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L329" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L370" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb99"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_checkin</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3839,7 +3839,7 @@ every check-in and control artifact, and the refusals of the checks of each comm
 <tr>
 <td>returns</td>
 <td>Result&lt;TagOutcome, StorageError&gt;</td>
-<td>The check-in and the control artifact.</td>
+<td>The check-in and the control artifact, and whether <code>add</code> named an open leaf whose notes a later commit can still change (<a href="storage.html#TagOutcome"><code>TagOutcome::unfixed_notes</code></a>).</td>
 </tr>
 </tbody>
 </table>
@@ -3848,7 +3848,7 @@ every check-in and control artifact, and the refusals of the checks of each comm
 </section>
 <section id="LocalOwnerRepository.tag_names" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_names">LocalOwnerRepository::tag_names</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L437" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L481" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb101"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_names</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3904,7 +3904,7 @@ work.</p>
 </section>
 <section id="LocalOwnerRepository.tags_of" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tags_of">LocalOwnerRepository::tags_of</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L491" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L535" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb103"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tags_of</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3962,7 +3962,7 @@ entries, the checks of each command, SQL failures and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.tag_find" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tag_find">LocalOwnerRepository::tag_find</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L559" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L603" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb105"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tag_find</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -7272,7 +7272,7 @@ checks of each command and of the full proof, exhausted ceilings and SQL failure
 </section>
 <section id="LocalOwnerRepository.edit_compartment_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.edit_compartment_paths">LocalOwnerRepository::edit_compartment_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L200" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L203" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb200"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">edit_compartment_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PathsEdit<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -7287,7 +7287,8 @@ of a list, or when one of these holds:</p>
 <li>a tracked path of a working copy would match a new pattern of the compartment and
 a pattern of another compartment;</li>
 <li>a compartment would no longer claim a path that a working copy tracks for it, or
-saved for an undo, or that a check-in of its branch holds.</li>
+saved for an undo, or that a check-in C of any branch of the compartment holds.
+The refusal then names the newest such C.</li>
 </ul>
 <p>With a new list equal to the stored one it writes nothing. Otherwise it writes a
 receive record and one private ticket change, with the rows that the proof replays,
@@ -8030,7 +8031,7 @@ Private writes are unsupported for the empty-root catalog 25 scope.</p>
 </section>
 <section id="PathsChange" class="level2">
 <h2 class="anchored" data-anchor-id="PathsChange">enum PathsChange</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L32" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L34" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb227"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> PathsChange<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The change of a list of patterns that the command asks for.</p>
 <div class="sd-table">
@@ -8057,7 +8058,7 @@ Private writes are unsupported for the empty-root catalog 25 scope.</p>
 </section>
 <section id="PathsEdit" class="level2">
 <h2 class="anchored" data-anchor-id="PathsEdit">struct PathsEdit</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L45" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L47" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb228"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PathsEdit<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Ask to change the path patterns of one native compartment.</p>
 <div class="sd-table">
@@ -8101,7 +8102,7 @@ Private writes are unsupported for the empty-root catalog 25 scope.</p>
 </section>
 <section id="PathsEdited" class="level2">
 <h2 class="anchored" data-anchor-id="PathsEdited">enum PathsEdited</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L62" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/paths_edit.rs#L64" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb229"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> PathsEdited</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What an edit of the path patterns did, or why it changed nothing.</p>
 <div class="sd-table">
@@ -9475,7 +9476,7 @@ reads only regular files.</p>
 </section>
 <section id="TagEntry" class="level2">
 <h2 class="anchored" data-anchor-id="TagEntry">struct TagEntry</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L68" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tags.rs#L72" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb267"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> TagEntry</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One tag of <code>gos v tag list VERSION</code>.</p>
 <div class="sd-table">
@@ -9542,6 +9543,11 @@ reads only regular files.</p>
 <td><code>shared</code></td>
 <td>bool</td>
 <td>True when the control artifact is public.</td>
+</tr>
+<tr>
+<td><code>unfixed_notes</code></td>
+<td>bool</td>
+<td>True when <code>add</code> names the open leaf of its branch, in Gossil alone, while a native compartment exists. A later commit of notes alone at that check-in then changes the notes that the tag reaches through the paired C (CBR-03).</td>
 </tr>
 </tbody>
 </table>
