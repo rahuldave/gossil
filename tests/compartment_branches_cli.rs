@@ -5,7 +5,8 @@
 //! code card, and goes on the compartment branch of the branch of that check-in. A working
 //! copy shows the paired C of its head, the newest C that names the head or one of its
 //! first-parent ancestors. Beside Git the built behaviour stays, with a card that records
-//! the commit of `HEAD`. Each test names the cases CBR-T01 to CBR-T34 that it checks.
+//! the commit of `HEAD`. Each test names the cases CBR-T01 to CBR-T34 that it checks, and the cases CBR-T07 and
+//! CBR-T19 of slice 2.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -33,6 +34,13 @@ struct Fixture {
 impl Fixture {
     /// Make the SQLite file, open `w` and run `gos i init` there.
     fn new() -> Self {
+        let fixture = Self::bare();
+        ok(fixture.run(&fixture.w, &["i", "init"]));
+        fixture
+    }
+
+    /// Make the SQLite file and open `w`, with no compartment.
+    fn bare() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(temp.path()).unwrap();
         let fixture = Self {
@@ -43,7 +51,6 @@ impl Fixture {
         };
         ok(fixture.run(&fixture.home, &["v", "init", &fixture.repo_text()]));
         fixture.open("w");
-        ok(fixture.run(&fixture.w, &["i", "init"]));
         fixture
     }
 
@@ -2051,5 +2058,193 @@ fn a_pending_add_of_the_notes_stops_the_move_into_the_held_state() {
     assert_eq!(read(&f.w, OTHER), "other\n");
     ok(f.w(&["v", "rm", "--path", ".agents/new.md"]));
     ok(f.w(&["v", "update", &x]));
+    f.verify();
+}
+
+/// Give the `NOTE:` lines of an output.
+fn notes(out: &str) -> Vec<&str> {
+    out.lines()
+        .filter(|line| line.starts_with("NOTE: "))
+        .collect()
+}
+
+#[test]
+fn a_tag_reaches_the_notes_through_the_paired_c() {
+    // CBR-T07.
+    let f = Fixture::new();
+    let [a1, n1, a2, _n2] = f.example();
+    // A tag names a check-in of the code, never a C.
+    let err = failed(f.w(&["v", "tag", "add", "vc", &n1]), 1);
+    assert!(!err.is_empty());
+    // A1 has the child A2 on trunk, so its notes are fixed and the tag prints no note.
+    let out = ok(f.w(&["v", "tag", "add", "v1", &a1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    write(&f.w, "src/a.rs", "a3\n");
+    let (a3, none) = f.commit(&f.w, &[]);
+    let a3 = a3.unwrap();
+    assert_eq!(none, None);
+    // A3 is the open leaf of trunk, so a later commit of notes alone there moves its notes.
+    let out = ok(f.w(&["v", "tag", "add", "v2", &a3]));
+    assert_eq!(
+        notes(&out),
+        [format!(
+            "NOTE: the tag v2 names the open leaf {short} of its branch, so a later commit of notes alone there changes the notes that gos v update v2 gives; a point from gos v change link fixes the code and the notes together",
+            short = &a3[..10]
+        )]
+    );
+    // A dry run prints the note too, and a cancel prints none.
+    let out = ok(f.w(&["v", "tag", "add", "-n", "v3", &a3]));
+    assert_eq!(notes(&out).len(), 1, "{out}");
+    let out = ok(f.w(&["v", "tag", "cancel", "v2", &a3]));
+    assert!(notes(&out).is_empty(), "{out}");
+    let out = ok(f.w(&["v", "tag", "add", "v2", &a3]));
+    assert_eq!(notes(&out).len(), 1, "{out}");
+    // No C holds a sym-v1 card; the tag is on A1 alone.
+    assert_eq!(
+        f.rows("SELECT b.uuid FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN blob b ON b.rid=x.rid WHERE t.tagname='sym-v1' AND x.tagtype>0"),
+        std::slice::from_ref(&a1)
+    );
+    assert!(
+        f.rows("SELECT CAST(x.rid AS TEXT) FROM tagxref x JOIN tag t ON t.tagid=x.tagid JOIN g_code_card k ON k.rid=x.rid WHERE t.tagname GLOB 'sym-v*'")
+            .is_empty()
+    );
+    // update v1 gives A1 and N1, and cat -r v1 reads N1.
+    ok(f.w(&["v", "update", "v1"]));
+    assert_eq!(
+        (read(&f.w, "src/a.rs"), read(&f.w, PLAN)),
+        ("a1\n".into(), "n1\n".into())
+    );
+    let out = ok(f.w(&[
+        "v",
+        "cat",
+        "-r",
+        "v1",
+        "--compartment",
+        "agent",
+        "--path",
+        PLAN,
+    ]));
+    assert_eq!(out, "n1\n");
+    assert_eq!(f.naming(&a1), [n1]);
+    // The note holds: a commit of notes alone at A3 changes what v2 gives, and not v1.
+    ok(f.w(&["v", "update", "trunk"]));
+    assert_eq!(read(&f.w, PLAN), "n2\n");
+    write(&f.w, PLAN, "n3b\n");
+    let (none, c) = f.commit(&f.w, &[]);
+    assert_eq!(none, None);
+    assert_eq!(f.card(&c.unwrap()), a3);
+    ok(f.w(&["v", "update", &a2]));
+    ok(f.w(&["v", "update", "v2"]));
+    assert_eq!(read(&f.w, PLAN), "n3b\n");
+    ok(f.w(&["v", "update", "v1"]));
+    assert_eq!(read(&f.w, PLAN), "n1\n");
+    // A tag on the leaf of a closed branch prints no note.
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, "src/a.rs", "c1\n");
+    let (c1, _) = f.commit(&f.w, &["--branch", "C"]);
+    let c1 = c1.unwrap();
+    ok(f.w(&["v", "branch", "close", "C"]));
+    let out = ok(f.w(&["v", "tag", "add", "v4", &c1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    f.verify();
+}
+
+#[test]
+fn a_tag_prints_no_note_without_notes_to_move() {
+    // CBR-T07: with no native compartment, and beside Git, a tag reaches no notes.
+    let f = Fixture::bare();
+    write(&f.w, "src/a.rs", "a1\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs"]));
+    let (a1, _) = f.commit(&f.w, &[]);
+    let a1 = a1.unwrap();
+    let out = ok(f.w(&["v", "tag", "add", "v1", &a1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    ok(f.w(&["i", "init"]));
+    // The working copy shows no C, so a root that gains .git refuses no write.
+    std::fs::create_dir(f.w.join(".git")).unwrap();
+    let out = ok(f.w(&["v", "tag", "add", "v2", &a1]));
+    assert!(notes(&out).is_empty(), "{out}");
+    std::fs::remove_dir(f.w.join(".git")).unwrap();
+    let out = ok(f.w(&["v", "tag", "add", "v3", &a1]));
+    assert_eq!(notes(&out).len(), 1, "{out}");
+    f.verify();
+}
+
+#[test]
+fn an_edit_keeps_a_pattern_while_any_c_of_any_branch_holds_its_path() {
+    // CBR-T19.
+    let f = Fixture::new();
+    write(&f.w, "src/a.rs", "a1\n");
+    write(&f.w, PLAN, "n1\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs", "--path", PLAN]));
+    let (_, n1) = f.commit(&f.w, &[]);
+    let n1 = n1.unwrap();
+    // On B the plan goes, so only N1, on the compartment branch of trunk, holds it.
+    ok(f.w(&["v", "rm", "--path", PLAN]));
+    std::fs::remove_file(f.w.join(PLAN)).unwrap();
+    write(&f.w, "src/a.rs", "b1\n");
+    let (b1, n3) = f.commit(&f.w, &["--branch", "B"]);
+    let n3 = n3.unwrap();
+    assert_eq!(f.card(&n3), b1.unwrap());
+    assert_eq!(f.branch(&n3), format!("gossil-compartment/{}/B", f.agent()));
+    assert_eq!(
+        f.branch(&n1),
+        format!("gossil-compartment/{}/trunk", f.agent())
+    );
+    assert!(f.rows("SELECT pathname FROM g_vfile WHERE pathname GLOB '.agents/*' UNION SELECT pathname FROM g_undo_vfile WHERE pathname GLOB '.agents/*'").is_empty());
+    let tickets = f.rows("SELECT CAST(count(*) AS TEXT) FROM ticketchng");
+    let err = failed(
+        f.w(&[
+            "v",
+            "compartment",
+            "edit",
+            "agent",
+            "--remove-path",
+            ".agents/*",
+        ]),
+        78,
+    );
+    assert!(
+        err.contains(&format!(
+            "no pattern of the new list claims \"{PLAN}\", but the check-in {n1} of a branch of agent holds it for the compartment agent"
+        )),
+        "{err}"
+    );
+    assert!(err.contains("any branch of the compartment"), "{err}");
+    let out = ok(f.w(&[
+        "v",
+        "cat",
+        "-r",
+        &n1,
+        "--compartment",
+        "agent",
+        "--path",
+        PLAN,
+    ]));
+    assert_eq!(out, "n1\n");
+    assert_eq!(
+        f.rows("SELECT CAST(count(*) AS TEXT) FROM ticketchng"),
+        tickets
+    );
+    // The refusal names the newest C that holds the path.
+    write(&f.w, PLAN, "n4\n");
+    ok(f.w(&["v", "add", "--path", PLAN]));
+    let (_, n4) = f.commit(&f.w, &[]);
+    let n4 = n4.unwrap();
+    let err = failed(
+        f.w(&[
+            "v",
+            "compartment",
+            "edit",
+            "agent",
+            "--remove-path",
+            ".agents/*",
+        ]),
+        78,
+    );
+    assert!(
+        err.contains(&format!("the check-in {n4} of a branch of agent")),
+        "{err}"
+    );
     f.verify();
 }

@@ -12,9 +12,11 @@
 //! pattern and a pattern of another compartment may not both claim a known path.
 //!
 //! The edit also keeps each path of a compartment with it. Such a path is one that a
-//! working copy tracks or keeps for an undo, or one that a check-in of its branch holds.
-//! Without the rule, a working file of a compartment could become code and reach a code
-//! branch (points o and p, as the call of 2026-12-11 settles them).
+//! working copy tracks or keeps for an undo, or one that a check-in C of any branch of the
+//! compartment holds. Without the rule, a working file of a compartment could become code
+//! and reach a code branch (points o and p, as the call of 2026-12-11 settles them and the
+//! compartment branches amendment widens point p). The refusal of point p names the newest
+//! C that holds the path.
 //!
 //! ## Recommendations
 //! Keep each rule of a list in `crate::compartment_paths`, and each row of a ticket
@@ -170,7 +172,8 @@ impl LocalOwnerRepository {
     /// - a tracked path of a working copy would match a new pattern of the compartment and
     ///   a pattern of another compartment;
     /// - a compartment would no longer claim a path that a working copy tracks for it, or
-    ///   saved for an undo, or that a check-in of its branch holds.
+    ///   saved for an undo, or that a check-in C of any branch of the compartment holds.
+    ///   The refusal then names the newest such C.
     ///
     /// With a new list equal to the stored one it writes nothing. Otherwise it writes a
     /// receive record and one private ticket change, with the rows that the proof replays,
@@ -293,7 +296,7 @@ impl crate::storage::WriteTransaction<'_> {
     /// Refuses a list over the ceilings of a matcher, exhausted ceilings and SQL failures.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the check reads both lists, the tracked paths and every tip"
+        reason = "the check reads both lists, the tracked paths and every C of the compartment"
     )]
     async fn refusal(
         &mut self,
@@ -342,15 +345,16 @@ impl crate::storage::WriteTransaction<'_> {
         let owned = bounded_rows(self, "SELECT DISTINCT pathname,compartment,'a working copy tracks' FROM g_vfile WHERE compartment IS NOT NULL UNION SELECT pathname,compartment,'a working copy can undo to' FROM g_undo_vfile WHERE compartment IS NOT NULL ORDER BY 1,2,3", vec![], usize::MAX, limits.admission.parser.input_bytes, work).await?;
         let mut held: Vec<(String, String, String)> = Vec::new();
         // The check-ins come first, because no step of a working copy frees their paths.
+        // Each C of every branch of a compartment counts, so the refusal names one.
         for (owner, owner_name, _) in natives {
-            for path in self
+            for (path, hash) in self
                 .branch_paths(principal, owner, limits.admission, work, parse)
                 .await?
             {
                 held.push((
                     path,
                     owner.clone(),
-                    format!("a check-in of the branch of {owner_name} holds"),
+                    format!("the check-in {hash} of a branch of {owner_name} holds"),
                 ));
             }
         }
@@ -382,8 +386,8 @@ impl crate::storage::WriteTransaction<'_> {
                     "the new list would give {path:?} to the compartment {taker}, but {how} it for the compartment {owner_name}; a path stays with the compartment that holds it"
                 ),
                 None => {
-                    let way = if how.starts_with("a check-in") {
-                        "because a path that a check-in of the compartment holds stays with it, since gos v update could write it again".to_owned()
+                    let way = if how.starts_with("the check-in") {
+                        "because a path that a check-in of any branch of the compartment holds stays with it, since gos v update to an older version could write it again".to_owned()
                     } else if how.contains("undo") {
                         "or first clear the saved state with a commit or a gos v checkout in that working copy".to_owned()
                     } else {

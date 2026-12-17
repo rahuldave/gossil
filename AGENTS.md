@@ -104,8 +104,10 @@ Read and follow @.agents/instructions/prose.md
   after the newest D card of the ticket. `store_change` in `src/storage/issue_ticket.rs` writes its rows from
   the replay of the proof. `derive_change` and `replay_changes` replay each change of a ticket in
   `admit_issues` and `prove_ticket`, so `verify` and each write admit only such a change. An edit
-  keeps each rule of `new`. It refuses a list that would take a path from a compartment when a
-  working copy tracks the path for it or keeps it for an undo, or when a check-in of its branch holds it.
+  keeps each rule of `new`. It refuses a list that would take a path from a compartment in three
+  cases. A working copy tracks the path for it, or keeps it for an undo, or a check-in C of any branch
+  of the compartment holds it (point p, slice 2 of the compartment branches amendment). `branch_paths` in
+  `compartment_branch.rs` gives the newest C of each path, and the refusal names it.
 - Changes: `gos v change start task:ID [--path PATH]` and `gos v change show CHANGE|task:ID`, in
   `src/vcs_change.rs`, build slice 1 of step 8 of the compartment addressing amendment.
   `find_source` there finds the source of PATH. It is the deepest registered Git worktree that holds
@@ -928,6 +930,10 @@ private. `validate_recorded_history` compares each
 of its basis. `just branch-oracle` also checks a history of tags against the
 pinned Fossil, a rebuild, both clone forms and a push.
 
+In Gossil alone, while a native compartment exists, `tag add` on an open leaf prints a `NOTE:`. It
+says that a later commit of notes alone there changes what the tag gives (`unfixed_notes` in
+`tags.rs`, slice 2 of the compartment branches amendment, CBR-T07).
+
 Catalog 8 adds `closed_generation` to `g_storage`, and lets the `g_journal` row
 of a first update lift the pending version to two above the new generation, in
 `next_pending` of `src/storage/repository/update.rs`. Catalog 9 adds `g_receive`,
@@ -1440,7 +1446,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.83.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.84.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
