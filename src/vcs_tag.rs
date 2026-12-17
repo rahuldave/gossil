@@ -3,13 +3,13 @@
 //! `add` and `cancel` write one control artifact, as `fossil tag add` and
 //! `fossil tag cancel` do. A tag is private unless `add` has `--scope shared`, and a
 //! tag on a private check-in is always private. A cancel takes the scope of the tag
-//! that it cancels. As in Fossil, `add` and `cancel` print nothing, and a dry run
-//! prints the control artifact. A dry run of a public artifact first prints
-//! `PUBLISH tag NAME`.
+//! that it cancels. As in Fossil, `cancel` prints nothing, and so does `add`, apart from
+//! the note below. A dry run prints the control artifact. A dry run of a public artifact
+//! first prints `PUBLISH tag NAME`.
 //!
-//! In Gossil alone, while a native compartment exists, `add` on the open leaf of a
-//! branch also prints a `NOTE:`. The note says that a later commit of notes alone on
-//! that leaf changes the notes that the tag reaches.
+//! `add` on the open leaf of a branch prints a `NOTE:` while a native compartment exists
+//! and any working copy of the SQLite file is in Gossil alone. The note says that a later
+//! commit of notes alone or a capture on that leaf changes the notes that the tag reaches.
 //!
 //! `list` prints each tag name of the repository, or each tag of one check-in with its
 //! value, as `fossil tag list` does. `find` prints the check-ins that carry a tag,
@@ -130,18 +130,19 @@ fn refuse(name: &str, flag: &str) -> Error {
     )))
 }
 
-/// Give the note of `tag add` on an open leaf in Gossil alone (CBR-03). A tag names a
-/// check-in of the code, and the notes of each compartment follow the paired C of that
-/// check-in, so a later commit of notes alone there changes what the tag gives.
+/// Give the note of a tag on an open leaf whose notes can still change (CBR-03). A tag
+/// names a check-in of the code, and the notes of each compartment follow the paired C of
+/// that check-in, so a later commit of notes alone or a capture there changes what the
+/// tag gives. `tag add`, `commit --tag` and `branch reopen` print it.
 /// # Arguments
 /// * `name` - The name of the tag, as given.
 /// * `target` - The full hash of the tagged check-in.
 /// # Returns
 /// The `NOTE:` line, with its end of line.
-fn unfixed_note(name: &str, target: &str) -> String {
+pub(crate) fn unfixed_note(name: &str, target: &str) -> String {
     let short = target.get(..10).unwrap_or(target);
     format!(
-        "NOTE: the tag {name} names the open leaf {short} of its branch, so a later commit of notes alone there changes the notes that gos v update {name} gives; a point from gos v change link fixes the code and the notes together\n"
+        "NOTE: the tag {name} names the open leaf {short} of its branch, so a later commit of notes alone or a capture there changes the notes that gos v update {name} gives; a point from gos v change link fixes the code and the notes together\n"
     )
 }
 

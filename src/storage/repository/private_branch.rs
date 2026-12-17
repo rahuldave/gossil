@@ -378,6 +378,10 @@ pub struct BranchMarkOutcome {
     pub saved: Vec<(String, i64)>,
     /// The bytes of each control artifact, in the order of `saved`.
     pub artifacts: Vec<Vec<u8>>,
+    /// Each tag of a reopened leaf whose notes a later commit of notes alone or a capture
+    /// there can change, by the rule of `tag add` (CBR-03). Each entry holds the name of
+    /// the tag and the hash of the leaf, in the order of the leaves and then of the names.
+    pub unfixed_tags: Vec<(String, String)>,
 }
 
 /// Refuse a T card of a control artifact that this build does not read.
@@ -1394,7 +1398,9 @@ impl LocalOwnerRepository {
     /// * `request` - The names, the user, the date, close or reopen, and the dry run.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// The marked leaves, the warnings, and each control artifact that was saved.
+    /// The marked leaves, the warnings, each control artifact that was saved, and for a
+    /// reopen each tag of a reopened leaf whose notes can still change
+    /// ([`BranchMarkOutcome::unfixed_tags`]).
     /// # Errors
     /// Refuses a name that resolves to no check-in, `trunk`, a date
     /// that is not a native date or does not follow every check-in and control artifact,
@@ -1493,6 +1499,27 @@ impl LocalOwnerRepository {
                 let (name, rid, artifact) = tx.save_control(&self.principal, &group, private, (date, request.actor), latest, limits, &mut work, &mut parse).await?;
                 outcome.saved.push((name, rid));
                 outcome.artifacts.push(artifact);
+            }
+            // A reopen makes a leaf open again, so a tag of that leaf can again move with a
+            // later commit of notes alone or a capture there. The rule of `tag add` decides.
+            for (hash, close, _) in &targets {
+                let rid = tx.checkin_rid(hash, &mut work).await?;
+                if *close || !tx.unfixed_notes(rid, &mut work).await? {
+                    continue;
+                }
+                let tags = super::recorded_history::bounded_rows(
+                    &mut tx,
+                    "SELECT substr(t.tagname,5) FROM tagxref x JOIN tag t ON t.tagid=x.tagid WHERE x.rid=?1 AND x.tagtype=1 AND t.tagname GLOB 'sym-*' ORDER BY t.tagname",
+                    vec![libsql::Value::Integer(rid)],
+                    usize::MAX,
+                    width,
+                    &mut work,
+                )
+                .await?;
+                for row in &tags {
+                    let name = super::compartment_branch::text_cell(row)?;
+                    outcome.unfixed_tags.push((name, hash.clone()));
+                }
             }
             tx.check_recording_state(&self.principal, limits, &mut work).await?;
             Ok(outcome)

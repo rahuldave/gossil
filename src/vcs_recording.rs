@@ -22,8 +22,10 @@
 //! ## Recommendations
 //! Open the exact checkout and add files. Next, record all tracked paths with a
 //! comment. Without `--user`, the commit takes the default user of [`crate::vcs_user`]
-//! and prints it on its last line. Run a commit on a shared branch with `--dry-run`
-//! first, because it cannot be taken back.
+//! and prints it last, except for the `NOTE:` of a tag. Each tag of `--tag` gets that
+//! `NOTE:` when a later commit of notes alone or a capture can change its notes
+//! ([`crate::vcs_tag`]). Run a commit on a shared branch with `--dry-run` first, because
+//! it cannot be taken back.
 use crate::storage::{PrivateRecordingOutcome, PrivateRecordingRequest, TrackingLimits};
 use crate::vcs_open::tracking_limits as limits;
 use std::{
@@ -766,6 +768,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     limits(),
                 )
                 .await?;
+            let mut tag_notes = String::new();
             let (mut message, warnings) = match outcome {
                 PrivateRecordingOutcome::Compartments {
                     compartments,
@@ -794,11 +797,21 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     taken,
                     stopped,
                     point,
+                    unfixed_notes,
                     ..
                 } => {
                     let mut lines = compartment_lines(&compartments, options.dry_run);
                     lines.extend(taken_lines(&taken, options.dry_run));
                     lines.extend(point_lines(point.as_ref(), options.dry_run));
+                    // Each tag of `--tag` gets the note of `tag add`, in the order given,
+                    // after the line of the default user.
+                    if unfixed_notes {
+                        tag_notes = options
+                            .tags
+                            .iter()
+                            .map(|tag| crate::vcs_tag::unfixed_note(tag, &native_name))
+                            .collect();
+                    }
                     let stopped: Vec<String> = stopped
                         .as_deref()
                         .map(stopped_warning)
@@ -836,6 +849,10 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             if !user_note.is_empty() {
                 message.push('\n');
                 message.push_str(&user_note);
+            }
+            if !tag_notes.is_empty() {
+                message.push('\n');
+                message.push_str(tag_notes.trim_end());
             }
             Ok::<_, Error>((message, warnings))
         }
