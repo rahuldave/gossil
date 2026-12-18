@@ -899,7 +899,7 @@ check-in or control artifact when the clock does not pass it. While the command 
 the lock, no other command can record a later date, so it needs no retry for its date.</p>
 <p>The CLI retries a command once, after <code>database is locked</code> or the
 <code>locking protocol</code> error of the WAL. The CLI does not
-retry <code>vcs open</code>, because its first registration makes the <code>.gossil</code> directory
+retry <code>vcs open</code> or <code>vcs fork</code>, because each makes the <code>.gossil</code> directory
 before it waits. <code>update_checkout</code> writes the full hash of the target into the
 <code>planned</code> field of <a href="api/storage.html#UpdateRequest"><code>UpdateRequest</code></a> once the transaction of the plan commits. A retry of
 <code>vcs update</code> or <code>vcs checkout</code> then names that version, so the name <code>prev</code> or

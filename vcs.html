@@ -871,9 +871,10 @@ one working copy while you work on <code>trunk</code> in another.</p>
 NAME at VERSION, the head of the working copy by default, and opens a new working copy of it in DIR.
 DIR must be missing or an empty folder, and the fork creates it when it is missing. The new working
 copy shows the notes of each compartment at VERSION, and its first commit of notes starts the
-compartment branch of NAME. The working copy where the fork runs does not change. The <a href="cli.html#fork-a-new-working-copy-at-a-version">command
-reference</a> gives the options, the refusals and what to run
-when a fork stops.</p>
+compartment branch of NAME. The working copy where the fork runs does not change.</p>
+<p>When the SQLite file holds one live Gest project, the new working copy shares it, so the issue
+commands work there at once. The <a href="cli.html#fork-a-new-working-copy-at-a-version">command reference</a>
+gives the options, the refusals and what to run when a fork stops.</p>
 <p>When two working copies commit on the same branch, the second commit is refused as <code>would fork</code>, as in
 two Fossil checkouts. Run <code>gos v update</code> in the checkout that is behind, then commit again.
 <code>gos v close</code> removes a checkout and keeps its files. The <a href="cli.html#close-a-checkout">command reference</a> gives the rules of close, and of a

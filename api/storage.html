@@ -2082,7 +2082,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="ForkOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="ForkOutcome">struct ForkOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L58" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L61" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb52"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> ForkOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>gos v fork</code> wrote in its one transaction.</p>
 <div class="sd-table">
@@ -2110,6 +2110,11 @@ Owner identity is bound to this new local file; it is not an authentication cred
 <td>Vec&lt;String&gt;</td>
 <td>The notes of a point whose member C differs from the paired C of its code member.</td>
 </tr>
+<tr>
+<td><code>project</code></td>
+<td>Option&lt;String&gt;</td>
+<td>The Gest ID of the project that the new working copy shares, or <code>None</code> when the SQLite file holds no live project, or more than one.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -2117,7 +2122,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="ForkRequest" class="level2">
 <h2 class="anchored" data-anchor-id="ForkRequest">struct ForkRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L31" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L34" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb53"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> ForkRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>gos v fork</code>.</p>
 <div class="sd-table">
@@ -3567,7 +3572,7 @@ command.</p>
 </section>
 <section id="LocalOwnerRepository.fork_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.fork_checkout">LocalOwnerRepository::fork_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L113" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/fork.rs#L121" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb95"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">fork_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3579,8 +3584,10 @@ write transaction.</p>
 <p>The transaction checks that DIR holds no entry other than <code>.gossil</code>, registers the
 new working copy at the shared root, and writes the first check-in of NAME as
 <code>branch new</code> does. For that check-in it adds 1 to the generation of the new working
-copy, as <code>branch new</code> adds 1 to the generation of its working copy. The working copy
-where the fork runs keeps every row. Each refusal rolls the whole transaction back.</p>
+copy, as <code>branch new</code> adds 1 to the generation of its working copy. When the SQLite
+file holds exactly one live Gest project, it binds the new working copy to it, as
+<code>gos i init</code> there would. The working copy where the fork runs keeps every row. Each
+refusal rolls the whole transaction back.</p>
 <section id="errors-18" class="level5">
 <h5 class="anchored" data-anchor-id="errors-18">Errors</h5>
 <p>Refuses an ID that is not valid or that a registration holds, naming <code>--checkout</code>
@@ -3616,7 +3623,7 @@ refusals of <code>branch new</code>. A shared fork also refuses while the restor
 <tr>
 <td>returns</td>
 <td>Result&lt;ForkOutcome, StorageError&gt;</td>
-<td>The hash of the first check-in, the new working copy at the shared root, and the notes of a point.</td>
+<td>The hash of the first check-in, the new working copy at the shared root, the notes of a point, and the project that the new working copy shares.</td>
 </tr>
 </tbody>
 </table>
@@ -6030,7 +6037,7 @@ patterns as lines of <code>.git/info/exclude</code>.</p>
 </section>
 <section id="LocalOwnerRepository.create_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.create_private_issue">LocalOwnerRepository::create_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2355" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2414" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb156"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">create_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PrivateIssueRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -6094,7 +6101,7 @@ nothing.</p>
 </section>
 <section id="LocalOwnerRepository.init_private_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.init_private_project">LocalOwnerRepository::init_private_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2390" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2449" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb158"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">init_private_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ProjectInitRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -6153,7 +6160,7 @@ holds a project, and each refusal of
 </section>
 <section id="LocalOwnerRepository.bind_live_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.bind_live_project">LocalOwnerRepository::bind_live_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2421" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2480" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb160"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">bind_live_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -6206,7 +6213,7 @@ SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.bound_project" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.bound_project">LocalOwnerRepository::bound_project</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2501" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2522" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb162"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">bound_project</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout_id: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -6258,7 +6265,7 @@ SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.list_private_issues" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.list_private_issues">LocalOwnerRepository::list_private_issues</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2616" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2637" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb164"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">list_private_issues</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: IssueLimits,
@@ -6307,7 +6314,7 @@ no valid task or project, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.read_private_issue" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.read_private_issue">LocalOwnerRepository::read_private_issue</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2657" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/issue_ticket.rs#L2678" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb166"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">read_private_issue</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     ticket_id: <span class="kw">&amp;</span><span class="dt">str</span>,

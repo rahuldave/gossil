@@ -61,7 +61,8 @@ commit leaves every byte of the repository files unchanged.</p>
 binds the live project of a repository. It writes no ticket, only the two binding rows of the checkout.
 With no live project, or with more than one, it writes nothing and returns <code>None</code>.
 <code>gos i init</code> calls it before <code>init_private_project</code>, so <code>init</code> in a second checkout shares the project of
-the first.</p>
+the first. <code>gos v fork</code> runs the same rule, <code>bind_one_live_project</code>, in its own transaction, so the new
+working copy shares the project at once.</p>
 <p><code>bound_project</code> returns the Gest ID of the project bound to a checkout, or <code>None</code> when the checkout has
 no binding. It runs the checks of each command first, and it writes nothing.
 <code>bound_project</code> does not use the SQL limits in <code>limits</code>.</p>
@@ -270,7 +271,7 @@ its declaration.</li>
 its checks again in its own transaction, so a failed write does not lock out the stored tickets.</p>
 <p>Open and each command accept the binding tables <code>g_project_binding</code> and <code>g_checkout_project</code> in two states only.
 In the first, both tables are empty. In the second, each table holds one row for each bound checkout, as
-<code>init_private_project</code> and <code>bind_live_project</code> write them. The two rows of a checkout name that checkout
+<code>init_private_project</code>, <code>bind_live_project</code> and <code>gos v fork</code> write them. The two rows of a checkout name that checkout
 and the Gest ID of a project that is not archived, and every row names the same project. The row of <code>g_project_binding</code> also holds the exact root of the
 checkout, and each ID must be text. Open refuses every other state with
 <code>unsupported project binding state</code>, and so does each command.</p>

@@ -372,7 +372,9 @@ for the bound project. When the compartment <code>agent</code> exists, it change
 missing, it makes the compartment.</p>
 <p>Gest also keeps the project that it
 finds. When the repository holds one live project, made in another checkout,
-<code>init</code> binds that project and prints the same message, as Gest does. It writes only the two binding rows, and no ticket. After <code>init</code>, every <code>vcs</code> command still works, and <code>init</code> works
+<code>init</code> binds that project and prints the same message, as Gest does. It writes only the two binding rows, and no ticket.
+A working copy that <code>gos v fork</code> makes already shares that project, and <code>init</code> there binds nothing
+new. After <code>init</code>, every <code>vcs</code> command still works, and <code>init</code> works
 both before and after the first commit.</p>
 <p><code>init</code> accepts <code>--local</code>, <code>--no-color</code>, <code>--no-pager</code> and <code>-v</code>, <code>-vv</code> or
 <code>--verbose</code>, and ignores each of them. The locator already selects the
@@ -1756,7 +1758,7 @@ branch or tag NAME</li>
 <li><code>tag:NAME</code>, which reads NAME as a branch or tag name, as in Fossil</li>
 <li>a full hash, or a unique prefix of at least 4 hexadecimal digits</li>
 <li>a branch or tag name, the newest check-in with that name</li>
-<li><code>point:PREFIX</code>, a point of a change, which only <code>update</code>, <code>checkout</code>, <code>cat</code> and <code>diff</code> take, as the
+<li><code>point:PREFIX</code>, a point of a change, which only <code>update</code>, <code>checkout</code>, <code>cat</code>, <code>diff</code> and <code>fork</code> take, as the
 section <a href="#read-the-work-at-a-point">read the work at a point</a> says</li>
 </ul>
 <p>Gossil reads the names in the order of the list. A branch or tag name is the tag <code>sym-NAME</code>
@@ -2856,8 +2858,9 @@ folder with working files, use <code>gos v open --root DIR</code>.</li>
 <li><strong><code>--user</code>, <code>--date-override</code> and <code>--allow-future</code></strong> work as for <code>branch new</code>. The fork has no
 <code>--dry-run</code>, because <code>open</code> has none.</li>
 </ul>
-<p>The fork prints <code>New branch: HASH</code>, then the line <code>Opened checkout ...</code> of <code>open</code>, then the lines of
-its update, as <code>update</code> prints them. With <code>point:PREFIX</code>, a line <code>NOTE:</code> follows for each
+<p>The fork prints <code>New branch: HASH</code>, then the line <code>Opened checkout ...</code> of <code>open</code>. When the SQLite
+file holds one live Gest project, the line <code>The new working copy shares the Gest project ID.</code> follows, where ID
+is the short ID that <code>gos i init</code> prints. Then come the lines of its update, as <code>update</code> prints them. With <code>point:PREFIX</code>, a line <code>NOTE:</code> follows for each
 compartment whose check-in in the point differs from the notes that the new working copy shows. Each
 such line names the <code>gos v cat -r</code> that reads the notes of the point, and the <code>gos v revert -r</code> that
 brings them onto the new branch.</p>
@@ -2866,6 +2869,11 @@ no check-in of a compartment. The new working copy shows, for each compartment, 
 version. The first commit of notes there starts the compartment branch of NAME, after those notes.
 When VERSION is the open leaf of its branch, a later commit of notes at VERSION first pins the notes
 of the new branch. So the fork keeps the notes that it started with.</p>
+<p>The new working copy shares the Gest project of the SQLite file. When the SQLite file holds exactly one
+live project, the transaction of the fork binds the new working copy to it, as <code>gos i init</code> there
+would. So <code>gos i task list</code> and <code>gos i task create</code> work in the new working copy at once. With no
+project, the fork binds nothing, and <code>gos i init</code> in either working copy makes the project.
+<code>gos v close</code> of the new working copy removes its binding.</p>
 <p>The fork does not carry unsaved changes. On standard error it names each changed path of the working
 copy where it runs, and it leaves the changes there.</p>
 <p>A private fork writes a private check-in, as <code>branch new</code> does. A shared fork writes a public check-in
@@ -2888,9 +2896,9 @@ then fail only in these cases:</p>
 <li>A concurrent write. It is another writer that holds the lock past the busy timeout, or a
 <code>gos v purge files</code> of a path of the new branch.</li>
 </ul>
-<p>In each case the fork exits 1 and names <code>gos v update NAME</code>. The refusal of the update follows, and it
-says that nothing was changed. The message is true only of the update, because the branch and the
-working copy stay.</p>
+<p>In each case the fork exits with the status of the update. It prints the refusal of the update, and
+then a line that names <code>gos v update NAME</code>. When the refusal ends with the words <code>Nothing was changed.</code>, the fork prints <code>The update changed nothing in that folder.</code> in their place. The branch,
+the working copy and the binding of the working copy to the Gest project stay.</p>
 <p>Fix the cause, then run <code>gos v update NAME</code> in DIR. Until then the working copy is at the shared root, and
 <code>gos v status</code> there may name the tip of <code>trunk</code> and a plain <code>gos v update</code>. Do not run that plain
 update, because it goes to the tip of <code>trunk</code> and not to NAME.</p>
@@ -4117,10 +4125,12 @@ stock Fossil repository or a file at an older catalog keeps every byte, and its 
 <p>Each command that writes waits up to 15 seconds for the write lock that another process
 holds. When the wait ends with <code>database is locked</code>, the transaction that waited is
 rolled back. Every command that opens an existing repository then opens it again and tries
-once more, except <code>vcs open</code>. A first registration of <code>vcs open</code> makes the
-<code>.gossil</code> directory before it waits, so a second attempt would find an
-incomplete marker. <code>vcs init</code> makes a new file, which no other process holds. A
-second refusal returns the usual failure status of the command.</p>
+once more, except <code>vcs open</code> and <code>vcs fork</code>. A second refusal returns the usual failure
+status of the command. <code>vcs init</code> makes a new SQLite file, which no other process holds.</p>
+<p>A first registration of <code>vcs open</code> makes the <code>.gossil</code> directory before it waits, so a
+second attempt would find an incomplete marker. <code>vcs fork</code> makes that directory too. A
+fork that gives up on the lock in its transaction removes the directory and writes nothing. If the
+update of the fork gives up on the lock, see <a href="#when-a-fork-stops">When a fork stops</a>.</p>
 <p>On Linux, the refusal names the process that holds the lock, with its command and
 the time it started:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb61"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">SQLite failure: `database is locked`; process 4242 (gos v commit, started 2026-12-08 14:41:52 UTC) holds the write lock</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
