@@ -383,7 +383,12 @@ async fn fork(options: Options, here: PathBuf) -> Result<Forked, Error> {
     crate::vcs_open::registration_matches(&outcome.view, &value, &root)?;
     prepared.publish()?;
     let mut text = format!("New branch: {}\n", outcome.hash);
-    let update = first_update(&mut owner, &outcome.view, &outcome.hash, &options.branch).await?;
+    let stop = Stop {
+        branch: &options.branch,
+        hash: &outcome.hash,
+        project: outcome.project.as_deref(),
+    };
+    let update = first_update(&mut owner, &outcome.view, stop).await?;
     let opened = &update.view;
     text.push_str(&format!(
         "Opened checkout {} at {} (repository {}, head {})\n",
@@ -479,22 +484,32 @@ fn kept_or_removed<T, E: Into<Error>>(marker: &Path, prepared: Result<T, E>) -> 
     }
 }
 
+/// A `Stop` holds what the stop output of a fork names besides the refusal of its update.
+#[derive(Clone, Copy, Debug)]
+struct Stop<'a> {
+    /// NAME, the new branch.
+    branch: &'a str,
+    /// The full hash of its first check-in.
+    hash: &'a str,
+    /// The Gest ID of the project that the new working copy shares, if any.
+    project: Option<&'a str>,
+}
+
 /// Move the new working copy from the shared root to the first check-in of the branch,
 /// with the update of `open`.
 /// # Arguments
 /// * `owner` - The repository.
 /// * `view` - The new working copy at the shared root.
-/// * `hash` - The first check-in.
-/// * `branch` - The name of the branch, which the note of a failure names.
+/// * `stop` - The branch, its first check-in and the project, which the stop output names.
 /// # Returns
 /// The update.
 /// # Errors
-/// Gives the refusal of the update, then a note that names `gos v update NAME`.
+/// Gives the refusal of the update, then a note that names `gos v update NAME`, the line
+/// `New branch: HASH` and the line of the project.
 async fn first_update(
     owner: &mut LocalOwnerRepository,
     view: &crate::storage::CheckoutView,
-    hash: &str,
-    branch: &str,
+    stop: Stop<'_>,
 ) -> Result<crate::storage::UpdateOutcome, Error> {
     let planned = std::sync::Mutex::new(None::<String>);
     let outcome = owner
@@ -502,7 +517,7 @@ async fn first_update(
             &view.checkout_id,
             UpdateRequest {
                 expected: view,
-                version: Some(hash),
+                version: Some(stop.hash),
                 kind: MaterializeKind::Open,
                 dry_run: false,
                 command: "fork",
@@ -513,14 +528,27 @@ async fn first_update(
             crate::vcs_open::tracking_limits(),
         )
         .await;
-    noted(outcome, branch, &view.checkout_id, &view.registered_root)
+    // The update sets the planned version once its plan transaction commits, which moves
+    // the head to the first check-in and opens the update journal.
+    let journal = planned
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some();
+    noted(
+        outcome,
+        stop,
+        journal,
+        &view.checkout_id,
+        &view.registered_root,
+    )
 }
 
 /// A `Stopped` holds the refusal of the update of a fork, after the transaction of the fork
 /// committed the branch and the working copy.
 ///
-/// Its text is the refusal of the update, then the note that names `gos v update NAME`.
-/// Its source is the refusal of the update, so the exit status is that of the update.
+/// Its text is the refusal of the update, then the note that names `gos v update NAME`,
+/// then the line `New branch: HASH` and the line of the project, if any. Its source is the
+/// refusal of the update, so the exit status is that of the update.
 #[derive(Debug)]
 struct Stopped {
     /// The text that the command prints.
@@ -541,41 +569,90 @@ impl std::error::Error for Stopped {
     }
 }
 
-/// Change the closing words of a refusal of the update that say that nothing was changed
-/// into words about the update alone, because the branch and the working copy stay.
+/// Each pair holds words of a refusal of the update that are false after a fork in either
+/// phase of its update, and the words that take their place. `{NAME}` stands for the branch.
+///
+/// The command is the fork, and a second fork refuses the name, so each instruction to
+/// run the command again names `gos v update NAME`. A plain `gos v update` at the shared
+/// root goes to the tip of `trunk`, so the advice to finish the update names NAME too.
+const FALSE_AFTER_FORK: [(&str, &str); 3] = [
+    (
+        "run the command again",
+        "run gos v update {NAME} in that folder",
+    ),
+    ("run fork again", "run gos v update {NAME} in that folder"),
+    ("such as gos v update,", "such as gos v update {NAME},"),
+];
+
+/// Each pair holds words that say nothing was changed or stored, which are false after a
+/// fork, and the words that take their place before the plan of the update committed. The
+/// branch and the working copy stay, so the new words are said of the update alone.
+const BEFORE_PLAN: [(&str, &str); 4] = [
+    (
+        "Nothing was changed",
+        "The update changed nothing in that folder",
+    ),
+    (
+        "nothing was changed",
+        "the update changed nothing in that folder",
+    ),
+    ("Nothing was stored", "The update stored nothing"),
+    ("nothing was stored", "the update stored nothing"),
+];
+
+/// Each pair holds the words of [`BEFORE_PLAN`], and the words that take their place after
+/// the plan of the update committed. The head and the update journal moved, and some
+/// working files may be written, so the new words say that the update did not finish.
+const AFTER_PLAN: [(&str, &str); 4] = [
+    ("Nothing was changed", "The update did not finish"),
+    ("nothing was changed", "the update did not finish"),
+    ("Nothing was stored", "The update did not finish"),
+    ("nothing was stored", "the update did not finish"),
+];
+
+/// Change the words of a refusal of the update that are false after a fork, wherever they
+/// stand, into words that are true, because the branch and the working copy stay.
+///
+/// One pass from the start reads the refusal, so the words that it puts in, NAME among
+/// them, are never read again.
 /// # Arguments
 /// * `text` - The refusal of the update.
+/// * `branch` - NAME.
+/// * `journal` - True when the plan of the update committed before the refusal.
 /// # Returns
-/// The refusal, with those words changed when it ends with them.
-fn qualified(text: &str) -> String {
-    let text = text.trim_end();
-    for (old, new) in [
-        (
-            "Nothing was changed.",
-            "The update changed nothing in that folder.",
-        ),
-        (
-            "Nothing was changed",
-            "The update changed nothing in that folder",
-        ),
-        (
-            "nothing was changed",
-            "the update changed nothing in that folder",
-        ),
-    ] {
-        if let Some(head) = text.strip_suffix(old) {
-            return format!("{head}{new}");
+/// The refusal, with each such phrase changed and the white space at its end removed.
+fn qualified(text: &str, branch: &str, journal: bool) -> String {
+    let phase = if journal { &AFTER_PLAN } else { &BEFORE_PLAN };
+    let mut rest = text.trim_end();
+    let mut out = String::with_capacity(rest.len());
+    while let Some(next) = rest.chars().next() {
+        match FALSE_AFTER_FORK
+            .iter()
+            .chain(phase)
+            .find(|(old, _)| rest.starts_with(old))
+        {
+            Some((old, new)) => {
+                out.push_str(&new.replace("{NAME}", branch));
+                rest = &rest[old.len()..];
+            }
+            None => {
+                out.push(next);
+                rest = &rest[next.len_utf8()..];
+            }
         }
     }
-    text.to_owned()
+    out
 }
 
-/// Give the outcome of the update of a fork. A failure gives the refusal of the update and
+/// Give the outcome of the update of a fork. A failure gives the refusal of the update,
 /// then the note that names `gos v update NAME`, because the branch and the working copy
-/// stay.
+/// stay, then the line `New branch: HASH` and the line of the project, as a fork that
+/// passes prints them.
 /// # Arguments
 /// * `outcome` - The outcome of the update.
-/// * `branch` - NAME.
+/// * `stop` - The branch, its first check-in and the project.
+/// * `journal` - True when the plan of the update committed before the refusal, so the
+///   working copy is at the first check-in and the update journal is open.
 /// * `id` - The ID of the new working copy.
 /// * `root` - Its folder.
 /// # Returns
@@ -584,17 +661,33 @@ fn qualified(text: &str) -> String {
 /// Gives a [`Stopped`] whose source is the failure of the update.
 fn noted<T, E: Into<Error>>(
     outcome: Result<T, E>,
-    branch: &str,
+    stop: Stop<'_>,
+    journal: bool,
     id: &str,
     root: &Path,
 ) -> Result<T, Error> {
     outcome.map_err(|error| {
         let source: Error = error.into();
-        let text = format!(
-            "{}\ngossil: the fork made the branch {branch} and opened checkout {id} at {}, at the shared root, and its update failed; fix the cause and run gos v update {branch} in that folder",
-            qualified(&source.to_string()),
-            root.display()
+        let branch = stop.branch;
+        let root = root.display();
+        let note = if journal {
+            format!(
+                "the fork made the branch {branch} and opened checkout {id} at {root}, and its update stopped after it moved the working copy to the first check-in of {branch}, before it wrote each working file; fix the cause and run gos v update {branch} in that folder to finish it"
+            )
+        } else {
+            format!(
+                "the fork made the branch {branch} and opened checkout {id} at {root}, at the shared root, and its update failed; fix the cause and run gos v update {branch} in that folder"
+            )
+        };
+        let mut text = format!(
+            "{}\ngossil: {note}\nNew branch: {}",
+            qualified(&source.to_string(), branch, journal),
+            stop.hash
         );
+        if let Some(project) = stop.project {
+            text.push('\n');
+            text.push_str(shares(project).trim_end());
+        }
         Box::new(Stopped { text, source }) as Error
     })
 }
@@ -749,54 +842,145 @@ mod tests {
         assert!(!marker.exists());
     }
 
-    /// A failed update gives its refusal, with the words that nothing was changed turned
-    /// into words about the update alone, and then the note that names `gos v update NAME`, as "When a fork
-    /// stops" of `docs/cli.md` says. Its source keeps the exit status of the update. A
-    /// passed update gives its outcome.
+    /// A failed update gives its refusal, with the words that are false after a fork
+    /// changed, then the note that names `gos v update NAME`, then `New branch: HASH` and
+    /// the line of the project, as "When a fork stops" of `docs/cli.md` says. Its source
+    /// keeps the exit status of the update. A passed update gives its outcome.
     #[test]
     fn a_failed_update_names_the_update_that_finishes_it() {
         let root = Path::new("/demo/roses");
-        assert_eq!(noted::<_, Error>(Ok(3), "b", "b", root).unwrap(), 3);
+        let stop = Stop {
+            branch: "roses",
+            hash: "abc123",
+            project: Some("kqmzxwvtlnpr"),
+        };
+        assert_eq!(noted::<_, Error>(Ok(3), stop, false, "b", root).unwrap(), 3);
         let error = noted::<(), _>(
             Err(crate::storage::StorageError::unusable(
                 "untracked entries are in the way of the version:\nx\nMove each one aside, then run the command again. Nothing was changed.",
             )),
-            "roses",
+            stop,
+            false,
             "roses-id",
             root,
         )
         .unwrap_err();
         assert_eq!(
             error.to_string(),
-            "untracked entries are in the way of the version:\nx\nMove each one aside, then run the command again. The update changed nothing in that folder.\ngossil: the fork made the branch roses and opened checkout roses-id at /demo/roses, at the shared root, and its update failed; fix the cause and run gos v update roses in that folder"
+            "untracked entries are in the way of the version:\nx\nMove each one aside, then run gos v update roses in that folder. The update changed nothing in that folder.\ngossil: the fork made the branch roses and opened checkout roses-id at /demo/roses, at the shared root, and its update failed; fix the cause and run gos v update roses in that folder\nNew branch: abc123\nThe new working copy shares the Gest project kqmzxwvt."
         );
         assert!(crate::storage::unusable(&*error));
-        let plain = noted::<(), _>(Err(std::io::Error::other("in the way")), "b", "b", root);
-        assert!(
-            plain
-                .unwrap_err()
-                .to_string()
-                .starts_with("in the way\ngossil: the fork made the branch b")
+        let alone = Stop {
+            branch: "b",
+            hash: "def456",
+            project: None,
+        };
+        let plain = noted::<(), _>(
+            Err(std::io::Error::other("in the way")),
+            alone,
+            false,
+            "b",
+            root,
+        );
+        assert_eq!(
+            plain.unwrap_err().to_string(),
+            "in the way\ngossil: the fork made the branch b and opened checkout b at /demo/roses, at the shared root, and its update failed; fix the cause and run gos v update b in that folder\nNew branch: def456"
+        );
+        let refused = noted::<(), _>(
+            Err(crate::storage::Unsupported("no".into())),
+            alone,
+            true,
+            "b",
+            root,
+        )
+        .unwrap_err();
+        assert!(crate::storage::unsupported(&*refused));
+        // After the plan committed, the note says that the working copy is at the first
+        // check-in and that the update did not finish.
+        let late = noted::<(), _>(
+            Err(std::io::Error::other(
+                "the file \"a\" changed while it was read; nothing was changed; run the command again",
+            )),
+            stop,
+            true,
+            "roses",
+            root,
+        )
+        .unwrap_err();
+        assert_eq!(
+            late.to_string(),
+            "the file \"a\" changed while it was read; the update did not finish; run gos v update roses in that folder\ngossil: the fork made the branch roses and opened checkout roses at /demo/roses, and its update stopped after it moved the working copy to the first check-in of roses, before it wrote each working file; fix the cause and run gos v update roses in that folder to finish it\nNew branch: abc123\nThe new working copy shares the Gest project kqmzxwvt."
         );
     }
 
-    /// Each form of the words that nothing was changed becomes words about the update
-    /// alone, and other words stay.
+    /// Each phrase that is false after a fork becomes true words wherever it stands. The
+    /// words put in are not read again, and other words stay.
     #[test]
-    fn the_words_that_nothing_was_changed_are_said_of_the_update() {
+    fn the_words_that_are_false_after_a_fork_are_changed() {
         assert_eq!(
-            qualified("a. Nothing was changed."),
+            qualified("a. Nothing was changed.", "b", false),
             "a. The update changed nothing in that folder."
         );
         assert_eq!(
-            qualified("a. Nothing was changed\n"),
+            qualified("a. Nothing was changed\n", "b", false),
             "a. The update changed nothing in that folder"
         );
         assert_eq!(
-            qualified("a; nothing was changed"),
-            "a; the update changed nothing in that folder"
+            qualified(
+                "the directory \"d\" changed during the command; nothing was changed; run the command again",
+                "roses",
+                false
+            ),
+            "the directory \"d\" changed during the command; the update changed nothing in that folder; run gos v update roses in that folder"
         );
-        assert_eq!(qualified("disk full"), "disk full");
+        assert_eq!(
+            qualified(
+                "the version holds \"x\"; nothing was changed. Run gos v rm --path \"x\"",
+                "b",
+                false
+            ),
+            "the version holds \"x\"; the update changed nothing in that folder. Run gos v rm --path \"x\""
+        );
+        assert_eq!(
+            qualified(
+                "the file \"é\" changed while gossil read it; nothing was stored; run the command again",
+                "b",
+                false
+            ),
+            "the file \"é\" changed while gossil read it; the update stored nothing; run gos v update b in that folder"
+        );
+        assert_eq!(
+            qualified(
+                "Nothing was stored. Change the working file, then run fork again",
+                "b",
+                false
+            ),
+            "The update stored nothing. Change the working file, then run gos v update b in that folder"
+        );
+        // A NAME that holds one of the phrases stays as it is.
+        assert_eq!(
+            qualified("run the command again", "nothing was changed", false),
+            "run gos v update nothing was changed in that folder"
+        );
+        assert_eq!(qualified("disk full", "b", false), "disk full");
+        // After the plan committed, the words that nothing was changed or stored say that
+        // the update did not finish, and the advice to finish it names NAME.
+        assert_eq!(
+            qualified(
+                "Nothing was stored; nothing was changed. Nothing was changed, nothing was stored",
+                "b",
+                true
+            ),
+            "The update did not finish; the update did not finish. The update did not finish, the update did not finish"
+        );
+        assert_eq!(
+            qualified(
+                "then run any write command, such as gos v update, to finish the update.",
+                "roses",
+                true
+            ),
+            "then run any write command, such as gos v update roses, to finish the update."
+        );
     }
 
     /// The line of the project names the short ID that `gos i init` prints.
