@@ -1389,7 +1389,7 @@ at the root.</p>
 </section>
 <section id="CheckoutStatus" class="level2">
 <h2 class="anchored" data-anchor-id="CheckoutStatus">struct CheckoutStatus</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L964" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L965" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb35"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CheckoutStatus</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>status</code> reports of a working copy, for the code and each compartment that the
 command covers.</p>
@@ -1840,7 +1840,7 @@ which a commit recorded.</p>
 <tr>
 <td><code>purged</code></td>
 <td>Vec&lt;(String, String)&gt;</td>
-<td>Each working file whose bytes <code>gos v purge</code> removed from the C that the working copy shows, with the time of the purge, in path order. The working copy holds no row and no working file of it.</td>
+<td>Each working file whose bytes <code>gos v purge</code> removed from the C that the working copy shows, with the time of the purge, in path order. The working copy holds no row and no working file of it. Status leaves out a path that it also prints a row of, as code or as a pending add.</td>
 </tr>
 </tbody>
 </table>
@@ -4118,7 +4118,7 @@ the ceiling of one file and exhausted work.</p>
 </section>
 <section id="LocalOwnerRepository.diff_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.diff_files">LocalOwnerRepository::diff_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/file_diff.rs#L520" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/file_diff.rs#L517" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb109"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">diff_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4816,7 +4816,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.revert_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.revert_checkout">LocalOwnerRepository::revert_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L355" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L358" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb127"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">revert_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4836,8 +4836,10 @@ twice never drops the bytes that the first one saved.</p>
 <h5 class="anchored" data-anchor-id="errors-36">Errors</h5>
 <p>Refuses an unfinished earlier command, a changed checkout and a path that is not
 tracked. Refuses an unknown version, and a version without a named file. Refuses
-an entry that is not a regular file where a file goes, and an edited file larger
-than the room that <code>undo_payload</code> gives at its path. A path that holds bytes of
+a named file whose bytes <code>gos v purge</code> removed from the version, with
+<code>PATH: purged on DATE</code>. Refuses an entry that is not a regular file where a file
+goes, and an edited file larger than the room that <code>undo_payload</code> gives at its
+path. A path that holds bytes of
 neither state during the writes stops the revert, and so do failed system calls
 and SQL.</p>
 <div class="sd-table">
@@ -4882,7 +4884,7 @@ and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.undo_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.undo_checkout">LocalOwnerRepository::undo_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L631" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L653" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb128"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">undo_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4945,7 +4947,7 @@ during the writes stops the swap, and so do failed system calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.undo_saved" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.undo_saved">LocalOwnerRepository::undo_saved</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L915" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L937" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb129"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">undo_saved</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5566,7 +5568,7 @@ that the proof refuses, and the checks of each read.</p>
 </section>
 <section id="LocalOwnerRepository.purge_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_files">LocalOwnerRepository::purge_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1227" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1273" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb143"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PurgeRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -5627,7 +5629,7 @@ the checks of each write, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.finish_purge" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.finish_purge">LocalOwnerRepository::finish_purge</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1351" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1397" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb144"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">finish_purge</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, wait: <span class="dt">bool</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="dt">bool</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Finish the wipe of a purge with <code>VACUUM</code>, then empty the WAL, then delete the row
 <code>gossil-purge-unwiped</code>.</p>
@@ -5669,7 +5671,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_unwiped" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_unwiped">LocalOwnerRepository::purge_unwiped</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1419" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1465" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb145"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_unwiped</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="dt">bool</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the wipe of a purge is unfinished.</p>
 <section id="errors-53" class="level5">
@@ -5697,7 +5699,7 @@ disk, and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.purge_list" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.purge_list">LocalOwnerRepository::purge_list</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1451" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/purge.rs#L1497" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb146"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">purge_list</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     limits: AdmissionLimits,
@@ -5886,7 +5888,7 @@ with the reason. It writes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.checkout_status" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.checkout_status">LocalOwnerRepository::checkout_status</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L996" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L997" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb151"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">checkout_status</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -6932,7 +6934,7 @@ failures.</p>
 </section>
 <section id="LocalOwnerRepository.points_at" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.points_at">LocalOwnerRepository::points_at</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L500" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L499" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb188"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">points_at</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     at: AtRef<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -6987,7 +6989,7 @@ parse, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.link_change" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.link_change">LocalOwnerRepository::link_change</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L394" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L400" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb190"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">link_change</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ChangeLink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -7047,7 +7049,7 @@ record store, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.unlink_point" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unlink_point">LocalOwnerRepository::unlink_point</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L554" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L560" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb192"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unlink_point</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PointUnlink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -8915,7 +8917,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 </tr>
 <tr>
 <td><code>Kept</code></td>
-<td><code>KEPT</code>: a revert of the whole working copy to a version leaves a tracked file that the version of its part lacks as it is (CBR-06).</td>
+<td><code>KEPT</code>: a revert of the whole working copy to a version leaves a tracked file that the version of its part lacks, or whose bytes <code>gos v purge</code> removed from it, as it is (CBR-06).</td>
 </tr>
 </tbody>
 </table>
@@ -8923,7 +8925,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 <p>Implements <a href="https://doc.rust-lang.org/nightly/core/clone/trait.Clone.html"><code>Clone</code></a>, <a href="https://doc.rust-lang.org/nightly/core/marker/trait.Copy.html"><code>Copy</code></a>, <a href="https://doc.rust-lang.org/nightly/core/fmt/trait.Debug.html"><code>Debug</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.PartialEq.html"><code>PartialEq</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.Eq.html"><code>Eq</code></a>.</p>
 <section id="RevertAction.word" class="level3">
 <h3 class="anchored" data-anchor-id="RevertAction.word">RevertAction::word</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L113" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L114" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb251"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">word</span>(<span class="va">self</span>) -&gt; <span class="kw">&amp;</span><span class="op">&#x27;</span><span class="bu">static</span> <span class="dt">str</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Give the word that Fossil prints.</p>
 <div class="sd-table">
@@ -8948,7 +8950,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 </section>
 <section id="RevertLine" class="level2">
 <h2 class="anchored" data-anchor-id="RevertLine">struct RevertLine</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L124" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L125" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb252"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> RevertLine</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One line of <code>revert</code>.</p>
 <div class="sd-table">
@@ -8978,7 +8980,7 @@ bytes. The supported admitted family requires UTF-8 metadata without NUL.</p>
 </section>
 <section id="RevertOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="RevertOutcome">struct RevertOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L133" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L134" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb253"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> RevertOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The result of <code>revert</code>.</p>
 <div class="sd-table">
@@ -9809,7 +9811,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UndoAction" class="level2">
 <h2 class="anchored" data-anchor-id="UndoAction">enum UndoAction</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L192" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L193" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb274"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> UndoAction</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>undo</code> or <code>redo</code> does to one path.</p>
 <div class="sd-table">
@@ -9840,7 +9842,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UndoDirection" class="level2">
 <h2 class="anchored" data-anchor-id="UndoDirection">enum UndoDirection</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L144" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L145" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb275"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> UndoDirection</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><code>undo</code> or <code>redo</code>.</p>
 <div class="sd-table">
@@ -9866,7 +9868,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 <p>Implements <a href="https://doc.rust-lang.org/nightly/core/clone/trait.Clone.html"><code>Clone</code></a>, <a href="https://doc.rust-lang.org/nightly/core/marker/trait.Copy.html"><code>Copy</code></a>, <a href="https://doc.rust-lang.org/nightly/core/fmt/trait.Debug.html"><code>Debug</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.PartialEq.html"><code>PartialEq</code></a>, <a href="https://doc.rust-lang.org/nightly/core/cmp/trait.Eq.html"><code>Eq</code></a>.</p>
 <section id="UndoDirection.name" class="level3">
 <h3 class="anchored" data-anchor-id="UndoDirection.name">UndoDirection::name</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L165" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L166" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb276"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">name</span>(<span class="va">self</span>) -&gt; <span class="kw">&amp;</span><span class="op">&#x27;</span><span class="bu">static</span> <span class="dt">str</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Give the name of the command.</p>
 <div class="sd-table">
@@ -9891,7 +9893,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UndoLine" class="level2">
 <h2 class="anchored" data-anchor-id="UndoLine">struct UndoLine</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L204" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L205" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb277"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> UndoLine</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One line of <code>undo</code> or <code>redo</code>.</p>
 <div class="sd-table">
@@ -9952,7 +9954,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UndoOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="UndoOutcome">struct UndoOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L213" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L214" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb279"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> UndoOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The result of <code>undo</code> or <code>redo</code>.</p>
 <div class="sd-table">
@@ -9997,7 +9999,7 @@ pending addition, as in Fossil’s <code>status_report</code>.</p>
 </section>
 <section id="UndoRequest" class="level2">
 <h2 class="anchored" data-anchor-id="UndoRequest">struct UndoRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L174" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L175" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb280"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> UndoRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>undo</code> or <code>redo</code>.</p>
 <div class="sd-table">
