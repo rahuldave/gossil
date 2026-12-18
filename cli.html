@@ -4780,9 +4780,11 @@ capture. Without <code>-m</code>, the comment is <code>Capture NAME</code>. The 
 purge and an interrupted update follow the rules of a commit.</p>
 <p>The output first names the compartment and the new C. Then it gives one <code>STORED</code> line for each
 captured path that the C changed. When files of PATH equal their version in the tip, a line such as
-<code>  2 unchanged</code> counts them. A <code>SKIPPED</code> line names each symbolic link and each
-special file below PATH, such as a FIFO or a socket. Capture follows no symbolic link. A capture that
-records nothing prints its <code>SKIPPED</code> lines on stderr.</p>
+<code>  2 unchanged</code> counts them.</p>
+<p>A <code>SKIPPED</code> line names each symbolic link and each special file below PATH, such as a FIFO or a
+socket. Capture follows no symbolic link. A capture that records nothing prints its <code>SKIPPED</code> lines
+on stderr. The <code>STORED</code> and <code>SKIPPED</code> lines each come in byte order of their paths, whatever order
+a folder lists its entries in.</p>
 <section id="the-working-copy-after-a-capture" class="level3">
 <h3 class="anchored" data-anchor-id="the-working-copy-after-a-capture">The working copy after a capture</h3>
 <p>A capture writes no working file. When the working files of the tip are those of the C that the
