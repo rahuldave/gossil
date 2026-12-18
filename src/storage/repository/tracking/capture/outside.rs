@@ -158,7 +158,7 @@ pub(in crate::storage::repository) struct Source {
     base: File,
     /// Each regular file, in byte order of its path.
     pub(in crate::storage::repository) files: Vec<SourceFile>,
-    /// Each entry that the walk skipped, in the order of the walk.
+    /// Each entry that the walk skipped, in byte order of its path.
     pub(in crate::storage::repository) skipped: Vec<SkippedEntry>,
 }
 
@@ -348,7 +348,8 @@ fn open_folder(path: &Path) -> Result<File, StorageError> {
 }
 
 impl Source {
-    /// Walk `PATH` and list the files that a capture reads.
+    /// Walk `PATH` and list the files that a capture reads, and the entries that it
+    /// skips, each list in byte order of the paths in it.
     /// # Arguments
     /// * `path` - `PATH` as given, absolute or relative to the current folder.
     /// * `fence` - The working copies and the files of the repository.
@@ -436,8 +437,13 @@ impl Source {
         };
         let base = source.base.try_clone().map_err(unix::io)?;
         source.walk(&base, &full, &mut Vec::new(), fence, limits, charge)?;
+        // The order of a folder differs by filesystem, so each list takes the byte order of
+        // its paths, and the output and the manifest follow it.
         source
             .files
+            .sort_by(|a, b| a.rel.as_bytes().cmp(b.rel.as_bytes()));
+        source
+            .skipped
             .sort_by(|a, b| a.rel.as_bytes().cmp(b.rel.as_bytes()));
         Ok(source)
     }
@@ -474,7 +480,9 @@ impl Source {
     }
 
     /// Walk one folder below `PATH`, and list its regular files and the entries that the
-    /// capture skips.
+    /// capture skips. It takes the entries of the folder in byte order of their names, so
+    /// the first refusal and the ceiling of the files fall on the same entry on every
+    /// filesystem.
     /// # Arguments
     /// * `directory` - The open folder.
     /// * `path` - Its absolute path, for the refusals.
@@ -518,8 +526,11 @@ impl Source {
                 "{shown} holds a working copy of a repository, a folder .gossil or a Fossil checkout"
             )));
         }
-        let entries = unix::entries(directory, |name| charge(name.len()))
+        let mut entries = unix::entries(directory, |name| charge(name.len()))
             .map_err(cannot(format!("cannot read the folder {shown}")))?;
+        // In byte order of the names, so the first refusal and the ceiling of the files fall
+        // on the same entry on every filesystem.
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in &entries {
             let full = path.join(std::ffi::OsStr::from_bytes(&entry.name));
             let full_shown = full.display().to_string();
@@ -751,6 +762,65 @@ mod tests {
         Source::open(path, fence, limits(), &mut |_| Ok(()))
     }
 
+    /// Give 40 names, `n00` to `n39`, in an order that is neither sorted nor sorted in
+    /// reverse. A folder made in that order then lists them out of order, whether it lists
+    /// its entries in the order of creation, in its reverse or, almost surely, by a hash of
+    /// the name.
+    fn shuffled_names() -> Vec<String> {
+        (0..40)
+            .map(|i| format!("n{:02}", (i * 17 + 5) % 40))
+            .collect()
+    }
+
+    /// The skipped entries come in byte order of their paths, whatever the order of the
+    /// folder. `a.b` comes before `a/l`, because `.` sorts before `/`, though the walk
+    /// takes the folder `a` before the name `a.b`.
+    #[test]
+    fn the_skipped_entries_come_in_path_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tool");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.txt"), b"a").unwrap();
+        std::fs::create_dir(root.join("a")).unwrap();
+        std::os::unix::fs::symlink("../a.txt", root.join("a/l")).unwrap();
+        std::os::unix::fs::symlink("a.txt", root.join("a.b")).unwrap();
+        for name in shuffled_names() {
+            std::os::unix::fs::symlink("a.txt", root.join(&name)).unwrap();
+            std::os::unix::fs::symlink("../a.txt", root.join("sub").join(&name)).unwrap();
+        }
+        let source = walk(&root, &open_fence()).unwrap();
+        let rels: Vec<&str> = source
+            .skipped
+            .iter()
+            .map(|entry| entry.rel.as_str())
+            .collect();
+        let mut sorted = rels.clone();
+        sorted.sort_unstable();
+        assert_eq!(rels.len(), 82);
+        assert_eq!(rels, sorted);
+        assert_eq!(rels[..2], ["a.b", "a/l"]);
+    }
+
+    /// The walk takes the entries of each folder in byte order of their names, so the
+    /// first refusal names the same entry on every filesystem.
+    #[test]
+    fn the_first_refusal_follows_the_order_of_the_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tool");
+        for name in shuffled_names() {
+            std::fs::create_dir_all(root.join(&name).join(".gossil")).unwrap();
+        }
+        let error = walk(&root, &open_fence()).err().unwrap().to_string();
+        let named = |name: &str| {
+            let path = root.join(name).display().to_string();
+            error.contains(&format!("{path} ")) || error.contains(&format!("{path}/"))
+        };
+        assert!(named("n00"), "{error}");
+        for other in shuffled_names().iter().filter(|name| *name != "n00") {
+            assert!(!named(other), "{error}");
+        }
+    }
+
     /// A folder gives each regular file below it in path order, skips each symbolic link
     /// and FIFO, and reads each file whole with its mode.
     #[test]
@@ -771,10 +841,8 @@ mod tests {
         let source = walk(&root, &open_fence()).unwrap();
         let rels: Vec<&str> = source.files.iter().map(|file| file.rel.as_str()).collect();
         assert_eq!(rels, ["a.jsonl", "b/c/d.txt", "run.sh"]);
-        let mut skipped = source.skipped.clone();
-        skipped.sort_by(|a, b| a.rel.cmp(&b.rel));
         assert_eq!(
-            skipped,
+            source.skipped,
             [
                 SkippedEntry {
                     rel: "link".into(),

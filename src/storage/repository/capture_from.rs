@@ -74,7 +74,7 @@ pub enum CaptureOutcome {
     NoChange {
         /// The name of the compartment.
         compartment: String,
-        /// Each entry that the capture skipped.
+        /// Each entry that the capture skipped, in byte order of its path.
         skipped: Vec<SkippedEntry>,
     },
     /// A new C on the branch of the compartment.
@@ -87,7 +87,7 @@ pub enum CaptureOutcome {
         changed: Vec<String>,
         /// The count of the files of `PATH` that the C keeps unchanged.
         unchanged: usize,
-        /// Each entry that the capture skipped.
+        /// Each entry that the capture skipped, in byte order of its path.
         skipped: Vec<SkippedEntry>,
         /// True when the working copy moved to the new C. When false, it keeps the C
         /// that it shows, which is behind the tip.

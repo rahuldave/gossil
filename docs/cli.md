@@ -4172,9 +4172,12 @@ purge and an interrupted update follow the rules of a commit.
 
 The output first names the compartment and the new C. Then it gives one `STORED` line for each
 captured path that the C changed. When files of PATH equal their version in the tip, a line such as
-`  2 unchanged` counts them. A `SKIPPED` line names each symbolic link and each
-special file below PATH, such as a FIFO or a socket. Capture follows no symbolic link. A capture that
-records nothing prints its `SKIPPED` lines on stderr.
+`  2 unchanged` counts them.
+
+A `SKIPPED` line names each symbolic link and each special file below PATH, such as a FIFO or a
+socket. Capture follows no symbolic link. A capture that records nothing prints its `SKIPPED` lines
+on stderr. The `STORED` and `SKIPPED` lines each come in byte order of their paths, whatever order
+a folder lists its entries in.
 
 ### The working copy after a capture
 
