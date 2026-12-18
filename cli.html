@@ -2896,12 +2896,64 @@ then fail only in these cases:</p>
 <li>A concurrent write. It is another writer that holds the lock past the busy timeout, or a
 <code>gos v purge files</code> of a path of the new branch.</li>
 </ul>
-<p>In each case the fork exits with the status of the update. It prints the refusal of the update, and
-then a line that names <code>gos v update NAME</code>. When the refusal ends with the words <code>Nothing was changed.</code>, the fork prints <code>The update changed nothing in that folder.</code> in their place. The branch,
-the working copy and the binding of the working copy to the Gest project stay.</p>
-<p>Fix the cause, then run <code>gos v update NAME</code> in DIR. Until then the working copy is at the shared root, and
-<code>gos v status</code> there may name the tip of <code>trunk</code> and a plain <code>gos v update</code>. Do not run that plain
-update, because it goes to the tip of <code>trunk</code> and not to NAME.</p>
+<p>In each case the fork exits with the status of the update. On standard error it prints the refusal
+of the update, then a line that names <code>gos v update NAME</code>, then <code>New branch: HASH</code>. When the fork bound
+the new working copy to the Gest project, the line <code>The new working copy shares the Gest project ID.</code>
+comes last. The branch, the working copy and the binding of the working copy to the Gest project stay.</p>
+<p>The update has two phases. Its plan transaction moves the working copy to the first check-in of NAME
+and opens the update journal. Then the update writes the working files. The line that names <code>gos v update NAME</code> says in which phase the update stopped:</p>
+<ul>
+<li>Before the plan committed, the line says that the working copy is at the shared root.</li>
+<li>After it, the line says that the update moved the working copy to the first check-in of NAME. It
+also says that the update stopped before it wrote all the working files. The next write in DIR
+finishes the update through the journal.</li>
+</ul>
+<p>Some words of the refusal are false after a fork, and the fork changes them as the table shows. For
+example, a second fork with the same NAME refuses the name, so the advice to run fork again would fail.
+The words that nothing was changed or stored change with a small or a capital first letter, and the
+new words keep that letter.</p>
+<div class="sd-table">
+<table class="caption-top table">
+<thead>
+<tr>
+<th>The update says</th>
+<th>Before the plan, the fork prints</th>
+<th>After the plan, the fork prints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>run the command again</code></td>
+<td><code>run gos v update NAME in that folder</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>run fork again</code></td>
+<td><code>run gos v update NAME in that folder</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>such as gos v update,</code></td>
+<td><code>such as gos v update NAME,</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>nothing was changed</code></td>
+<td><code>the update changed nothing in that folder</code></td>
+<td><code>the update did not finish</code></td>
+</tr>
+<tr>
+<td><code>nothing was stored</code></td>
+<td><code>the update stored nothing</code></td>
+<td><code>the update did not finish</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Fix the cause, then run <code>gos v update NAME</code> in DIR. If the update stopped before its plan, the working
+copy stays at the shared root until you run that update. There, <code>gos v status</code> may name the tip of
+<code>trunk</code> and a plain <code>gos v update</code>. Do not run that plain update, because it goes to the tip of <code>trunk</code>
+and not to NAME.</p>
 <p>When the locator is missing, run <code>gos v open --repository REPO --checkout ID</code> in DIR, then <code>gos v update NAME</code>. The open writes the restore guard, as each rebuild of a lost locator does. While the
 guard stands, Gossil refuses each public write. Run <code>gos v backup --repository REPO --restore-done</code> to
 list the working files to check, then <code>gos v backup --repository REPO --restore-done --yes</code> to clear the
