@@ -4465,8 +4465,9 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
-        // Rule 5 of the proof of a purged history: no working copy shows a version
-        // whose file a purge removed.
+        // Rule 5 of the proof of a purged history: no working copy has its code at a
+        // version whose file a purge removed. A C that it shows may hold a purged
+        // working file, which `working_part` leaves out of its rows.
         if let Some(file) = selected.files.iter().find(|file| file.rid == 0) {
             return Err(StorageError::state(super::purge::shown_tombstone(
                 checkout,

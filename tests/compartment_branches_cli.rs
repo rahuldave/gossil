@@ -5,8 +5,8 @@
 //! code card, and goes on the compartment branch of the branch of that check-in. A working
 //! copy shows the paired C of its head, the newest C that names the head or one of its
 //! first-parent ancestors. Beside Git the built behaviour stays, with a card that records
-//! the commit of `HEAD`. Each test names the cases CBR-T01 to CBR-T34 that it checks, and the cases CBR-T07 and
-//! CBR-T19 of slice 2.
+//! the commit of `HEAD`. Each test names the cases CBR-T01 to CBR-T34 that it checks, the cases CBR-T07 and
+//! CBR-T19 of slice 2, and the cases CBR-T18 and CBR-T24 of slice 3, the purge.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -823,6 +823,108 @@ fn a_pin_with_no_notes_yet_holds_no_file() {
     assert_eq!(files, ["0"]);
     ok(f.w(&["v", "update", "B"]));
     assert!(!f.w.join(PLAN).exists());
+    f.verify();
+}
+
+#[test]
+fn a_purge_of_old_notes_keeps_old_code_open() {
+    // CBR-T18, with the plan on two compartment branches.
+    let f = Fixture::new();
+    let [a1, n1, a2, n2] = f.example();
+    let (_, n3) = f.rewind(&a1);
+    ok(f.w(&["v", "rm", "--path", PLAN]));
+    std::fs::remove_file(f.w.join(PLAN)).unwrap();
+    let (_, gone) = f.commit(&f.w, &[]);
+    assert!(gone.is_some());
+    let done = ok(f.w(&["v", "purge", "files", PLAN, "--yes"]));
+    for c in [&n1, &n2, &n3] {
+        assert!(done.contains(&format!("  commit  {c}\n")), "{done}");
+    }
+    f.verify();
+    let moved = ok(f.w(&["v", "update", &a2]));
+    assert!(!f.w.join(PLAN).exists(), "{moved}");
+    let status = ok(f.w(&["v", "status"]));
+    assert!(status.contains(&format!("{PLAN}: purged on ")), "{status}");
+    assert!(
+        status.contains(&format!("Compartment agent at check-in {n2}:")),
+        "{status}"
+    );
+    write(&f.w, ".agents/other.md", "other\n");
+    ok(f.w(&["v", "add", "--path", ".agents/other.md"]));
+    let (code, next) = f.commit(&f.w, &[]);
+    assert_eq!(code, None);
+    let next = next.unwrap();
+    assert_eq!(f.card(&next), a2);
+    assert_eq!(f.parent(&next), n2);
+    let read = failed(f.w(&["v", "cat", "-r", &next, "--path", PLAN]), 1);
+    assert!(!read.contains("purged on"), "{read}");
+    ok(f.w(&["v", "update", &a1]));
+    assert!(!f.w.join(PLAN).exists());
+    f.verify();
+}
+
+#[test]
+fn the_pin_of_a_new_branch_after_a_purge_names_no_purged_artifact() {
+    // CBR-T24, with `branch new`; the ignored oracle of `tests/purge_compartment_cli.rs`
+    // adds stock `fossil branch new` and `fossil open`.
+    let f = Fixture::new();
+    write(&f.w, "src/a.rs", "a1\n");
+    write(&f.w, ".agents/keep.md", "keep\n");
+    write(&f.w, PLAN, "secret plan\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs", "--path", ".agents"]));
+    let (a1, n1) = f.commit(&f.w, &[]);
+    let (a1, n1) = (a1.unwrap(), n1.unwrap());
+    ok(f.w(&["v", "rm", "--path", PLAN]));
+    std::fs::remove_file(f.w.join(PLAN)).unwrap();
+    let (b1, _) = f.commit(&f.w, &["--branch", "B"]);
+    assert!(f.naming(&b1.unwrap()).len() == 1);
+    ok(f.w(&["v", "purge", "files", PLAN, "--yes"]));
+    ok(f.w(&["v", "branch", "new", "F", &a1]));
+    let f1 = f.rows(
+        "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.value='F'",
+    )[0]
+    .clone();
+    ok(f.w(&["v", "update", "trunk"]));
+    assert!(!f.w.join(PLAN).exists());
+    // A new plan is a pending add at the purged path, which the commit records.
+    write(&f.w, PLAN, "fresh plan\n");
+    ok(f.w(&["v", "add", "--path", PLAN]));
+    let (_, fresh) = f.commit(&f.w, &[]);
+    assert_eq!(f.card(&fresh.unwrap()), a1);
+    let pins = f.naming(&f1);
+    assert_eq!(pins.len(), 1);
+    let pin = &pins[0];
+    assert_eq!(f.parent(pin), n1);
+    let refusal = failed(
+        f.w(&[
+            "v",
+            "cat",
+            "-r",
+            pin,
+            "--compartment",
+            "agent",
+            "--path",
+            PLAN,
+        ]),
+        1,
+    );
+    assert!(!refusal.contains("purged on"), "{refusal}");
+    assert_eq!(
+        ok(f.w(&[
+            "v",
+            "cat",
+            "-r",
+            pin,
+            "--compartment",
+            "agent",
+            "--path",
+            ".agents/keep.md"
+        ])),
+        "keep\n"
+    );
+    ok(f.w(&["v", "update", "F"]));
+    assert!(!f.w.join(PLAN).exists());
+    assert_eq!(read(&f.w, ".agents/keep.md"), "keep\n");
     f.verify();
 }
 

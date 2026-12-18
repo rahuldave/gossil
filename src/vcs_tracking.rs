@@ -568,13 +568,19 @@ where
     let named = changes.code.is_none();
     for part in &changes.compartments {
         let note = compartment_note(part);
-        if part.changes.is_empty() && note.is_none() && !named {
+        if part.changes.is_empty() && part.purged.is_empty() && note.is_none() && !named {
             continue;
         }
         writeln!(output, "{}", compartment_heading(part))?;
         for change in &part.changes {
             let shown = crate::vcs_open::from_here(&change.path, &below);
             writeln!(output, "{}\t{shown:?}", letter(change.state))?;
+        }
+        // A working file of the C that `gos v purge` removed has no row and no working
+        // file, so status names it with the time of the purge, as `cat` does.
+        for (path, at) in &part.purged {
+            let shown = crate::vcs_open::from_here(path, &below);
+            writeln!(output, "{shown}: purged on {at}")?;
         }
         if let Some(note) = note {
             writeln!(output, "{note}")?;

@@ -2,12 +2,14 @@
 //!
 //! Each case writes a marker of 32 random bytes into versions of `.claude/notes.md`,
 //! which the compartment `agent` of `gos i init` claims, so each commit records them in a
-//! check-in C on the private branch `gossil-compartment/ID`. The working copies lie over
-//! Git worktrees, since only there a compartment keeps that one branch. In Gossil alone
-//! this build refuses the purge of a path of a compartment with exit 69. The purge removes
-//! the bytes from each C and keeps each C and its hash. The cases cover the selection of
-//! the part, each state of a working copy that shows the path, the saved state of undo,
-//! the wipe, and, in the ignored tests, stock Fossil. Run those with `just purge-oracle`.
+//! check-in C of `agent`. Most working copies lie over Git worktrees, where a compartment
+//! keeps the one branch `gossil-compartment/ID`. The cases in Gossil alone, slice 3 of the
+//! compartment branches amendment, purge a path from every branch
+//! `gossil-compartment/ID/NAME`. The purge removes the bytes from each C and keeps each C
+//! and its hash. A working copy may then show a C whose working file the purge removed.
+//! The cases cover the selection of the part, each state of a working copy that tracks
+//! the path, the saved state of undo, the wipe, and, in the ignored tests, stock Fossil.
+//! Run those with `just purge-oracle`.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -370,25 +372,232 @@ impl Fixture {
     }
 }
 
-/// In Gossil alone a compartment follows the branches of the code, and this build refuses
-/// the purge of its path with exit 69, before any write.
-#[test]
-fn a_purge_of_a_path_of_a_compartment_is_refused_in_gossil_alone() {
+/// Give the hash of the check-in of the code that the output of a commit names.
+fn code_of(out: &str) -> String {
+    out.lines()
+        .find(|line| {
+            line.starts_with("Recorded shared check-in: ")
+                || line.starts_with("Recorded private check-in: ")
+        })
+        .unwrap()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+/// In Gossil alone, commit A1 with `a.txt`, `.claude/keep.md` and version 1 of the notes,
+/// and A2 with version 2 on `trunk`. Then start `B` from A1 with version 3, and leave the
+/// notes out of the next C of `B` with `rm`, so no working copy tracks them. Each of the
+/// branches `gossil-compartment/ID/trunk` and `gossil-compartment/ID/B` holds the path.
+/// Give the fixture, A1, A2 and B1, and the C that each commit wrote.
+fn notes_on_two_branches() -> (Fixture, [String; 3], [String; 4]) {
     let f = Fixture::alone();
-    f.versions(1);
+    write(&f.one, "a.txt", b"a1\n");
+    write(&f.one, ".claude/keep.md", b"keep\n");
+    write(&f.one, NOTES, &f.notes(1));
+    ok(f.one(&["add", "--path", "a.txt", "--path", ".claude"]));
+    let out = ok(f.one(&["commit", "-m", "A1"]));
+    let (a1, n1) = (code_of(&out), c_of(&out));
+    write(&f.one, "a.txt", b"a2\n");
+    write(&f.one, NOTES, &f.notes(2));
+    let out = ok(f.one(&["commit", "-m", "A2"]));
+    let (a2, n2) = (code_of(&out), c_of(&out));
+    ok(f.one(&["update", &a1]));
+    assert_eq!(std::fs::read(f.one.join(NOTES)).unwrap(), f.notes(1));
+    write(&f.one, "a.txt", b"b1\n");
+    write(&f.one, NOTES, &f.notes(3));
+    let out = ok(f.one(&["commit", "--branch", "B", "-m", "B1"]));
+    let (b1, n3) = (code_of(&out), c_of(&out));
+    let left = f.remove_from_tip();
+    (f, [a1, a2, b1], [n1, n2, n3, left])
+}
+
+/// CBR-T18, with a path that two compartment branches hold. In Gossil alone the purge
+/// takes every version of the path from each branch of the compartment, though the tip of
+/// `gossil-compartment/ID/trunk` holds it, and keeps each C and its hash. A move to old
+/// code goes on: it writes no notes, `status` names the purge, and `verify` passes after
+/// each move. `open`, a take-in, a commit at A2, `revert -r`, `undo` and `close` work
+/// there, the next C leaves the path out, and `verify` passes after the undo and the close.
+#[test]
+fn a_purge_of_old_notes_keeps_old_code_open_in_gossil_alone() {
+    let (f, [a1, a2, b1], [n1, n2, n3, _]) = notes_on_two_branches();
+    let needles = f.needles();
+    let before = f.checkins();
+    let done = ok(f.purge(&[]));
+    assert!(
+        done.starts_with(&format!(
+            "purge {NOTES}: removed 3 versions from 3 private commits of the compartment agent"
+        )),
+        "{done}"
+    );
+    for commit in [&n1, &n2, &n3] {
+        assert!(done.contains(&format!("  commit  {commit}\n")), "{done}");
+    }
+    assert_eq!(f.checkins(), before);
+    assert_eq!(found(&f.repo, &needles), 0);
+    f.verify();
+    for version in [&a2, &a1] {
+        let moved = ok(f.one(&["update", version]));
+        assert!(!f.one.join(NOTES).exists(), "{moved}");
+        assert_eq!(
+            std::fs::read_to_string(f.one.join(".claude/keep.md")).unwrap(),
+            "keep\n"
+        );
+        let status = ok(f.one(&["status"]));
+        assert!(status.contains(&format!("{NOTES}: purged on ")), "{status}");
+        f.verify();
+    }
+    ok(f.one(&["update", &b1]));
+    assert!(!f.one.join(NOTES).exists());
+    ok(f.one(&["update", "trunk"]));
+    // A new working copy opens at A2 and shows N2, and a take-in moves it to the next C.
+    let two = f.open("two");
+    assert!(!two.join(NOTES).exists());
+    write(&f.one, ".claude/keep.md", b"keep at A2\n");
+    let next = c_of(&ok(f.one(&["commit", "-m", "notes at A2"])));
+    let cat = refused(f.one(&["cat", "-r", &next, "--path", NOTES]));
+    assert!(!cat.contains("purged on"), "{cat}");
+    assert_eq!(
+        rows(
+            &f.repo,
+            &format!(
+                "SELECT k.code FROM g_code_card k JOIN blob b ON b.rid=k.rid WHERE b.uuid='{next}'"
+            )
+        ),
+        vec![vec![a2.clone()]]
+    );
+    ok(f.at(&two, &["update"]));
+    assert_eq!(
+        std::fs::read_to_string(two.join(".claude/keep.md")).unwrap(),
+        "keep at A2\n"
+    );
+    let tombstone = refused(f.one(&["cat", "-r", &a1, "--compartment", "agent", "--path", NOTES]));
+    assert!(
+        tombstone.starts_with(&format!("{NOTES}: purged on ")),
+        "{tombstone}"
+    );
+    ok(f.one(&["revert", "-r", &a1]));
+    assert!(!f.one.join(NOTES).exists());
+    ok(f.one(&["undo"]));
+    f.verify();
+    ok(f.at(&two, &["close"]));
+    f.verify();
+}
+
+/// In Gossil alone a working copy that tracks a removed version of the path blocks the
+/// purge, also when it is behind the paired C. The refusal names `gos v update` there, which
+/// takes in the paired C that lacks the path and deletes the working file. The purge then
+/// runs.
+#[test]
+fn a_working_copy_that_tracks_the_path_blocks_in_gossil_alone() {
+    let f = Fixture::alone();
+    write(&f.one, "a.txt", b"a1\n");
+    write(&f.one, ".claude/keep.md", b"keep\n");
+    write(&f.one, NOTES, &f.notes(1));
+    ok(f.one(&["add", "--path", "a.txt", "--path", ".claude"]));
+    ok(f.one(&["commit", "-m", "A1"]));
+    let two = f.open("two");
+    assert!(two.join(NOTES).exists());
     f.remove_from_tip();
     let state = f.state();
-    let out = f.purge(&[]);
-    assert_eq!(out.status.code(), Some(69), "{out:?}");
-    let error = String::from_utf8_lossy(&out.stderr);
+    let refusal = refused(f.purge(&[]));
     assert!(
-        error.contains(
-            "does not purge a path of a compartment that follows the branches of the code"
-        ) && error.contains("nothing was removed"),
-        "{error}"
+        refusal.contains(&format!(
+            "the working copy two: it tracks {NOTES} at a version that the purge removes. Run gos v update in {} when the check-in of the compartment agent that it takes in lacks {NOTES}",
+            two.display()
+        )) && !refusal.contains("the working copy one"),
+        "{refusal}"
     );
     assert_eq!(f.state(), state);
-    assert!(found(&f.repo, std::slice::from_ref(&f.marker)) > 0);
+    ok(f.at(&two, &["update"]));
+    assert!(!two.join(NOTES).exists());
+    ok(f.purge(&[]));
+    assert_eq!(found(&f.repo, std::slice::from_ref(&f.marker)), 0);
+    f.verify();
+    ok(f.at(&two, &["status"]));
+}
+
+/// In Gossil alone a captured path is purged from every C of each branch of the
+/// compartment that holds it, and the next C leaves it out. `verify` passes.
+#[test]
+fn a_captured_path_is_purged_from_every_branch_in_gossil_alone() {
+    let f = Fixture::alone();
+    write(&f.one, "a.txt", b"a1\n");
+    write(&f.one, ".claude/keep.md", b"keep\n");
+    ok(f.one(&["add", "--path", "a.txt", "--path", ".claude"]));
+    let a1 = code_of(&ok(f.one(&["commit", "-m", "A1"])));
+    let source = f.home.join("source");
+    let mut secret = b"session ".to_vec();
+    secret.extend_from_slice(&f.marker);
+    write(&source, "s.txt", &secret);
+    ok(f.one(&["capture", "--from", source.to_str().unwrap(), "--as", "cap"]));
+    write(&f.one, ".claude/keep.md", b"keep on B\n");
+    write(&f.one, "a.txt", b"b1\n");
+    let on_b = c_of(&ok(f.one(&["commit", "--branch", "B", "-m", "B1"])));
+    let path = ".gossil/capture/cap/s.txt";
+    assert_eq!(f.one(&["cat", "-r", &on_b, "--path", path]).stdout, secret);
+    let done = ok(f.one(&["purge", "files", path, "--yes"]));
+    assert!(
+        done.starts_with(&format!(
+            "purge {path}: removed 1 versions from 2 private commits of the compartment agent"
+        )),
+        "{done}"
+    );
+    assert_eq!(found(&f.repo, std::slice::from_ref(&f.marker)), 0);
+    f.verify();
+    ok(f.one(&["update", &a1]));
+    write(&f.one, ".claude/keep.md", b"keep at A1\n");
+    let next = c_of(&ok(f.one(&["commit", "-m", "after"])));
+    let read = refused(f.one(&["cat", "-r", &next, "--path", path]));
+    assert!(!read.contains("purged on"), "{read}");
+    f.verify();
+}
+
+/// In Gossil alone a capture moves a working copy that shows a C with a purged working file to
+/// the new C, since the capture writes no working file there either.
+#[test]
+fn a_capture_moves_a_working_copy_that_shows_a_purged_c() {
+    let f = Fixture::alone();
+    write(&f.one, "a.txt", b"a1\n");
+    write(&f.one, ".claude/keep.md", b"keep\n");
+    write(&f.one, NOTES, &f.notes(1));
+    ok(f.one(&["add", "--path", "a.txt", "--path", ".claude"]));
+    ok(f.one(&["commit", "-m", "A1"]));
+    ok(f.one(&["rm", "--path", NOTES]));
+    std::fs::remove_file(f.one.join(NOTES)).unwrap();
+    ok(f.one(&["commit", "--branch", "B", "-m", "B1"]));
+    ok(f.purge(&[]));
+    ok(f.one(&["update", "trunk"]));
+    assert!(ok(f.one(&["status"])).contains(&format!("{NOTES}: purged on ")));
+    let source = f.home.join("source");
+    write(&source, "s.txt", b"session\n");
+    let out = ok(f.one(&["capture", "--from", source.to_str().unwrap(), "--as", "cap"]));
+    assert!(!out.contains("older check-in"), "{out}");
+    let status = ok(f.one(&["status"]));
+    // The new C leaves the purged path out, so the working copy no longer names it.
+    assert!(
+        !status.contains("behind") && !status.contains("purged on"),
+        "{status}"
+    );
+    f.verify();
+}
+
+/// In Gossil alone a purge of a path of a compartment never removes bytes that a public
+/// check-in of the code holds: it refuses before any write and names them.
+#[test]
+fn a_purge_in_gossil_alone_keeps_bytes_that_the_code_holds() {
+    let f = Fixture::alone();
+    write(&f.one, "copy.md", &f.notes(1));
+    write(&f.one, NOTES, &f.notes(1));
+    ok(f.one(&["add", "--path", "copy.md", "--path", ".claude"]));
+    ok(f.one(&["commit", "-m", "A1"]));
+    f.remove_from_tip();
+    let state = f.state();
+    let refusal = refused(f.purge(&[]));
+    assert!(refusal.contains("the bytes are public"), "{refusal}");
+    assert_eq!(f.state(), state);
+    assert_eq!(std::fs::read(f.one.join("copy.md")).unwrap(), f.notes(1));
     f.verify();
 }
 
@@ -417,27 +626,21 @@ fn code_and_notes_share_a_path() -> (Fixture, String) {
 
 /// In Gossil alone, `purge files --branch B` and `--compartment main` take the code alone:
 /// they remove the code versions of a path and keep the C of a compartment on `B` that
-/// holds the same path. A selection that covers the compartment, and the plain form, whose
-/// path two parts name, still refuse with exit 69 before any write.
+/// holds the same path. The plain form, whose path two parts name, refuses before any
+/// write and names both parts.
 #[test]
 fn a_purge_of_the_code_keeps_the_c_of_a_compartment_that_names_the_path() {
     for option in [&["--branch", "B"][..], &["--compartment", "main"][..]] {
         let (f, c) = code_and_notes_share_a_path();
         let state = f.state();
-        for covered in [&[][..], &["--compartment", "notes"][..]] {
-            let mut args = vec!["purge", "files", "n/p.md", "--yes"];
-            args.extend_from_slice(covered);
-            let out = f.one(&args);
-            assert_eq!(out.status.code(), Some(69), "{covered:?} {out:?}");
-            let error = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                error.contains(
-                    "does not purge a path of a compartment that follows the branches of the code"
-                ),
-                "{error}"
-            );
-            assert_eq!(f.state(), state);
-        }
+        let error = refused(f.one(&["purge", "files", "n/p.md", "--yes"]));
+        assert!(
+            error.contains(
+                "commits of more than one part name n/p.md: the code and the compartment notes"
+            ),
+            "{error}"
+        );
+        assert_eq!(f.state(), state);
         assert!(found(&f.repo, std::slice::from_ref(&f.marker)) > 0);
         let mut args = vec!["purge", "files", "n/p.md", "--yes"];
         args.extend_from_slice(option);
@@ -529,8 +732,13 @@ fn a_purge_removes_every_version_from_the_check_ins_of_a_compartment() {
         std::fs::read_to_string(two.join(".claude/keep.md")).unwrap(),
         "keep\n"
     );
-    let moved = refused(f.at(&two, &["update", "--compartment", "agent", &commits[0]]));
-    assert!(moved.contains("which gos v purge removed"), "{moved}");
+    // A working copy may show a C whose working file the purge removed: the move writes
+    // no working file of it, and status names the purge.
+    ok(f.at(&two, &["update", "--compartment", "agent", &commits[0]]));
+    assert!(!two.join(NOTES).exists());
+    let status = ok(f.at(&two, &["status"]));
+    assert!(status.contains(&format!("{NOTES}: purged on ")), "{status}");
+    f.verify();
     // The same bytes are refused again.
     write(&f.one, NOTES, &f.notes(2));
     ok(f.one(&["add", "--path", NOTES]));
@@ -539,20 +747,59 @@ fn a_purge_removes_every_version_from_the_check_ins_of_a_compartment() {
     f.verify();
 }
 
-/// A purge refuses, and changes nothing, while the tip of the compartment holds the path.
-/// The refusal names the compartment and the commit of that compartment.
+/// A purge refuses, and changes nothing, while a working copy at the tip of the
+/// compartment tracks the path, because that working file holds the bytes. The refusal
+/// names `gos v rm --path` and a commit. After them the purge runs, though the tip of the
+/// branch held the path before.
 #[test]
-fn the_tip_of_the_compartment_that_holds_the_path_refuses() {
+fn a_working_copy_that_tracks_the_path_at_the_tip_refuses() {
     let f = Fixture::new();
     f.versions(2);
     let state = f.state();
     let refusal = refused(f.purge(&[]));
     assert!(
-        refusal.contains("of the compartment agent still holds .claude/notes.md")
-            && refusal.contains("gos v commit --compartment agent"),
+        refusal.contains(&format!(
+            "the working copy one: it tracks {NOTES} at a version that the purge removes."
+        )) && refusal.contains(&format!(
+            "Otherwise run gos v rm --path {NOTES} and gos v commit there, then delete the working file, since gos v add would track it again"
+        )),
         "{refusal}"
     );
     assert_eq!(f.state(), state);
+    f.remove_from_tip();
+    ok(f.purge(&[]));
+    f.verify();
+}
+
+/// Over a Git worktree, a purge runs while the tip of the compartment still holds the path,
+/// once no working copy tracks it. A take-in of that tip then writes `.claude/keep.md` and
+/// not `.claude/notes.md`. `status` names the purge, the next C leaves the path out, and
+/// `verify` passes.
+#[test]
+fn a_purge_over_git_runs_while_the_tip_holds_the_path() {
+    let f = Fixture::new();
+    let two = f.open("two");
+    let commits = f.versions(2);
+    ok(f.one(&["close"]));
+    let done = ok(f.at(&two, &["purge", "files", NOTES, "--yes"]));
+    for commit in &commits {
+        assert!(done.contains(&format!("  commit  {commit}\n")), "{done}");
+    }
+    assert_eq!(found(&f.repo, std::slice::from_ref(&f.marker)), 0);
+    f.verify();
+    ok(f.at(&two, &["update"]));
+    assert_eq!(
+        std::fs::read_to_string(two.join(".claude/keep.md")).unwrap(),
+        "keep\n"
+    );
+    assert!(!two.join(NOTES).exists());
+    let status = ok(f.at(&two, &["status"]));
+    assert!(status.contains(&format!("{NOTES}: purged on ")), "{status}");
+    write(&two, ".claude/keep.md", b"keep in two\n");
+    let next = c_of(&ok(f.at(&two, &["commit", "-m", "after"])));
+    let read = refused(f.at(&two, &["cat", "-r", &next, "--path", NOTES]));
+    assert!(!read.contains("purged on"), "{read}");
+    f.verify();
 }
 
 /// A second working copy behind the tip blocks the purge, clean, with an edit or with a
@@ -578,7 +825,7 @@ fn a_working_copy_behind_the_tip_blocks_until_it_updates() {
         let refusal = refused(f.purge(&[]));
         assert!(
             refusal.contains(&format!(
-                "the working copy two: run gos v update --compartment agent in {}",
+                "the working copy two: it tracks {NOTES} at a version that the purge removes. Run gos v update in {} when",
                 two.display()
             )),
             "{case}: {refusal}"
@@ -613,7 +860,7 @@ fn the_advice_keeps_an_edit_that_the_tip_changed_too() {
     let refusal = refused(f.purge(&[]));
     assert!(
         refusal.contains(&format!(
-            "the working copy two: run gos v update --compartment agent in {}; when it refuses an edit of a working file that the tip changed too, copy each such edit out of the working copy before you revert it, because that update replaces the saved state of the revert",
+            "the working copy two: it tracks {NOTES} at a version that the purge removes. Run gos v update in {} when the check-in of the compartment agent that it takes in lacks {NOTES}; when the update refuses an edit of a working file that it changes too, copy each such edit out of the working copy before you revert it with gos v revert --path PATH, because that update replaces the saved state of the revert.",
             two.display()
         )),
         "{refusal}"
@@ -646,7 +893,7 @@ fn the_advice_names_a_saved_undo_state_that_the_update_replaces() {
     let refusal = refused(f.purge(&[]));
     assert!(
         refusal.contains(&format!(
-            "the working copy two: run gos v update --compartment agent in {}",
+            "the working copy two: it tracks {NOTES} at a version that the purge removes. Run gos v update in {} when",
             two.display()
         )) && refusal.contains(&format!(
             "; that working copy has a saved undo state, which the update replaces, so first run gos v undo in {} if you want that state back",
@@ -1150,23 +1397,32 @@ fn stock_fossil_reads_a_purged_compartment_and_no_clone_holds_it() {
     f.verify();
 }
 
-/// Rule 5 of the proof of a purged history holds for a compartment: `verify` and a read
-/// refuse a working copy that shows a C whose file a purge removed, which only an edit
-/// of the SQLite file by hand can make.
+/// Rule 5 of the proof of a purged history, as the compartment branches amendment changes
+/// it: a working copy may show a C whose working file a purge removed, and holds no row
+/// of that working file. `verify` admits it, and `status` names the purge. A row of
+/// `g_vfile` whose `mhash` names a purged version is still refused by `verify`.
 #[test]
-fn verify_refuses_a_working_copy_that_shows_a_purged_check_in() {
+fn verify_admits_a_shown_purged_c_and_refuses_a_row_of_a_purged_version() {
     let f = Fixture::new();
     let commits = f.versions(1);
     f.remove_from_tip();
     ok(f.purge(&[]));
-    let database = f.repo.clone();
     let first = commits[0].clone();
-    // The rows of the compartment then name the version of the older C, as a working
-    // copy that shows it would.
-    let sql = format!(
-        "UPDATE g_checkout_compartment SET head='{first}' WHERE checkout_id='one'; UPDATE g_vfile SET vid=(SELECT rid FROM blob WHERE uuid='{first}') WHERE checkout_id='one' AND compartment IS NOT NULL;"
+    // The rows of the compartment then name the older C, as a working copy that shows it
+    // would.
+    execute(
+        &f.repo,
+        &format!(
+            "UPDATE g_checkout_compartment SET head='{first}' WHERE checkout_id='one'; UPDATE g_vfile SET vid=(SELECT rid FROM blob WHERE uuid='{first}') WHERE checkout_id='one' AND compartment IS NOT NULL;"
+        ),
     );
-    execute(&database, &sql);
+    f.verify();
+    let status = ok(f.one(&["status"]));
+    assert!(status.contains(&format!("{NOTES}: purged on ")), "{status}");
+    execute(
+        &f.repo,
+        "UPDATE g_vfile SET mhash=(SELECT artifact_hash FROM g_purged LIMIT 1) WHERE checkout_id='one' AND pathname='.claude/keep.md';",
+    );
     let output = f.run(
         &f.home,
         &["v", "verify", "--repository", f.repo.to_str().unwrap()],
@@ -1174,9 +1430,7 @@ fn verify_refuses_a_working_copy_that_shows_a_purged_check_in() {
     let refusal = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(
-        refusal.contains(&format!(
-            "the working copy one shows the version {first}, whose file {NOTES} gos v purge removed"
-        )),
+        refusal.contains("the state of a working copy names the purged artifact"),
         "{refusal}"
     );
 }
@@ -1283,5 +1537,105 @@ fn the_purge_clears_an_undo_that_names_a_purged_commit_of_the_code_without_its_r
         )
         .is_empty()
     );
+    f.verify();
+}
+
+/// CBR-T24 and the purge of a path of a compartment in Gossil alone, against stock Fossil.
+/// After the purge of the notes of N1, stock `fossil branch new S A1` and `gos v branch new
+/// F A1` start two branches, and a commit of new notes at A1 writes a pin C for each. The
+/// pins name no purged artifact, so a stock open of a copy at each pin passes. The
+/// integrity check passes, a rebuild of a copy writes the same rows of `mlink`, `blob` and
+/// `shun`, and neither clone form nor a push holds the marker, the path or a C.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just purge-oracle"]
+fn stock_fossil_reads_a_purge_of_notes_on_compartment_branches() {
+    let f = Fixture::alone();
+    write(&f.one, "a.txt", b"a1\n");
+    write(&f.one, ".claude/keep.md", b"keep\n");
+    write(&f.one, NOTES, &f.notes(1));
+    ok(f.one(&["add", "--path", "a.txt", "--path", ".claude"]));
+    let out = ok(f.one(&["commit", "-m", "A1"]));
+    let (a1, n1) = (code_of(&out), c_of(&out));
+    let pushed = f.home.join("pushed.fossil");
+    let repo = f.repo.to_str().unwrap().to_owned();
+    fossil(&f, &f.home, &["clone", &repo, pushed.to_str().unwrap()]);
+    ok(f.one(&["rm", "--path", NOTES]));
+    std::fs::remove_file(f.one.join(NOTES)).unwrap();
+    let on_b = c_of(&ok(f.one(&["commit", "--branch", "B", "-m", "B1"])));
+    ok(f.purge(&[]));
+    fossil(&f, &f.home, &["branch", "new", "S", &a1, "-R", &repo]);
+    ok(f.one(&["branch", "new", "F", &a1]));
+    ok(f.one(&["update", "trunk"]));
+    write(&f.one, NOTES, b"fresh notes\n");
+    ok(f.one(&["add", "--path", NOTES]));
+    let fresh = c_of(&ok(f.one(&["commit", "-m", "fresh"])));
+    f.verify();
+    let mut pins = Vec::new();
+    for branch in ["S", "F"] {
+        let pin = rows(
+            &f.repo,
+            &format!(
+                "SELECT p.uuid FROM g_code_card k JOIN blob p ON p.rid=k.rid JOIN blob c ON c.uuid=k.code JOIN tagxref x ON x.rid=c.rid AND x.tagid=8 AND x.tagtype>0 WHERE x.value='{branch}'"
+            ),
+        );
+        assert_eq!(pin.len(), 1, "{branch}");
+        pins.push(pin[0][0].clone());
+    }
+    let integrity = fossil(&f, &f.home, &["test-integrity", "-R", &repo]);
+    assert!(integrity.contains("0 errors"), "{integrity}");
+    let copy = f.home.join("rebuilt.fossil");
+    std::fs::copy(&f.repo, &copy).unwrap();
+    fossil(&f, &f.home, &["rebuild", "-R", copy.to_str().unwrap()]);
+    for query in [
+        "SELECT m.mid,m.fid,m.pmid,m.pid,n.name,m.mperm,m.isaux FROM mlink m \
+         JOIN filename n ON n.fnid=m.fnid ORDER BY 1,2,3,4,5",
+        "SELECT rid,uuid,size FROM blob ORDER BY rid",
+        "SELECT uuid,scom FROM shun ORDER BY uuid",
+    ] {
+        assert_eq!(rows(&f.repo, query), rows(&copy, query), "{query}");
+    }
+    for (index, pin) in pins.iter().enumerate() {
+        let opened = f.home.join(format!("opened-{index}"));
+        std::fs::create_dir(&opened).unwrap();
+        let open_copy = f.home.join(format!("open-{index}.fossil"));
+        std::fs::copy(&f.repo, &open_copy).unwrap();
+        fossil(
+            &f,
+            &opened,
+            &["open", open_copy.to_str().unwrap(), pin, "--force"],
+        );
+        assert_eq!(
+            std::fs::read_to_string(opened.join(".claude/keep.md")).unwrap(),
+            "keep\n"
+        );
+        assert!(!opened.join(NOTES).exists());
+    }
+    let url = format!("file://{}", f.repo.display());
+    let mut secrets: Vec<Vec<u8>> = vec![f.marker.clone(), NOTES.as_bytes().to_vec()];
+    secrets.extend(
+        [&n1, &on_b, &fresh]
+            .into_iter()
+            .chain(&pins)
+            .map(|c| c.as_bytes().to_vec()),
+    );
+    for (source, name) in [(repo.as_str(), "clone-file"), (url.as_str(), "clone-url")] {
+        let clone = f.home.join(name);
+        fossil(&f, &f.home, &["clone", source, clone.to_str().unwrap()]);
+        for secret in &secrets {
+            assert!(!holds(&f, &clone, secret), "{name} holds a secret");
+        }
+        assert!(holds(&f, &clone, b"a1"), "{name}");
+    }
+    fossil(
+        &f,
+        &f.home,
+        &["push", pushed.to_str().unwrap(), "-R", &repo],
+    );
+    for secret in &secrets {
+        assert!(
+            !holds(&f, &pushed, secret),
+            "the pushed clone holds a secret"
+        );
+    }
     f.verify();
 }

@@ -447,8 +447,8 @@ them only in a folder that holds `.gossil`, so a folder that reuses the inode of
 is read.
 
 A captured path is no working file. `working_part` and `captured` in `compartment_branch.rs` leave it
-out of each map of a C to a working copy, such as the rows, the take-in, update, status, the diff with
-the working files and rule 5 of purge. `with_captured` makes each commit keep the captured paths of the
+out of each map of a C to a working copy, such as the rows, the take-in, update, status and the diff with
+the working files. `working_part` also leaves out each working file that a purge removed. `with_captured` makes each commit keep the captured paths of the
 parent C, and the commit then leaves out each path that a purge removed.
 
 `checked_name` in `tracking/capture.rs` admits a captured path in `cat`, `diff` and `purge`, and in
@@ -497,9 +497,7 @@ paired C (`chain_start` and `c_chain` in `reading.rs`), and each C of a timeline
 
 `revert -r V` writes the code of V and the paired C of V into each part, and with
 `--compartment K` and no path every working file of K (`KEPT` for a path that V lacks).
-`purge files` of a path of a C on `gossil-compartment/ID/NAME` exits 69 until slice 3, when the
-selection covers that compartment: no option, or `--compartment NAME`. `--branch B` and `--compartment
-main` purge the versions of the code and keep each C.
+`--branch B` and `--compartment main` of `purge files` purge the versions of the code and keep each C.
 
 `walk_recorded_lines` of `recorded_history.rs` walks the code
 or one branch of a compartment for `recorded_timeline_part` of `reading.rs`. The reads stay
@@ -1092,10 +1090,19 @@ compartment, by the branch `gossil-compartment/ID` or `gossil-compartment/ID/NAM
 purge refuses and names the parts.
 
 `--compartment NAME`, `main` for the code, may be repeated, and `--branch` refuses a compartment
-branch. `refuse_shown` names, for each working copy that shows a selected commit, tracks a removed
-version or has a pending add in a selected part, the command to run there. For a compartment that the
-take-in holds back, it gives the reason of `held_back` in `take_in.rs`. `validate_compartment_rows`
-refuses a working copy that shows a C with a purged file (rule 5).
+branch. A purge of a compartment takes the path from each of its branches. Slice 3 of the compartment
+branches amendment changes two rules there. The tip of a branch of a compartment may hold the path; only
+the tip of a branch of the code refuses. And `refuse_shown` names, for each working copy whose code is
+at a selected commit, that tracks a removed version or has a pending add in a selected part, the command
+to run there. A working copy that only shows a selected C is no reason. For a compartment that the
+take-in holds back, it gives the reason of `held_back` in `take_in.rs`.
+
+Rule 5 of the proof refuses a working copy whose head of the code holds a purged file, in
+`validate_recorded_tracking`. A working copy may show a C with a purged working file: `working_part`
+leaves it out, so the working copy holds no row of it, `ShownCompartment.purged` keeps it, `status`
+prints `PATH: purged on DATE`, and `whole` gives it back as the parent of the next C, which leaves the
+path out. `tests/purge_compartment_cli.rs` and `tests/compartment_branches_cli.rs` hold CBR-T18, CBR-T24
+and the purge of a captured path in Gossil alone.
 
 `purge_files` in `src/storage/repository/purge.rs` removes the bytes of each
 version of a path from the private commits, and keeps each commit and its hash. It sets `fid`
@@ -1449,7 +1456,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.84.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.85.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

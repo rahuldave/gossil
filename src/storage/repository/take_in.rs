@@ -132,9 +132,10 @@ pub(super) fn two_edits(command: &str, name: &str, tip: &str, edits: &[String]) 
 /// its tip in.
 ///
 /// A path that a check-in of the code records stays code (decision 4), so a tip that
-/// holds a path that the working copy tracks as code stays out. So does a tip with a
-/// working file that `gos v purge` removed. Such a compartment does not block the
-/// command. The working copy keeps its C, and a commit of the code goes on.
+/// holds a path that the working copy tracks as code stays out. Such a compartment does
+/// not block the command. The working copy keeps its C, and a commit of the code goes on.
+/// A working file that `gos v purge` removed does not hold the tip back, because the tip
+/// is the working part of its C, which leaves such a working file out.
 /// # Arguments
 /// * `compartment` - What the working copy shows of the compartment.
 /// * `tip` - The C that the compartment should show, its target.
@@ -148,27 +149,20 @@ pub(super) fn held_back(
     tip: &RecordedCommit,
     code: &BTreeSet<String>,
 ) -> Option<TakenIn> {
-    let reason = if let Some(file) = tip.files.iter().find(|file| file.rid == 0) {
+    let (file, path) = tip
+        .files
+        .iter()
+        .find_map(|file| code_clash(&file.path, code).map(|path| (file, path)))?;
+    let reason = if path == file.path {
         format!(
-            "its check-in {} holds {:?}, which gos v purge removed, so no working copy can show it",
+            "its check-in {} holds {:?}, which this working copy tracks as code",
             tip.hash, file.path
         )
     } else {
-        let (file, path) = tip
-            .files
-            .iter()
-            .find_map(|file| code_clash(&file.path, code).map(|path| (file, path)))?;
-        if path == file.path {
-            format!(
-                "its check-in {} holds {:?}, which this working copy tracks as code",
-                tip.hash, file.path
-            )
-        } else {
-            format!(
-                "its check-in {} holds {:?}, and this working copy tracks {path:?} as code",
-                tip.hash, file.path
-            )
-        }
+        format!(
+            "its check-in {} holds {:?}, and this working copy tracks {path:?} as code",
+            tip.hash, file.path
+        )
     };
     Some(TakenIn {
         compartment: compartment.id.clone(),
@@ -290,8 +284,8 @@ pub(super) fn code_clash(path: &str, code: &BTreeSet<String>) -> Option<String> 
 /// that the working copy shows and its target C.
 ///
 /// It refuses an edit of a working file that the take-in changes, a path of the tip that
-/// the working copy holds as code, a working file that `gos v purge` removed, and an
-/// untracked entry in the way. Each refusal comes before any write.
+/// the working copy holds as code, and an untracked entry in the way. Each refusal comes
+/// before any write.
 /// # Arguments
 /// * `pass` - The pass over the working copy.
 /// * `compartment` - What the working copy shows of the compartment.
@@ -648,8 +642,8 @@ mod tests {
         }
     }
 
-    /// A tip with a purged working file, a path of the code or a path in a folder of the
-    /// code stays out, with its reason. Any other tip is taken in.
+    /// A tip with a path of the code or a path in a folder of the code stays out, with its
+    /// reason. Any other tip is taken in.
     #[test]
     fn held_back_names_the_reason_of_each_tip_that_stays_out() {
         let commit = |files: Vec<RecordedFile>| RecordedCommit {
@@ -667,22 +661,16 @@ mod tests {
             shown: Some(commit(Vec::new())),
             tip: None,
             captured: Vec::new(),
+            purged: Vec::new(),
             card: None,
         };
         let code: BTreeSet<String> = ["docs".to_owned()].into();
-        let mut purged = file("p", "1");
-        purged.rid = 0;
         let reason = |files| {
             held_back(&compartment, &commit(files), &code).map(|held| {
                 assert_eq!(held.from.as_deref(), Some("t".repeat(64).as_str()));
                 held.held.unwrap()
             })
         };
-        assert!(
-            reason(vec![purged]).unwrap().ends_with(
-                "holds \"p\", which gos v purge removed, so no working copy can show it"
-            )
-        );
         assert!(
             reason(vec![file("docs", "1")])
                 .unwrap()
@@ -716,6 +704,7 @@ mod tests {
             shown: None,
             tip: None,
             captured: Vec::new(),
+            purged: Vec::new(),
             card: None,
         };
         let code: BTreeSet<String> = ["n/p.md".to_owned()].into();

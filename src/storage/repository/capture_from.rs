@@ -446,10 +446,11 @@ impl LocalOwnerRepository {
                 .write_check_in(&self.principal, commit, None, plan, limits, &mut work, &mut parse, PHASES)
                 .await?;
             // The working copy moves to the new C only when that writes no working file:
-            // the working part of the tip is the working part of the C that it shows.
+            // the working part of the tip is the working part of the C that it shows. A
+            // working file that a purge removed is in neither working part.
             let tip_work: Vec<&RecordedFile> = base
                 .iter()
-                .filter(|file| !super::compartment_branch::captured(&file.path))
+                .filter(|file| !super::compartment_branch::captured(&file.path) && file.rid != 0)
                 .collect();
             let shown_work: Vec<&RecordedFile> = compartment
                 .shown

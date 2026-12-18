@@ -4,7 +4,16 @@
 //! 1 of the purge amendment of the specification says. It takes the private commits of
 //! one part of the history, or of each part that `--compartment` names. A part is the
 //! code or one native compartment, whose check-ins C are on the branch
-//! `gossil-compartment/ID`.
+//! `gossil-compartment/ID` beside Git, or on each branch `gossil-compartment/ID/NAME` in
+//! Gossil alone. So the purge of a path of a compartment takes it from every branch of
+//! that compartment.
+//!
+//! The section "Purge" of the compartment branches amendment changes two rules for a
+//! compartment. A working copy may show a C whose working file a purge removed, so a move
+//! to old code goes on. And the purge refuses a working copy only when it tracks a removed
+//! version of the path, or has a pending add of it, and never for the tip of a branch of a
+//! compartment. The purge still refuses when the tip of a branch of the code holds the
+//! path.
 //!
 //! [`LocalOwnerRepository::purge_files`] works in one write transaction with
 //! `PRAGMA secure_delete=ON`. It stores in full each kept artifact whose delta source it
@@ -75,7 +84,8 @@ pub enum PurgeScope<'a> {
 }
 
 /// One part of the history, which is the code, as `None`, or the registry ID of one native
-/// compartment, whose check-ins C are on the branch `gossil-compartment/ID`.
+/// compartment, whose check-ins C are on the branches `gossil-compartment/ID` and
+/// `gossil-compartment/ID/NAME`.
 type Part = Option<String>;
 
 /// The commits that one purge selects.
@@ -246,8 +256,8 @@ pub(super) fn public_tombstone(commit: &str, path: &str, hash: &str) -> String {
     )
 }
 
-/// Give the refusal of a working copy that shows a version whose file a purge removed
-/// (rule 5).
+/// Give the refusal of a working copy whose version of the code holds a file that a purge
+/// removed (rule 5). A working copy may show a C with such a working file.
 /// # Arguments
 /// * `checkout` - The ID of the working copy.
 /// * `commit` - The hash of the version that it shows.
@@ -611,8 +621,9 @@ impl WriteTransaction<'_> {
     /// # Errors
     /// Refuses a path that no selected private commit names, a path that private commits
     /// of two parts name when no part is given, a path with no bytes left, an open
-    /// update journal, public bytes and a tip that holds a path. Also refuses bytes that
-    /// a commit or a path outside the selection holds, and SQL failures.
+    /// update journal, public bytes and a tip of a branch of the code that holds a path.
+    /// Also refuses bytes that a commit or a path outside the selection holds, and SQL
+    /// failures.
     async fn plan_purge(
         &mut self,
         paths: &[&str],
@@ -714,27 +725,19 @@ impl WriteTransaction<'_> {
                     checkin.commit.hash
                 )));
             }
-            // The tip of a selected branch still holds the path. A captured path is no
-            // working file, so its tip keeps the purged version, which each later C carries
-            // as it is (2026-12-11, call of the developer).
+            // The tip of a selected branch of the code still holds the path. The tip of a
+            // branch of a compartment may hold it. A working copy that shows such a C holds
+            // no row of a purged working file, and the next C leaves the path out (the
+            // section "Purge" of the compartment branches amendment). A working copy that
+            // tracks the path refuses in `refuse_shown`.
             if let Some(checkin) = selected
                 .iter()
-                .find(|checkin| checkin.leaf)
-                .filter(|_| !super::compartment_branch::captured(path))
+                .find(|checkin| checkin.leaf && checkin.part.is_none())
             {
-                return Err(StorageError::state(match &checkin.part {
-                    Some(_) => {
-                        let name = part_option(&checkin.part, names);
-                        format!(
-                            "purge refuses: the tip {} of the compartment {name} still holds {path}; remove it with gos v rm --path {path} and gos v commit --compartment {name}, delete the working file, since gos v add would track it again, then purge again",
-                            checkin.commit.hash
-                        )
-                    }
-                    None => format!(
-                        "purge refuses: the tip {} of the branch {} still holds {path}; remove it with gos v rm --path {path}, commit, then purge again",
-                        checkin.commit.hash, checkin.branch
-                    ),
-                }));
+                return Err(StorageError::state(format!(
+                    "purge refuses: the tip {} of the branch {} still holds {path}; remove it with gos v rm --path {path}, commit, then purge again",
+                    checkin.commit.hash, checkin.branch
+                )));
             }
             let mut hashes: BTreeMap<i64, String> = BTreeMap::new();
             let mut empty = None;
@@ -881,14 +884,18 @@ impl WriteTransaction<'_> {
     /// Refuse a purge while a working copy shows a path that it removes.
     ///
     /// A working copy shows the path when its code is at a selected commit, when it
-    /// shows a selected check-in C of a compartment, when it tracks a removed version,
-    /// or when it has a pending add of the path in a selected part. The refusal gives the
-    /// command to run there for each one. `gos v update` takes a compartment to its tip,
-    /// except when the working copy holds it back (the held rule of the take-in). In that
-    /// case the refusal gives the reason, because an update would not move it. The advice
-    /// of `gos v update --compartment NAME` says to copy out each edit that the take-in
-    /// refuses before a revert, because the update replaces the saved state of the revert.
-    /// Each advice to update also says when the working copy has a saved undo state.
+    /// tracks a removed version, or when it has a pending add of the path in a selected
+    /// part. A working copy that only shows a selected check-in C of a compartment, and
+    /// holds no row of the path, is no reason to refuse (the section "Purge" of the
+    /// compartment branches amendment). The refusal gives the command to run there for
+    /// each one. For a working file of a compartment, `gos v update` takes in the C that
+    /// the working copy should show. `gos v rm --path PATH` with a commit leaves the path
+    /// out of the next C, and the working file stays on disk. When the working copy holds
+    /// the compartment back (the held rule of the take-in), the refusal gives the reason,
+    /// because neither command moves it.
+    /// The advice to update says to copy out each edit that the take-in refuses before a
+    /// revert, because the update replaces the saved state of the revert. Each advice to
+    /// update also says when the working copy has a saved undo state.
     /// # Arguments
     /// * `check` - The path, its selected commits and its parts.
     /// * `rids` - The RID of each version that the purge removes.
@@ -914,7 +921,7 @@ impl WriteTransaction<'_> {
         let path = check.path.as_str();
         let rows = bounded_rows(
             self,
-            "SELECT c.checkout_id,c.root,c.head,(SELECT v.compartment FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),(SELECT v.rid FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),(SELECT group_concat(s.compartment_id||':'||s.head,' ') FROM g_checkout_compartment s WHERE s.checkout_id=c.checkout_id),EXISTS(SELECT 1 FROM g_vvar u WHERE u.checkout_id=c.checkout_id AND u.name='undo_available') FROM g_checkout c ORDER BY c.checkout_id",
+            "SELECT c.checkout_id,c.root,c.head,(SELECT v.compartment FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),(SELECT v.rid FROM g_vfile v WHERE v.checkout_id=c.checkout_id AND v.pathname=?1),EXISTS(SELECT 1 FROM g_vvar u WHERE u.checkout_id=c.checkout_id AND u.name='undo_available') FROM g_checkout c ORDER BY c.checkout_id",
             vec![Value::Text(path.into())],
             ROWS,
             1 << 20,
@@ -923,8 +930,7 @@ impl WriteTransaction<'_> {
         .await?;
         let mut shown = Vec::new();
         for row in rows {
-            let [id, root, head, owner, rid, heads, saved] =
-                columns(&row, "purge checkout row invalid")?;
+            let [id, root, head, owner, rid, saved] = columns(&row, "purge checkout row invalid")?;
             let (id, root, head) = (
                 text(id, "checkout ID")?,
                 text(root, "checkout root")?,
@@ -938,19 +944,6 @@ impl WriteTransaction<'_> {
                 Value::Null => None,
                 other => Some(integer(other, "RID of a tracked row")?),
             };
-            let heads = match heads {
-                Value::Null => String::new(),
-                other => text(other, "shown check-ins")?,
-            };
-            // Each compartment whose selected C the working copy shows. A working copy shows
-            // no captured path, so the C stays fit to show after its purge.
-            let compartments: Vec<&str> = heads
-                .split(' ')
-                .filter(|_| !super::compartment_branch::captured(path))
-                .filter_map(|pair| pair.split_once(':'))
-                .filter(|(_, hash)| check.chosen.contains(*hash))
-                .map(|(compartment, _)| compartment)
-                .collect();
             // An update replaces the saved undo state, so the advice says so first.
             let saved = integer(saved, "saved undo state")? != 0;
             let update = |command: String| {
@@ -964,31 +957,26 @@ impl WriteTransaction<'_> {
             };
             let removed_row = rid.is_some_and(|rid| rids.contains(&rid));
             let pending = rid == Some(0) && check.parts.contains(&owner);
-            if !check.chosen.contains(&head) && compartments.is_empty() && !removed_row && !pending
-            {
+            let at_head = check.chosen.contains(&head);
+            if !at_head && !removed_row && !pending {
                 continue;
             }
             let fix = if !std::path::Path::new(&root).is_dir() {
                 format!("its folder {root} is gone, so run gos v close --force for it")
-            } else if let Some(compartment) = compartments.first() {
+            } else if let (true, Some(compartment)) = (removed_row, &owner) {
+                let name = part_option(&owner, names);
                 match self
                     .held_reason(&id, compartment, (principal, limits, tracking), work, parse)
                     .await?
                 {
                     Some(reason) => format!(
-                        "gos v update in {root} keeps the compartment {} at an older check-in, because {reason}; close that working copy with gos v close",
-                        part_option(&Some((*compartment).to_owned()), names)
+                        "gos v update in {root} keeps the compartment {name} at an older check-in, because {reason}; close that working copy with gos v close"
                     ),
-                    None => {
-                        // Only the compartment moves, so the code keeps its edits. A head that the
-                        // purge takes gets its own advice once the compartment moved.
-                        let name = part_option(&Some((*compartment).to_owned()), names);
-                        update(format!(
-                            "run gos v update --compartment {name} in {root}; when it refuses an edit of a working file that the tip changed too, copy each such edit out of the working copy before you revert it, because that update replaces the saved state of the revert"
-                        ))
-                    }
+                    None => update(format!(
+                        "it tracks {path} at a version that the purge removes. Run gos v update in {root} when the check-in of the compartment {name} that it takes in lacks {path}; when the update refuses an edit of a working file that it changes too, copy each such edit out of the working copy before you revert it with gos v revert --path PATH, because that update replaces the saved state of the revert. Otherwise run gos v rm --path {path} and gos v commit there, then delete the working file, since gos v add would track it again"
+                    )),
                 }
-            } else if pending && !check.chosen.contains(&head) {
+            } else if pending && !at_head {
                 format!(
                     "it has a pending add of {path}, so run gos v rm --path {path} in {root}, which keeps the working file"
                 )
@@ -1303,29 +1291,6 @@ impl LocalOwnerRepository {
             let checkins = tx
                 .purge_checkins(&self.principal, proof, &mut work, &mut parse)
                 .await?;
-            // A C on a compartment branch of a code branch holds a path that the pin C and
-            // the paired C share across branches. Slice 3 of the compartment branches
-            // amendment builds the purge of such a path. Until then the purge refuses when
-            // the selection covers the part of that C. `--branch` and `--compartment main`
-            // take the code alone and keep each C. With no option, a path of two parts
-            // refuses anyway.
-            let covers = |part: &Part| match &selection {
-                Selection::Alone => true,
-                Selection::Branch(_) => false,
-                Selection::Parts(parts) => parts.contains(part),
-            };
-            if let Some(held) = checkins.iter().find(|checkin| {
-                checkin.part.is_some()
-                    && covers(&checkin.part)
-                    && checkin.branch.len() > super::compartment_branch::PREFIX.len() + 33
-                    && checkin.commit.files.iter().any(|file| request.paths.contains(&file.path.as_str()))
-            }) {
-                let label = part_label(&held.part, &names);
-                return Err(StorageError::unsupported(format!(
-                    "purge files refuses: {label} holds a named path in the check-in {} on {}, and this build does not purge a path of a compartment that follows the branches of the code; nothing was removed",
-                    held.commit.hash, held.branch
-                )));
-            }
             let (removed, plans, checks) = tx
                 .plan_purge(request.paths, &selection, &names, &checkins, &mut work)
                 .await?;

@@ -533,7 +533,7 @@ grows stores a small delta.
 
 As a commit of notes does, a capture names the check-in of the code of the working copy. That check-in
 must be the newest of its branch. A capture writes no working file, and status, diff, update and revert
-never show a captured path as a working file. `cat` reads it. Over a Git worktree, `gos v purge files` removes it. The
+never show a captured path as a working file. `cat` reads it, and `gos v purge files` removes it. The
 [command reference](cli.md#capture-a-file-from-outside-the-working-copy) gives the rules.
 
 `gos v capture list` names each capture, and `gos v capture export` writes every file of one capture
@@ -937,16 +937,21 @@ of the version and the fixed comment `gossil purge`. A `fossil clone`, a `fossil
 all` and a `fossil configuration pull shun` copy these rows, so a public clone gets the hash, but not
 the path. The path stays only in the Gossil table `g_purged`, which no stock command sends.
 
-In a working copy with no Git, this build cannot purge a working file of a compartment. The purge exits
-with status 69 and removes nothing. With `--branch NAME` or `--compartment main`, it purges only the
-versions of the code and keeps each check-in of the compartment.
+Purge a working file of a compartment, such as the notes of `agent`, the same way. The purge takes
+it from each check-in of the compartment, on every branch of the compartment, and all of them are
+private. A working copy that tracks the path, or has a pending add of it, blocks the purge. First
+remove the path there with `gos v rm --path PATH` and a commit, or move that working copy to a version
+whose notes lack the path. Then delete the working file, because a pattern of the compartment still
+matches it.
 
-Over a Git worktree, purge such a working file the same way. The purge takes it from the check-ins of
-the compartment, which are all private. First commit its removal with `gos v rm --path PATH` and
-`gos v commit --compartment NAME`. Then delete the working file, because a pattern of the compartment
-still matches it. When private commits of the code and of a compartment both name a path, the purge
-refuses and names both parts. Then give `--compartment NAME` for each part to purge, with `main` for
-the code.
+After the purge, a move to old code still works. The working copy shows the notes of that code without
+the purged working file, and `gos v status` prints `PATH: purged on DATE` under the compartment. The
+next commit of the notes leaves the path out.
+
+When private commits of the code and of a compartment both name a path, the purge refuses and names
+both parts. Then give `--compartment NAME` for each part to purge, with `main` for the code. With
+`--branch NAME` or `--compartment main`, the purge takes only the versions of the code and keeps each
+check-in of the compartment.
 
 The [command reference](cli.md#remove-a-path-from-the-private-commits) gives the refusals and
 the rest of the rules.

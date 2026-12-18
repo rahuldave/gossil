@@ -1094,10 +1094,12 @@ version, the time of the purge and the path. A backup made before the purge stil
 change the token in any case. The [command reference](cli.md#remove-a-path-from-the-private-commits)
 gives the refusals and the limits of a purge.
 
-This build cannot purge a working file of a compartment in a working copy with no Git. There each
-check-in of a compartment follows a branch of the code, and `gos v purge files` of such a path exits
-with status 69 and removes nothing. So keep a secret out of the folders that a compartment claims,
-such as `.agents/`.
+Purge a secret in the notes of an agent, such as `.agents/plan.md`, the same way.
+`gos v purge files .agents/plan.md --yes` takes the path from each check-in of the compartment, on
+every branch of it. First remove the working file from each working copy that tracks it. Run
+`gos v rm --path .agents/plan.md` there, commit, and delete the working file. After the purge,
+`gos v update` to old code still works. The working copy shows the old notes without the plan, and `gos v status` prints
+`.agents/plan.md: purged on DATE`.
 
 ## Keep the code in Git
 
@@ -2007,7 +2009,7 @@ The features below are planned, and this build does not have them. Look for them
 - **More forms of purge.** `gos v purge files` removes a path only from private check-ins. Gossil
   cannot yet purge a path of `trunk` or of another shared branch, before or after a push. It cannot
   yet remove every commit of a branch, as `fossil purge checkins` does, or carry a purge to your
-  other computers. In a working copy with no Git, it cannot yet purge a working file of a compartment.
+  other computers.
 - **The other issue commands.** Gossil runs `init`, `task create`, `task list` and `task show`. It
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
