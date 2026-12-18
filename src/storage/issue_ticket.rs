@@ -1981,6 +1981,65 @@ impl WriteTransaction<'_> {
         settle_difference(self.failure.is_some(), result, message)
     }
 
+    /// Bind a registered checkout with no project to the one live project, as `issue init`
+    /// in a second checkout and `gos v fork` do.
+    ///
+    /// It writes no ticket, only the `g_project_binding` row with the root of the checkout
+    /// and the `g_checkout_project` row, and then admits the binding. A checkout that is
+    /// bound keeps its project. With no live project, or more than one, it writes nothing.
+    /// # Arguments
+    /// * `checkout_id` - The ID of the registered checkout.
+    /// * `budget` - The operation's content ledger.
+    /// # Returns
+    /// The Gest ID of the project of the checkout, or `None` when it has none.
+    /// # Errors
+    /// Refuses a binding that admission refuses, exhausted ceilings and SQL failures.
+    pub(super) async fn bind_one_live_project(
+        &mut self,
+        checkout_id: &str,
+        budget: &mut Budget,
+    ) -> Result<Option<String>, StorageError> {
+        let bound = bounded_rows(
+            self,
+            "SELECT project_id FROM g_checkout_project WHERE checkout_id=?1",
+            vec![Value::Text(checkout_id.into())],
+            1,
+            128,
+            budget,
+        )
+        .await?;
+        if let Some(project) = bound.first().and_then(|row| row[0].as_text()) {
+            return Ok(Some(project.clone()));
+        }
+        let live = bounded_rows(
+            self,
+            "SELECT id FROM g_gest_projects WHERE scope_key='combined' AND archived_at IS NULL AND typeof(id)='text' ORDER BY id LIMIT 2",
+            vec![],
+            2,
+            128,
+            budget,
+        )
+        .await?;
+        // The query selects text IDs only.
+        let [row] = live.as_slice() else {
+            return Ok(None);
+        };
+        let project = row[0].as_text().cloned().unwrap_or_default();
+        let checkout = || Value::Text(checkout_id.into());
+        self.execute_bound(
+            "INSERT INTO g_project_binding(checkout_id,project_id,root) SELECT checkout_id,?2,root FROM g_checkout WHERE checkout_id=?1",
+            vec![checkout(), Value::Text(project.clone())],
+        )
+        .await?;
+        self.execute_bound(
+            "INSERT INTO g_checkout_project(checkout_id,project_id) SELECT checkout_id,?2 FROM g_checkout WHERE checkout_id=?1",
+            vec![checkout(), Value::Text(project.clone())],
+        )
+        .await?;
+        self.admit_project_binding(budget).await?;
+        Ok(Some(project))
+    }
+
     /// Admit the binding of a project to the registered checkout, as `issue init` writes it.
     ///
     /// The `g_project_binding` and `g_checkout_project` tables are both empty, or each
@@ -2432,45 +2491,7 @@ impl LocalOwnerRepository {
             tx.check_recording_state(&self.principal, limits.admission, &mut budget)
                 .await?;
             tx.require_recording_empty_tables().await?;
-            let bound = bounded_rows(
-                &mut tx,
-                "SELECT project_id FROM g_checkout_project WHERE checkout_id=?1",
-                vec![Value::Text(checkout_id.into())],
-                1,
-                128,
-                &mut budget,
-            )
-            .await?;
-            if let Some(project) = bound.first().and_then(|row| row[0].as_text()) {
-                return Ok(Some(project.clone()));
-            }
-            let live = bounded_rows(
-                &mut tx,
-                "SELECT id FROM g_gest_projects WHERE scope_key='combined' AND archived_at IS NULL AND typeof(id)='text' ORDER BY id LIMIT 2",
-                vec![],
-                2,
-                128,
-                &mut budget,
-            )
-            .await?;
-            // The query selects text IDs only.
-            let [row] = live.as_slice() else {
-                return Ok(None);
-            };
-            let project = row[0].as_text().cloned().unwrap_or_default();
-            let checkout = || Value::Text(checkout_id.into());
-            tx.execute_bound(
-                "INSERT INTO g_project_binding(checkout_id,project_id,root) SELECT checkout_id,?2,root FROM g_checkout WHERE checkout_id=?1",
-                vec![checkout(), Value::Text(project.clone())],
-            )
-            .await?;
-            tx.execute_bound(
-                "INSERT INTO g_checkout_project(checkout_id,project_id) SELECT checkout_id,?2 FROM g_checkout WHERE checkout_id=?1",
-                vec![checkout(), Value::Text(project.clone())],
-            )
-            .await?;
-            tx.admit_project_binding(&mut budget).await?;
-            Ok(Some(project))
+            tx.bind_one_live_project(checkout_id, &mut budget).await
         }
         .await;
         let result = tx.record(result);

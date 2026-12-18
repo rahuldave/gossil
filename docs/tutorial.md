@@ -882,12 +882,14 @@ so the folder goes. The questions have answers already, so `gos v rm` drops thei
 Say you want an agent to try two ideas side by side, from the version that you have now, each with
 its own notes. `gos v fork` starts a new private branch at a version, the head of the working copy by
 default. It opens a new working copy of that branch in a new folder, with the notes of the version.
-The working copy where you run it does not change:
+The new working copy shares the Gest project, so `gos i task list` works there at once. The working
+copy where you run it does not change:
 
 ```text
 $ gos v fork --root ~/demo/roses --branch roses --date-override 2026-12-01T09:14:46
 New branch: 9c4e2a7b1d3f5e6a8b0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e1f3a5b7c9d0e2f4a
 Opened checkout roses at ~/demo/roses (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 9c4e2a7b1d3f5e6a8b0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e1f3a5b7c9d0e2f4a)
+The new working copy shares the Gest project lzwvnynt.
 ADD .agents/session.log
 ADD README.md
 ADD agent-notes/plan.md
@@ -901,6 +903,7 @@ User: me (from USER)
 $ gos v fork --root ~/demo/herbs --branch herbs --date-override 2026-12-01T09:14:47
 New branch: 4d6f8a0b2c4e6a8d0f2b4d6e8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b2d4a6c
 Opened checkout herbs at ~/demo/herbs (repository caeb2e5696fe8fdf5fda9f369102245231429e9f, head 4d6f8a0b2c4e6a8d0f2b4d6e8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0b2d4a6c)
+The new working copy shares the Gest project lzwvnynt.
 ADD .agents/session.log
 ADD README.md
 ADD agent-notes/plan.md

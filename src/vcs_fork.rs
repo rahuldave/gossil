@@ -392,6 +392,9 @@ async fn fork(options: Options, here: PathBuf) -> Result<Forked, Error> {
         opened.repository_id,
         opened.head
     ));
+    if let Some(project) = &outcome.project {
+        text.push_str(&shares(project));
+    }
     text.push_str(&crate::vcs_update::update_text(&update, false));
     for note in &outcome.notes {
         text.push_str(&format!("NOTE: {note}\n"));
@@ -400,6 +403,16 @@ async fn fork(options: Options, here: PathBuf) -> Result<Forked, Error> {
         text,
         user: crate::vcs_user::note(&user, source.as_ref()),
     })
+}
+
+/// Give the line that says that the new working copy shares the Gest project.
+/// # Arguments
+/// * `project` - The Gest ID of the project.
+/// # Returns
+/// The line, with the short ID that `gos i init` prints.
+fn shares(project: &str) -> String {
+    let short = project.get(..8).unwrap_or(project);
+    format!("The new working copy shares the Gest project {short}.\n")
 }
 
 /// Check DIR against the working copies and the locators, and prepare the locator of the
@@ -476,7 +489,7 @@ fn kept_or_removed<T, E: Into<Error>>(marker: &Path, prepared: Result<T, E>) -> 
 /// # Returns
 /// The update.
 /// # Errors
-/// Gives the refusal of the update, after a note that names `gos v update NAME`.
+/// Gives the refusal of the update, then a note that names `gos v update NAME`.
 async fn first_update(
     owner: &mut LocalOwnerRepository,
     view: &crate::storage::CheckoutView,
@@ -503,8 +516,63 @@ async fn first_update(
     noted(outcome, branch, &view.checkout_id, &view.registered_root)
 }
 
-/// Give the outcome of the update of a fork, and on a failure first print the note that
-/// names `gos v update NAME`, because the branch and the working copy stay.
+/// A `Stopped` holds the refusal of the update of a fork, after the transaction of the fork
+/// committed the branch and the working copy.
+///
+/// Its text is the refusal of the update, then the note that names `gos v update NAME`.
+/// Its source is the refusal of the update, so the exit status is that of the update.
+#[derive(Debug)]
+struct Stopped {
+    /// The text that the command prints.
+    text: String,
+    /// The refusal of the update.
+    source: Error,
+}
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Stopped {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+/// Change the closing words of a refusal of the update that say that nothing was changed
+/// into words about the update alone, because the branch and the working copy stay.
+/// # Arguments
+/// * `text` - The refusal of the update.
+/// # Returns
+/// The refusal, with those words changed when it ends with them.
+fn qualified(text: &str) -> String {
+    let text = text.trim_end();
+    for (old, new) in [
+        (
+            "Nothing was changed.",
+            "The update changed nothing in that folder.",
+        ),
+        (
+            "Nothing was changed",
+            "The update changed nothing in that folder",
+        ),
+        (
+            "nothing was changed",
+            "the update changed nothing in that folder",
+        ),
+    ] {
+        if let Some(head) = text.strip_suffix(old) {
+            return format!("{head}{new}");
+        }
+    }
+    text.to_owned()
+}
+
+/// Give the outcome of the update of a fork. A failure gives the refusal of the update and
+/// then the note that names `gos v update NAME`, because the branch and the working copy
+/// stay.
 /// # Arguments
 /// * `outcome` - The outcome of the update.
 /// * `branch` - NAME.
@@ -513,23 +581,22 @@ async fn first_update(
 /// # Returns
 /// The outcome of the update.
 /// # Errors
-/// Gives the failure of the update, after the note.
+/// Gives a [`Stopped`] whose source is the failure of the update.
 fn noted<T, E: Into<Error>>(
     outcome: Result<T, E>,
     branch: &str,
     id: &str,
     root: &Path,
 ) -> Result<T, Error> {
-    match outcome {
-        Ok(outcome) => Ok(outcome),
-        Err(error) => {
-            eprintln!(
-                "gossil: the fork made the branch {branch} and opened checkout {id} at {}, at the shared root, and its update failed; fix the cause and run gos v update {branch} in that folder",
-                root.display()
-            );
-            Err(error.into())
-        }
-    }
+    outcome.map_err(|error| {
+        let source: Error = error.into();
+        let text = format!(
+            "{}\ngossil: the fork made the branch {branch} and opened checkout {id} at {}, at the shared root, and its update failed; fix the cause and run gos v update {branch} in that folder",
+            qualified(&source.to_string()),
+            root.display()
+        );
+        Box::new(Stopped { text, source }) as Error
+    })
 }
 
 /// Run `fork`.
@@ -682,54 +749,67 @@ mod tests {
         assert!(!marker.exists());
     }
 
-    /// Print the note of a failed update when the test below runs this test alone in a
-    /// child process, and do nothing otherwise.
+    /// A failed update gives its refusal, with the words that nothing was changed turned
+    /// into words about the update alone, and then the note that names `gos v update NAME`, as "When a fork
+    /// stops" of `docs/cli.md` says. Its source keeps the exit status of the update. A
+    /// passed update gives its outcome.
     #[test]
-    fn print_the_note_of_a_failed_update() {
-        if std::env::var_os("GOSSIL_FORK_NOTE_CHILD").is_some() {
-            let _ = noted::<(), _>(
-                Err(std::io::Error::other("in the way")),
-                "roses",
-                "roses-id",
-                Path::new("/demo/roses"),
-            );
-        }
-    }
-
-    /// The note of a failed update names the branch, the working copy, its folder and the
-    /// command `gos v update NAME` that finishes the fork, as "When a fork stops" of
-    /// `docs/cli.md` says. A child process of this test binary prints it on its standard
-    /// error.
-    #[test]
-    fn the_note_of_a_failed_update_names_the_update_that_finishes_it() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "vcs_fork::tests::print_the_note_of_a_failed_update",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env("GOSSIL_FORK_NOTE_CHILD", "1")
-            .output()
-            .unwrap();
-        assert!(child.status.success());
-        let stderr = String::from_utf8(child.stderr).unwrap();
+    fn a_failed_update_names_the_update_that_finishes_it() {
+        let root = Path::new("/demo/roses");
+        assert_eq!(noted::<_, Error>(Ok(3), "b", "b", root).unwrap(), 3);
+        let error = noted::<(), _>(
+            Err(crate::storage::StorageError::unusable(
+                "untracked entries are in the way of the version:\nx\nMove each one aside, then run the command again. Nothing was changed.",
+            )),
+            "roses",
+            "roses-id",
+            root,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "untracked entries are in the way of the version:\nx\nMove each one aside, then run the command again. The update changed nothing in that folder.\ngossil: the fork made the branch roses and opened checkout roses-id at /demo/roses, at the shared root, and its update failed; fix the cause and run gos v update roses in that folder"
+        );
+        assert!(crate::storage::unusable(&*error));
+        let plain = noted::<(), _>(Err(std::io::Error::other("in the way")), "b", "b", root);
         assert!(
-            stderr.contains(
-                "gossil: the fork made the branch roses and opened checkout roses-id at /demo/roses, at the shared root, and its update failed; fix the cause and run gos v update roses in that folder"
-            ),
-            "{stderr}"
+            plain
+                .unwrap_err()
+                .to_string()
+                .starts_with("in the way\ngossil: the fork made the branch b")
         );
     }
 
-    /// A failed update gives its own error, after the note. A passed one gives its
-    /// outcome.
+    /// Each form of the words that nothing was changed becomes words about the update
+    /// alone, and other words stay.
     #[test]
-    fn a_failed_update_keeps_its_error() {
-        let root = Path::new("/r");
-        assert_eq!(noted::<_, Error>(Ok(3), "b", "b", root).unwrap(), 3);
-        let error = noted::<(), _>(Err(std::io::Error::other("in the way")), "b", "b", root);
-        assert_eq!(error.unwrap_err().to_string(), "in the way");
+    fn the_words_that_nothing_was_changed_are_said_of_the_update() {
+        assert_eq!(
+            qualified("a. Nothing was changed."),
+            "a. The update changed nothing in that folder."
+        );
+        assert_eq!(
+            qualified("a. Nothing was changed\n"),
+            "a. The update changed nothing in that folder"
+        );
+        assert_eq!(
+            qualified("a; nothing was changed"),
+            "a; the update changed nothing in that folder"
+        );
+        assert_eq!(qualified("disk full"), "disk full");
+    }
+
+    /// The line of the project names the short ID that `gos i init` prints.
+    #[test]
+    fn the_line_of_the_project_names_its_short_id() {
+        assert_eq!(
+            shares("abcdefghijkl"),
+            "The new working copy shares the Gest project abcdefgh.\n"
+        );
+        assert_eq!(
+            shares("abc"),
+            "The new working copy shares the Gest project abc.\n"
+        );
     }
 
     /// A missing DIR is created only when its parent exists, and the removal takes only

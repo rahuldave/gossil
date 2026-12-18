@@ -483,10 +483,10 @@ pub(super) fn select<'a>(
                 });
         }
         Name::Symbol { name, scope } => return Ok(Selected::Symbol { name, scope }),
-        // `update`, `checkout`, `cat` and `diff` resolve a point before they select.
+        // `update`, `checkout`, `cat`, `diff` and `fork` resolve a point before they select.
         Name::Point(_) => {
             return Err(StorageError::state(format!(
-                "{name:?} names a point, which only update, checkout, cat and diff take as a version"
+                "{name:?} names a point, which only update, checkout, cat, diff and fork take as a version"
             )));
         }
         Name::Dated(name) => {
@@ -2837,7 +2837,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("names a point, which only update"),
+                .contains("names a point, which only update, checkout, cat, diff and fork take"),
             "{error}"
         );
         let member = |id: &str, name: &str| crate::storage::repository::change_at::PointCheckin {

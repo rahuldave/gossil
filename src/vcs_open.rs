@@ -367,9 +367,11 @@ pub(crate) fn retry_unprinted(printed: bool, error: &(dyn std::error::Error + 's
 /// report a path whose row it dropped as not tracked.
 ///
 /// Every command that opens an existing repository runs inside this
-/// function, except `vcs open`. A first registration of `vcs open` that waits past the
-/// timeout has already made the `.gossil` directory, so a second attempt would fail on
-/// the incomplete marker. `vcs init` makes a new file, which no other process holds.
+/// function, except `vcs open` and `vcs fork`. A first registration of `vcs open` that
+/// waits past the timeout has already made the `.gossil` directory, so a second attempt
+/// would fail on the incomplete marker. `vcs fork` makes that directory too, and removes
+/// it when its transaction refuses, so the fork runs once, as `vcs open` does. `vcs init` makes
+/// a new SQLite file, which no other process holds.
 /// # Arguments
 /// * `attempt` - Opens the repository and runs the command, each time it is called.
 /// * `retryable` - Says whether a failure lets the command run once more: a lock
