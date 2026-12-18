@@ -2012,15 +2012,13 @@ impl WriteTransaction<'_> {
         target: &RecordedCommit,
         tracking: Option<TrackingLimits>,
     ) -> Result<(), StorageError> {
-        if let Some(file) = target.files.iter().find(|file| file.rid == 0) {
-            let at = self
-                .purged_on(&file.hash)
-                .await?
-                .map_or_else(String::new, |(_, at)| format!(" on {at}"));
-            return Err(StorageError::state(format!(
-                "{command} refuses: the version {} holds {}, which gos v purge removed{at}, so no working copy can show it; choose another version",
-                target.hash, file.path
-            )));
+        for file in &target.files {
+            if let Some(at) = self.purge_time(file).await? {
+                return Err(StorageError::state(format!(
+                    "{command} refuses: the version {} holds {}, which gos v purge removed on {at}, so no working copy can show it; choose another version",
+                    target.hash, file.path
+                )));
+            }
         }
         match tracking {
             Some(tracking) => check_target_paths(target, tracking, FOLDS_CASE),

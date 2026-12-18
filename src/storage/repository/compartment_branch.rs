@@ -623,8 +623,9 @@ impl WriteTransaction<'_> {
     /// * `work` - The operation ledger.
     /// * `parse` - The parser ledger.
     /// # Returns
-    /// Each path once, in byte order, with the full hash of the newest C that holds it, or
-    /// none before the first C of the compartment.
+    /// Each path once, in byte order, with the full hash of the newest C that holds it and
+    /// the time of the purge when `gos v purge` removed its bytes there, or none before
+    /// the first C of the compartment.
     /// # Errors
     /// Gives the refusals of the reads.
     pub(super) async fn branch_paths(
@@ -634,7 +635,7 @@ impl WriteTransaction<'_> {
         limits: AdmissionLimits,
         work: &mut Budget,
         parse: &mut ParseWork,
-    ) -> Result<std::collections::BTreeMap<String, String>, StorageError> {
+    ) -> Result<std::collections::BTreeMap<String, (String, Option<String>)>, StorageError> {
         let rows = bounded_rows(
             self,
             "SELECT b.uuid FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE x.tagid=8 AND x.tagtype>0 AND (x.value=?1 OR substr(x.value,1,length(?1)+1)=?1||'/') ORDER BY b.rid",
@@ -651,14 +652,16 @@ impl WriteTransaction<'_> {
                 .recorded_version(principal, &hash, limits, work, parse)
                 .await?;
             // A captured path is no working file, and no pattern claims it. A purged
-            // working file still counts, because the C still names it. The rows come in
-            // RID order, so a later C takes the place of an earlier one.
+            // working file still counts, by the rule of `purge_time` of `purge.rs`,
+            // because the C still names it. The rows come in RID order, so a later C
+            // takes the place of an earlier one.
             for file in commit
                 .files
                 .into_iter()
                 .filter(|file| !captured(&file.path))
             {
-                paths.insert(file.path, hash.clone());
+                let purged = self.purge_time(&file).await?;
+                paths.insert(file.path, (hash.clone(), purged));
             }
         }
         Ok(paths)

@@ -332,7 +332,8 @@ impl WriteTransaction<'_> {
     /// * `ledgers` - The operation and parser ledgers.
     /// # Returns
     /// The words of each reason: the SQLite file no longer holds the check-in, or `gos v
-    /// purge` removed a working file of it. None when the whole check-in is available.
+    /// purge` removed a working file of it, by the rule of `purge_time` of `purge.rs`, with
+    /// the date of the purge. None when the whole check-in is available.
     /// # Errors
     /// Refuses a check-in that does not parse, exhausted ceilings and SQL failures.
     pub(super) async fn unavailable_in(
@@ -352,12 +353,10 @@ impl WriteTransaction<'_> {
             .recorded_version(principal, hash, limits, work, parse)
             .await?;
         let mut words = Vec::new();
-        for file in commit.files.iter().filter(|file| file.rid == 0) {
-            let at = self
-                .purged_on(&file.hash)
-                .await?
-                .map_or_else(String::new, |(_, at)| format!(", purged on {at}"));
-            words.push(format!("unavailable: {}{at}", file.path));
+        for file in &commit.files {
+            if let Some(at) = self.purge_time(file).await? {
+                words.push(format!("unavailable: {}, purged on {at}", file.path));
+            }
         }
         Ok(words)
     }

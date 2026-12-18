@@ -1639,3 +1639,262 @@ fn stock_fossil_reads_a_purge_of_notes_on_compartment_branches() {
     }
     f.verify();
 }
+
+/// Require that a command exits with a status, and give its standard error.
+fn failed(output: Output, status: i32) -> String {
+    assert_eq!(
+        output.status.code(),
+        Some(status),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// The rule of a purged working file in `status`: the line `PATH: purged on DATE` names a
+/// purged working file of the shown C, also with `--compartment` and from a subfolder,
+/// where it names the path from there. A pending add of new bytes at the path then
+/// speaks for the path alone, so the purged line goes.
+#[test]
+fn status_names_a_purged_working_file_only_while_no_row_tracks_the_path() {
+    let (f, [a1, ..], _) = notes_on_two_branches();
+    ok(f.purge(&[]));
+    ok(f.one(&["update", &a1]));
+    let status = ok(f.one(&["status", "--compartment", "agent"]));
+    assert!(
+        status.contains(&format!("\n{NOTES}: purged on 20")),
+        "{status}"
+    );
+    let below = ok(f.run(&f.one.join(".claude"), &["v", "status"]));
+    assert!(
+        below.contains("\nnotes.md: purged on 20") && !below.contains(NOTES),
+        "{below}"
+    );
+    write(&f.one, NOTES, b"new notes\n");
+    ok(f.one(&["add", "--path", NOTES]));
+    let status = ok(f.one(&["status"]));
+    assert!(
+        status.contains(&format!("A\t\"{NOTES}\"")) && !status.contains("purged on"),
+        "{status}"
+    );
+    f.verify();
+}
+
+/// Over a Git worktree the code may track a path whose working file a purge removed from
+/// the C that the working copy shows of a compartment. `status` then gives the line of
+/// the code alone, and no purged line for the same path. `status --compartment k`, which
+/// prints no row of the code, names the purge.
+#[test]
+fn status_leaves_out_a_purged_working_file_that_the_code_tracks() {
+    let f = Fixture::alone();
+    write(&f.one, "notes.md", b"code notes\n");
+    ok(f.one(&["add", "--path", "notes.md"]));
+    let w1 = code_of(&ok(f.one(&["commit", "--branch", "w", "-m", "w1"])));
+    ok(f.one(&["rm", "--path", "notes.md"]));
+    std::fs::remove_file(f.one.join("notes.md")).unwrap();
+    ok(f.one(&["commit", "-m", "w2"]));
+    git_worktree(&f.one);
+    ok(f.one(&["compartment", "new", "k", "--path", "notes.md"]));
+    write(&f.one, "notes.md", &f.notes(1));
+    ok(f.one(&["add", "--path", "notes.md"]));
+    let k1 = c_of(&ok(f.one(&["commit", "-m", "k1"])));
+    ok(f.one(&["rm", "--path", "notes.md"]));
+    std::fs::remove_file(f.one.join("notes.md")).unwrap();
+    ok(f.one(&["commit", "-m", "k2"]));
+    ok(f.one(&["purge", "files", "notes.md", "--compartment", "k", "--yes"]));
+    ok(f.one(&["update", &w1]));
+    ok(f.one(&["update", "--compartment", "k", &k1]));
+    assert_eq!(
+        std::fs::read(f.one.join("notes.md")).unwrap(),
+        b"code notes\n"
+    );
+    let status = ok(f.one(&["status"]));
+    assert!(
+        status.contains("Compartment k at check-in") && !status.contains("purged on"),
+        "{status}"
+    );
+    // With `--compartment k` status prints no row of the code, so the purged line names
+    // the path.
+    let alone = ok(f.one(&["status", "--compartment", "k"]));
+    assert!(alone.contains("\nnotes.md: purged on 20"), "{alone}");
+    f.verify();
+}
+
+/// The reads of a shown C with a purged working file follow one rule: a read of its bytes
+/// names the purge. `cat` with no `-r` names it, plain `diff` says nothing of the path,
+/// which the working copy does not track, and `diff --from A1 --to A2` names it. `revert
+/// -r A1 --path PATH` of a path that the working copy tracks with new bytes names the
+/// purge, as `cat` does, and changes nothing. `checkout` to the old code, `undo` and
+/// `redo` go on, and write no notes.
+#[test]
+fn the_reads_and_revert_name_a_purged_working_file() {
+    let (f, [a1, a2, _], _) = notes_on_two_branches();
+    ok(f.purge(&[]));
+    ok(f.one(&["checkout", &a1]));
+    assert!(!f.one.join(NOTES).exists());
+    let cat = refused(f.one(&["cat", "--path", NOTES]));
+    assert!(cat.starts_with(&format!("{NOTES}: purged on 20")), "{cat}");
+    let diff = ok(f.one(&["diff"]));
+    assert!(!diff.contains(NOTES), "{diff}");
+    let both = refused(f.one(&["diff", "--from", &a1, "--to", &a2]));
+    assert!(both.contains(&format!("{NOTES}: purged on 20")), "{both}");
+    ok(f.one(&["update", &a2]));
+    write(&f.one, NOTES, b"new notes\n");
+    ok(f.one(&["add", "--path", NOTES]));
+    ok(f.one(&["commit", "-m", "notes at A2"]));
+    let revert = refused(f.one(&["revert", "-r", &a1, "--path", NOTES]));
+    assert!(
+        revert.starts_with(&format!("{NOTES}: purged on 20"))
+            && revert.contains("nothing was changed"),
+        "{revert}"
+    );
+    assert_eq!(std::fs::read(f.one.join(NOTES)).unwrap(), b"new notes\n");
+    ok(f.one(&["update", &a1]));
+    assert!(!f.one.join(NOTES).exists());
+    ok(f.one(&["undo"]));
+    assert_eq!(std::fs::read(f.one.join(NOTES)).unwrap(), b"new notes\n");
+    ok(f.one(&["redo"]));
+    assert!(!f.one.join(NOTES).exists());
+    f.verify();
+}
+
+/// Point p of `compartment edit` still counts a purged working file of a C as a path that
+/// the C holds, and gives the true reason: the C still names the path after the purge.
+/// It does not say that an update could write the path again.
+#[test]
+fn an_edit_keeps_a_purged_path_with_a_true_reason() {
+    let (f, ..) = notes_on_two_branches();
+    ok(f.purge(&[]));
+    let tickets = rows(&f.repo, "SELECT count(*) FROM ticketchng");
+    let edit = failed(
+        f.one(&[
+            "compartment",
+            "edit",
+            "agent",
+            "--remove-path",
+            ".claude/*",
+            "--add-path",
+            ".claude/keep.md",
+        ]),
+        78,
+    );
+    assert!(
+        edit.contains(&format!("no pattern of the new list claims \"{NOTES}\""))
+            && edit.contains("also after gos v purge removed its bytes there on 20")
+            && !edit.contains("could write it again"),
+        "{edit}"
+    );
+    assert_eq!(rows(&f.repo, "SELECT count(*) FROM ticketchng"), tickets);
+    f.verify();
+}
+
+/// `change link` admits a C with a purged working file as a member of a point, as a
+/// commit point and a bind name the C that a working copy shows. It still refuses a
+/// version of the code whose working file a purge removed, which no working copy can
+/// show.
+#[test]
+fn a_point_may_name_a_c_with_a_purged_working_file_and_no_such_code() {
+    let (f, [a1, ..], [n1, ..]) = notes_on_two_branches();
+    ok(f.purge(&[]));
+    let made = ok(f.one(&["change", "new", "-m", "x"]));
+    let key = made
+        .split(|c: char| !c.is_ascii_lowercase())
+        .find(|word| word.len() == 32)
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_owned();
+    let linked = ok(f.one(&["change", "link", &key, "--checkin", &n1[..12]]));
+    assert!(linked.contains(&format!("checkin agent {n1}")), "{linked}");
+    let shown = ok(f.one(&["change", "show", &key]));
+    assert!(shown.contains(&format!("checkin agent {n1}")), "{shown}");
+    ok(f.one(&["update", &a1]));
+    f.verify();
+    let (f, _) = code_and_notes_share_a_path();
+    let private = rows(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.comment='priv'",
+    )[0][0]
+        .clone();
+    ok(f.one(&["purge", "files", "n/p.md", "--branch", "B", "--yes"]));
+    let made = ok(f.one(&["change", "new", "-m", "y"]));
+    let key = made
+        .split(|c: char| !c.is_ascii_lowercase())
+        .find(|word| word.len() == 32)
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_owned();
+    let refusal = failed(
+        f.one(&["change", "link", &key, "--checkin", &private[..12]]),
+        74,
+    );
+    assert!(
+        refusal.contains(&format!(
+            "the check-in {private} cannot be a member of a point, because a point names only a check-in that a working copy can show: unavailable: n/p.md, purged on 20"
+        )),
+        "{refusal}"
+    );
+    f.verify();
+}
+
+/// `revert -r V` writes no byte of a working file of the code that a purge removed from
+/// V. With `--path` it names the purge and changes nothing; a revert of the whole working
+/// copy keeps the working file as it is and reverts the rest. `verify` passes, and later
+/// writes go on.
+#[test]
+fn revert_writes_no_purged_byte_of_the_code() {
+    let f = Fixture::alone();
+    write(&f.one, "p.md", b"base\n");
+    write(&f.one, "a.txt", b"a\n");
+    ok(f.one(&["add", "--path", "p.md", "--path", "a.txt"]));
+    ok(f.one(&["commit", "--branch", "W", "-m", "W1"]));
+    write(&f.one, "p.md", &f.notes(1));
+    write(&f.one, "a.txt", b"b\n");
+    let b1 = code_of(&ok(f.one(&["commit", "--branch", "B", "-m", "B1"])));
+    ok(f.one(&["rm", "--path", "p.md"]));
+    ok(f.one(&["commit", "-m", "B2"]));
+    ok(f.one(&["purge", "files", "p.md", "--branch", "B", "--yes"]));
+    std::fs::remove_file(f.one.join("p.md")).unwrap();
+    ok(f.one(&["update", "W"]));
+    let revert = refused(f.one(&["revert", "-r", &b1, "--path", "p.md"]));
+    assert!(
+        revert.starts_with("p.md: purged on 20") && revert.contains("nothing was changed"),
+        "{revert}"
+    );
+    assert_eq!(std::fs::read(f.one.join("p.md")).unwrap(), b"base\n");
+    let whole = ok(f.one(&["revert", "-r", &b1]));
+    assert!(whole.contains("KEPT"), "{whole}");
+    assert_eq!(std::fs::read(f.one.join("p.md")).unwrap(), b"base\n");
+    assert_eq!(std::fs::read(f.one.join("a.txt")).unwrap(), b"b\n");
+    assert_eq!(found(&f.repo, std::slice::from_ref(&f.marker)), 0);
+    f.verify();
+    ok(f.one(&["undo"]));
+    assert_eq!(std::fs::read(f.one.join("a.txt")).unwrap(), b"a\n");
+    f.verify();
+}
+
+/// Over a Git worktree `revert -r V --path PATH` of a working file of the code that a
+/// purge removed from V names the purge and changes nothing, and `verify` passes.
+#[test]
+fn revert_over_git_writes_no_purged_byte_of_the_code() {
+    let f = Fixture::alone();
+    write(&f.one, "p.md", b"base\n");
+    write(&f.one, "a.txt", b"a\n");
+    ok(f.one(&["add", "--path", "p.md", "--path", "a.txt"]));
+    ok(f.one(&["commit", "--branch", "W", "-m", "W1"]));
+    write(&f.one, "p.md", &f.notes(1));
+    let b1 = code_of(&ok(f.one(&["commit", "--branch", "B", "-m", "B1"])));
+    ok(f.one(&["rm", "--path", "p.md"]));
+    ok(f.one(&["commit", "-m", "B2"]));
+    ok(f.one(&["purge", "files", "p.md", "--branch", "B", "--yes"]));
+    std::fs::remove_file(f.one.join("p.md")).unwrap();
+    ok(f.one(&["update", "W"]));
+    git_worktree(&f.one);
+    let revert = refused(f.one(&["revert", "-r", &b1, "--path", "p.md"]));
+    assert!(
+        revert.starts_with("p.md: purged on 20") && revert.contains("nothing was changed"),
+        "{revert}"
+    );
+    assert_eq!(std::fs::read(f.one.join("p.md")).unwrap(), b"base\n");
+    let status = ok(f.one(&["status"]));
+    assert!(!status.contains("interrupted"), "{status}");
+    f.verify();
+}

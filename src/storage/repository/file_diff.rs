@@ -403,12 +403,9 @@ async fn read_file(
     match file {
         Some(file) => {
             // A version that `gos v purge` removed names its own path.
-            if file.rid == 0
-                && let Some((_, at)) = tx.purged_on(&file.hash).await?
-            {
-                return Err(StorageError::state(format!(
-                    "{}: purged on {at}",
-                    file.path
+            if let Some(at) = tx.purge_time(file).await? {
+                return Err(StorageError::state(super::purge::purged_line(
+                    &file.path, &at,
                 )));
             }
             tx.read_recording_content_budget(principal, &file.hash, work)

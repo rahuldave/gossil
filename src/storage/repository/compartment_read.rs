@@ -954,7 +954,8 @@ pub struct CompartmentStatus {
     pub changes: Vec<TrackedChange>,
     /// Each working file whose bytes `gos v purge` removed from the C that the working
     /// copy shows, with the time of the purge, in path order. The working copy holds no row and no
-    /// working file of it.
+    /// working file of it. Status leaves out a path that it also prints a row of, as code
+    /// or as a pending add.
     pub purged: Vec<(String, String)>,
 }
 
@@ -1043,6 +1044,12 @@ impl LocalOwnerRepository {
                 return Err(super::tracking::capture::cannot_open(&full));
             }
             let code_paths = tx.code_paths(checkout, tracking, &mut work).await?;
+            // The paths whose rows status prints: a row of the code only when the scope
+            // covers the code.
+            let mut tracked = tx.owned_paths(checkout, tracking, &mut work).await?;
+            if scope.covers(None) {
+                tracked.extend(code_paths.iter().cloned());
+            }
             let rows: Vec<(TrackedChange, Option<String>)> = classified
                 .changes
                 .into_iter()
@@ -1074,10 +1081,16 @@ impl LocalOwnerRepository {
                     }
                     _ => None,
                 };
+                // By the rule of a purged working file (`purge_time` of `purge.rs`), status
+                // names it only when no row of the working copy tracks the path, as code or
+                // as a pending add. Otherwise status prints that row for the path.
                 let mut purged = Vec::with_capacity(part.purged.len());
                 for file in &part.purged {
-                    let at = tx.purged_on(&file.hash).await?.unwrap_or_default().1;
-                    purged.push((file.path.clone(), at));
+                    if let Some(at) = tx.purge_time(file).await?
+                        && !tracked.contains(&file.path)
+                    {
+                        purged.push((file.path.clone(), at));
+                    }
                 }
                 compartments.push(CompartmentStatus {
                     name: part.name.clone(),

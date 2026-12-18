@@ -126,8 +126,9 @@ impl WriteTransaction<'_> {
     /// The member.
     /// # Errors
     /// Refuses a prefix of no check-in or of two, a check-in whose compartment is not the
-    /// one named, and a check-in that is unavailable, whose bytes or one of whose working
-    /// files the SQLite file lacks.
+    /// one named, and a check-in that no working copy can show. Such a check-in is one
+    /// whose bytes the SQLite file lacks, or a version of the code whose working file a
+    /// purge removed.
     pub(super) async fn link_checkin(
         &mut self,
         principal: &Principal,
@@ -206,12 +207,17 @@ impl WriteTransaction<'_> {
                 )));
             }
         }
+        // By the rule of a purged working file (`purge_time` of `purge.rs`), a C of a
+        // compartment with one stays a version that a working copy may show, so a point
+        // may name it, as a commit point and a bind do. A version of the code with one
+        // may not (rule 5), and no check-in whose bytes the SQLite file lacks may.
         let gone = self
             .unavailable_in(principal, &hash, limits.admission, (work, parse))
             .await?;
-        if !gone.is_empty() {
+        let shown = owner != principal.repository && self.holds_checkin(&hash, work).await?;
+        if !gone.is_empty() && !shown {
             return Err(StorageError::state(format!(
-                "the check-in {hash} cannot be a member of a point, because a point names only a check-in whose working files the SQLite file holds: {}",
+                "the check-in {hash} cannot be a member of a point, because a point names only a check-in that a working copy can show: {}",
                 gone.join("; ")
             )));
         }
