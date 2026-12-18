@@ -575,8 +575,8 @@ fn a_bind_after_a_withdrawal_writes_a_new_point() {
 
 /// `link` refuses each member that may not be one, before any write: a version of another
 /// change, a prefix of no check-in, a check-in of another compartment than the one named,
-/// an unknown compartment, a check-in whose working file is purged, an unknown change and
-/// an unknown task.
+/// an unknown compartment, an unknown change and an unknown task. A C whose working file
+/// is purged stays a member that a point may name, as a working copy may show it.
 #[test]
 fn link_refuses_each_member_that_may_not_be_one() {
     let f = Fixture::new(true);
@@ -612,10 +612,6 @@ fn link_refuses_each_member_that_may_not_be_one() {
             "no native compartment is named nope".into(),
         ),
         (
-            vec!["--checkin".into(), secret[..10].to_owned()],
-            format!("the check-in {secret} cannot be a member of a point"),
-        ),
-        (
             vec!["--version".into(), "abcd".into()],
             format!("the change {} has no version of the Git commit abcd", f.key),
         ),
@@ -645,6 +641,11 @@ fn link_refuses_each_member_that_may_not_be_one() {
     let (status, stderr) = f.refused(&["v", "change", "link", &f.key]);
     assert_eq!(status, Some(64), "{stderr}");
     assert_eq!(f.bytes(), before);
+    let linked = f.gos(&["v", "change", "link", &f.key, "--checkin", &secret[..10]]);
+    assert!(
+        linked.contains(&format!("checkin agent {secret}")),
+        "{linked}"
+    );
     f.verify();
 }
 

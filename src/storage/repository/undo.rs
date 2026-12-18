@@ -102,7 +102,8 @@ pub enum RevertAction {
     /// `UNMANAGE`: a pending addition loses its row, and its file stays.
     Unmanage,
     /// `KEPT`: a revert of the whole working copy to a version leaves a tracked file
-    /// that the version of its part lacks as it is (CBR-06).
+    /// that the version of its part lacks, or whose bytes `gos v purge` removed from it,
+    /// as it is (CBR-06).
     Kept,
 }
 
@@ -348,8 +349,10 @@ impl LocalOwnerRepository {
     /// # Errors
     /// Refuses an unfinished earlier command, a changed checkout and a path that is not
     /// tracked. Refuses an unknown version, and a version without a named file. Refuses
-    /// an entry that is not a regular file where a file goes, and an edited file larger
-    /// than the room that `undo_payload` gives at its path. A path that holds bytes of
+    /// a named file whose bytes `gos v purge` removed from the version, with
+    /// `PATH: purged on DATE`. Refuses an entry that is not a regular file where a file
+    /// goes, and an edited file larger than the room that `undo_payload` gives at its
+    /// path. A path that holds bytes of
     /// neither state during the writes stops the revert, and so do failed system calls
     /// and SQL.
     pub async fn revert_checkout(
@@ -402,6 +405,9 @@ impl LocalOwnerRepository {
             };
             // The part of each tracked working file of a compartment.
             let owners = tx.owner_of_paths(checkout, &mut work).await?;
+            // Each tracked working file of a compartment in the parts of `-r`, a working
+            // file that a purge removed included, which the target leaves out.
+            let mut whole_parts = BTreeMap::new();
             let target: Option<BTreeMap<String, RecordedFile>> = match request.revision {
                 Some(name) if alone => {
                     let shown = tx.targeted_rows(&self.principal, checkout, limits, &mut work, &mut parse).await?;
@@ -413,6 +419,7 @@ impl LocalOwnerRepository {
                     }
                     for part in shown.iter().filter(|part| scope.covers(Some(&part.id))) {
                         if let Some(commit) = super::compartment_read::part_at(&mut tx, &line, Some(part), Some(&version), &mut read).await? {
+                            whole_parts.extend(files(&commit).into_iter().filter(|(path, _)| owners.get(path) == Some(&part.id)));
                             let commit = super::compartment_branch::working_part(commit);
                             map.extend(files(&commit).into_iter().filter(|(path, _)| owners.get(path) == Some(&part.id)));
                         }
@@ -473,6 +480,21 @@ impl LocalOwnerRepository {
                     plans.push(None);
                     changed = true;
                     continue;
+                }
+                // By the rule of a purged working file (`purge_time` of `purge.rs`), a
+                // revert writes no byte of it, of the code or of a compartment. A revert of
+                // the whole working copy keeps the path, and a revert of the path names the
+                // purge, as `cat` does.
+                if let Some(file) = target_files.get(path).or_else(|| whole_parts.get(path))
+                    && let Some(at) = tx.purge_time(file).await?
+                {
+                    if whole {
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        plans.push(None);
+                        kept.insert(path.to_owned());
+                        continue;
+                    }
+                    return Err(StorageError::state(format!("{}; nothing was changed", super::purge::purged_line(path, &at))));
                 }
                 let Some(new) = target_files.get(path) else {
                     if whole {

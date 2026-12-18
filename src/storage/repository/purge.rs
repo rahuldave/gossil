@@ -256,6 +256,17 @@ pub(super) fn public_tombstone(commit: &str, path: &str, hash: &str) -> String {
     )
 }
 
+/// Give the words that name the purge of a file, for each command that would read or
+/// write its bytes (the rule of `WriteTransaction::purge_time`).
+/// # Arguments
+/// * `path` - The path, as the command shows it.
+/// * `at` - The time of the purge.
+/// # Returns
+/// `PATH: purged on DATE`.
+pub(super) fn purged_line(path: &str, at: &str) -> String {
+    format!("{path}: purged on {at}")
+}
+
 /// Give the refusal of a working copy whose version of the code holds a file that a purge
 /// removed (rule 5). A working copy may show a C with such a working file.
 /// # Arguments
@@ -501,6 +512,41 @@ impl WriteTransaction<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// Give the time of the purge of one file of a version, by the one rule of a purged
+    /// working file.
+    ///
+    /// A file whose bytes `gos v purge` removed has RID 0. Each command treats it by one
+    /// rule. The version still holds the path, so a list of the paths of the version
+    /// counts it, as point p of `gos v compartment edit` does. A command that reads or
+    /// writes its bytes names the purge and writes no byte of it. `cat`, `diff` and
+    /// `revert -r --path` name it with [`purged_line`], and `change show --at` and
+    /// `update` name it in their own words. `status` names it only when it prints no row
+    /// of the working copy for the path. A check-in C of a compartment with such a file
+    /// stays a version that a working copy may show and that a point may name. A version
+    /// of the code with such a file does not (rule 5), as `refuse_unshowable` of
+    /// `update.rs` checks.
+    /// # Arguments
+    /// * `file` - A file of a version.
+    /// # Returns
+    /// The time of the purge, empty when `g_purged` lacks the hash, or `None` when the
+    /// SQLite file holds the bytes.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn purge_time(
+        &mut self,
+        file: &super::recorded_history::RecordedFile,
+    ) -> Result<Option<String>, StorageError> {
+        if file.rid != 0 {
+            return Ok(None);
+        }
+        Ok(Some(
+            self.purged_on(&file.hash)
+                .await?
+                .map(|(_, at)| at)
+                .unwrap_or_default(),
+        ))
     }
 
     /// Give the paths and the time of the purge of one hash.

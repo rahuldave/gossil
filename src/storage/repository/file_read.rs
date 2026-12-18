@@ -165,10 +165,8 @@ impl LocalOwnerRepository {
                     .ok_or_else(|| absent(path, request.version))?;
                 // A version that `gos v purge` removed names its own path, also when
                 // the purge removed the same bytes at another path.
-                if file.rid == 0
-                    && let Some((_, at)) = tx.purged_on(&file.hash).await?
-                {
-                    return Err(StorageError::state(format!("{path}: purged on {at}")));
+                if let Some(at) = tx.purge_time(file).await? {
+                    return Err(StorageError::state(super::purge::purged_line(path, &at)));
                 }
                 let bytes = tx
                     .read_recording_content_budget(&self.principal, &file.hash, read.work)

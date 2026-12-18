@@ -3264,9 +3264,10 @@ the note is `NOTE: the compartment NAME stays behind the tip of its branch, HASH
 
 A working file of the C that `gos v purge` removed has no row. The group names it in the line
 `PATH: purged on DATE`, as
-[Remove a path from the private commits](#remove-a-path-from-the-private-commits) says. Status leaves
-out a group with no working file, no purged working file and no note, if `--compartment` does not
-name it.
+[Remove a path from the private commits](#remove-a-path-from-the-private-commits) says. When status
+prints a row of the working copy for the same path, as code or as a pending add, it prints that row
+and no `PATH: purged on DATE` line. Status leaves out a group with no working file, no purged working file and no note, if
+`--compartment` does not name it.
 
 `diff` shows the code first, then each compartment with a change, after a line that names the two
 check-ins of the compartment:
@@ -3358,7 +3359,8 @@ VERSION that names a C reads that C. `revert -r` writes no path that the working
 part. `undo` takes it back.
 
 With no `--path`, `revert -r VERSION` takes every tracked working file of the parts that it covers. It
-prints `KEPT` for a working file that the version of its part lacks, and leaves that file as it is.
+prints `KEPT` for a working file that the version of its part lacks, and leaves that working file as it
+is. It does the same for a working file whose bytes `gos v purge` removed from that version.
 
 Over a Git worktree, `revert -r VERSION --compartment NAME` exits 1. `-r` with `--compartment main`
 keeps its meaning.
@@ -4137,10 +4139,15 @@ Without this rule, the path would become a path of the code, and a commit could 
 
 So a pattern stays while a check-in of the compartment holds a path that only it claims.
 `gos v update` to an older version would otherwise write the path again. The C may belong to a code
-branch other than the branch of the working copy. The refusal names the full hash of the newest C that
-holds the path, and `gos v cat -r HASH --compartment NAME --path PATH` prints the path as that C holds
-it. `gos v rm` drops a pending add, and a
-commit or `gos v checkout` clears the state that `gos v undo` keeps. After that, edit the list.
+branch other than the branch of the working copy.
+
+The refusal names the full hash of the newest C that holds the path, and
+`gos v cat -r HASH --compartment NAME --path PATH` prints the path as that C holds it. A path whose bytes `gos v purge`
+removed from that C still counts, because the C still names it. When the new list leaves such a path
+to no compartment, the refusal says so and gives the date of the purge.
+
+`gos v rm` drops a pending add, and a commit or `gos v checkout` clears the state that `gos v undo`
+keeps. After that, edit the list.
 
 An edit can leave an untracked working file of the current working copy with no pattern that claims it.
 The edit then prints a `NOTE:` line for that working file, because `gos v add` can now add it to the
@@ -4840,7 +4847,7 @@ Fossil sees the artifacts of each record as private, so a clone and a push carry
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as no member, a HASH or OID that is not 4 to 64 hex digits, or a PREFIX that is not 10 to 64. |
-| 74 | A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in whose working file `gos v purge` removed, or whose bytes the SQLite file lacks. A Git commit of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write. |
+| 74 | A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in of the code whose working file `gos v purge` removed, or a check-in whose bytes the SQLite file lacks. A Git commit of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write. |
 | 78 | A CHANGE or a task that names nothing, or two or more. |
 
 ## Commit the code with its change
@@ -5401,6 +5408,15 @@ Compartment agent at check-in HASH:
 R	".claude/keep.md"
 .claude/notes.md: purged on 2026-12-18 06:24:08
 ```
+
+Each read of the bytes of the path names the purge with `PATH: purged on DATE`, as `cat` does. So
+`gos v cat --path PATH` with no `-r` prints `PATH: purged on DATE`.
+`gos v revert -r VERSION --path PATH` of a tracked working file refuses with `PATH: purged on DATE` when the purge removed PATH from
+VERSION. In Gossil alone the same refusal holds for the notes of VERSION. A revert of the whole working copy
+keeps such a working file as it is.
+
+A plain `gos v diff` says nothing of the path, which the working copy does not track.
+`gos v change link` takes such a check-in as a member of a point, as a commit point and `gos v change bind` do.
 
 The next commit of that compartment writes a check-in without the path. A new working file at the path
 is a new file. `gos v add` tracks it, and a commit records it, unless it holds the purged bytes. Over a

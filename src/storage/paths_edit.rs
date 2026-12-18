@@ -344,13 +344,18 @@ impl crate::storage::WriteTransaction<'_> {
         let new = Claims::with_ids(edited).map_err(StorageError::state)?;
         let owned = bounded_rows(self, "SELECT DISTINCT pathname,compartment,'a working copy tracks' FROM g_vfile WHERE compartment IS NOT NULL UNION SELECT pathname,compartment,'a working copy can undo to' FROM g_undo_vfile WHERE compartment IS NOT NULL ORDER BY 1,2,3", vec![], usize::MAX, limits.admission.parser.input_bytes, work).await?;
         let mut held: Vec<(String, String, String)> = Vec::new();
+        // The time of the purge of each path whose newest C holds no bytes of it.
+        let mut purged = std::collections::BTreeMap::new();
         // The check-ins come first, because no step of a working copy frees their paths.
         // Each C of every branch of a compartment counts, so the refusal names one.
         for (owner, owner_name, _) in natives {
-            for (path, hash) in self
+            for (path, (hash, at)) in self
                 .branch_paths(principal, owner, limits.admission, work, parse)
                 .await?
             {
+                if let Some(at) = at {
+                    purged.insert((path.clone(), owner.clone()), at);
+                }
                 held.push((
                     path,
                     owner.clone(),
@@ -386,7 +391,15 @@ impl crate::storage::WriteTransaction<'_> {
                     "the new list would give {path:?} to the compartment {taker}, but {how} it for the compartment {owner_name}; a path stays with the compartment that holds it"
                 ),
                 None => {
-                    let way = if how.starts_with("the check-in") {
+                    let way = if let Some(at) = how
+                        .starts_with("the check-in")
+                        .then(|| purged.get(&(path.clone(), owner.clone())))
+                        .flatten()
+                    {
+                        format!(
+                            "because a path that a check-in of any branch of the compartment holds stays with it, also after gos v purge removed its bytes there on {at}"
+                        )
+                    } else if how.starts_with("the check-in") {
                         "because a path that a check-in of any branch of the compartment holds stays with it, since gos v update to an older version could write it again".to_owned()
                     } else if how.contains("undo") {
                         "or first clear the saved state with a commit or a gos v checkout in that working copy".to_owned()
