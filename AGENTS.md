@@ -34,7 +34,8 @@ Read and follow @.agents/instructions/prose.md
   Its `init_private_project` also binds one project to the registered checkout
   in `g_project_binding` and `g_checkout_project`, and `bound_project` reads that
   binding. `bind_live_project` binds the one live project to another checkout, so
-  `issue init` in a second checkout shares the project of the first. Admission
+  `issue init` in a second checkout shares the project of the first, and `gos v fork`
+  binds the new working copy the same way. Admission
   accepts both tables empty, or one binding row in each for each bound checkout,
   all naming one project.
   `g_identity` and `g_contributor` stay required-empty.
@@ -268,8 +269,8 @@ an issue command through the published locator, and `IssueFailure` maps errors
 to the CLI-05 statuses 78 and 74.
 
 `retry_locked` in `src/vcs_open.rs` runs
-each command that opens an existing repository, except `vcs open`, a second
-time after a `database is locked` refusal, which comes after the busy timeout
+each command that opens an existing repository, except `vcs open` and `vcs fork`,
+a second time after a `database is locked` refusal, which comes after the busy timeout
 of 15,000 ms, or after a `locking protocol` refusal of the WAL. `is_locked`
 tells these refusals apart by the SQLite result codes 5 and 15, not by their
 text.
@@ -392,15 +393,23 @@ fork never writes the restore guard and its update meets nothing in DIR.
 new working copy at the shared root through `insert_registration` of `checkout.rs`, the rows of
 `register_checkout`, with the binding rule of the restore guard. In the same transaction it writes the
 first check-in of NAME through `write_branch_first` of `private_branch.rs`, the one writer of `branch
-new`, and counts it in the generation of the new working copy. It writes no C.
+new`, and counts it in the generation of the new working copy. It writes no C. When the SQLite file
+holds exactly one live Gest project, it binds the new working copy to it through
+`bind_one_live_project` of `issue_ticket.rs`, the rule of `bind_live_project` that `issue init` runs,
+and the CLI prints `The new working copy shares the Gest project ID.`
 
 The CLI then publishes
 the locator and runs the update of `open` to that check-in, which takes each compartment to its paired
 C. The ID defaults to NAME, and a taken or invalid ID names `--checkout`. `point:PREFIX` starts at the
 code member of the point. `refuse_unshowable` of `update.rs`, the rule of `update`, refuses a version
 that no working copy can show before any write.
-A shared fork refuses while the guard stands. `tests/fork_cli.rs` holds CBR-T35 to CBR-T43, and
-`just tutorial-fossil` runs its ignored oracle.
+A shared fork refuses while the guard stands.
+
+When the update fails after the transaction, `noted` in
+`src/vcs_fork.rs` gives a `Stopped` error, whose source keeps the exit status of the update. Its text
+is the refusal of the update, where `qualified` says `Nothing was changed` of the update alone, and
+then a line that names `gos v update NAME`. `tests/fork_cli.rs` holds CBR-T35 to CBR-T43 and the
+binding of the Gest project, and `just tutorial-fossil` runs its ignored oracle.
 
 Take-in: `src/storage/repository/take_in.rs` brings a working copy to the target of a
 compartment. In Gossil alone the target is the paired C of the head, and over a Git worktree the tip.
@@ -1456,7 +1465,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.85.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.85.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

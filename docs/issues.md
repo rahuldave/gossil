@@ -74,6 +74,9 @@ makes the private compartment `agent`, which holds the working files of agents. 
 section [Keep the files of agents private](vcs.md#keep-the-files-of-agents-private) of
 the VCS guide explains it.
 
+Each working copy that `gos v fork` makes from then on shares the project, so the issue
+commands work there without `gos i init`.
+
 ## Create tasks
 
 `gos i task create TITLE` stores one private task. The second task below has a

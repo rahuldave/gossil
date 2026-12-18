@@ -1068,7 +1068,7 @@ the lock, no other command can record a later date, so it needs no retry for its
 
 The CLI retries a command once, after `database is locked` or the
 `locking protocol` error of the WAL. The CLI does not
-retry `vcs open`, because its first registration makes the `.gossil` directory
+retry `vcs open` or `vcs fork`, because each makes the `.gossil` directory
 before it waits. `update_checkout` writes the full hash of the target into the
 `planned` field of `UpdateRequest` once the transaction of the plan commits. A retry of
 `vcs update` or `vcs checkout` then names that version, so the name `prev` or

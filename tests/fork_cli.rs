@@ -32,6 +32,13 @@ struct Fixture {
 impl Fixture {
     /// Make the SQLite file, open `w` and run `gos i init` there.
     fn new() -> Self {
+        let fixture = Self::bare();
+        ok(fixture.run(&fixture.w, &["i", "init"]));
+        fixture
+    }
+
+    /// Make the SQLite file and open `w`, with no Gest project.
+    fn bare() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(temp.path()).unwrap();
         let fixture = Self {
@@ -55,7 +62,6 @@ impl Fixture {
                 fixture.w.to_str().unwrap(),
             ],
         ));
-        ok(fixture.run(&fixture.w, &["i", "init"]));
         fixture
     }
 
@@ -146,14 +152,32 @@ impl Fixture {
         )
     }
 
-    /// What a refusal must leave unchanged: the artifacts, the registrations, the config
-    /// rows of Gossil and the rows of `w`.
+    /// What a refusal must leave unchanged: the artifacts, the registrations, the
+    /// bindings of the Gest project, the config rows of Gossil and the rows of `w`.
     fn state(&self) -> Vec<String> {
         let mut state = self.rows(
             "SELECT (SELECT count(*) FROM blob)||'|'||(SELECT group_concat(checkout_id||' '||root||' '||head||' '||generation||' '||pending_version,';') FROM g_checkout)||'|'||coalesce((SELECT group_concat(name||'='||value,';') FROM config WHERE name GLOB 'gossil-*'),'')||'|'||(SELECT count(*) FROM tagxref)",
         );
+        state.extend(self.bindings());
         state.extend(self.rows_of_w());
         state
+    }
+
+    /// Each binding of the Gest project: the working copy, the project and the root, and
+    /// the project of each `g_checkout_project` row.
+    fn bindings(&self) -> Vec<String> {
+        let mut bindings = self.rows(
+            "SELECT 'binding '||checkout_id||' '||project_id||' '||root FROM g_project_binding ORDER BY checkout_id",
+        );
+        bindings.extend(self.rows(
+            "SELECT 'project '||checkout_id||' '||project_id FROM g_checkout_project ORDER BY checkout_id",
+        ));
+        bindings
+    }
+
+    /// The Gest ID of the project of the working copy `w`.
+    fn project(&self) -> String {
+        self.rows("SELECT project_id FROM g_checkout_project WHERE checkout_id='w'")[0].clone()
     }
 
     /// The A1 and A2 of the owner's example: the code `src/a.rs` and the plan, each
@@ -567,10 +591,23 @@ fn each_refusal_writes_nothing() {
 }
 
 #[test]
-fn a_shared_fork_is_public_and_a_private_one_leaves_no_trace_in_a_clone() {
-    // CBR-T39 without stock Fossil, which the ignored test below adds.
+fn a_shared_fork_is_public_and_a_private_one_stays_private() {
+    // CBR-T39 without stock Fossil. The ignored test `stock_fossil_holds_a_shared_fork_and_no_private_one`
+    // checks the clones and the push.
     let f = Fixture::new();
     let [a1, _, _, _] = f.example();
+    let p0 = new_branch(&ok(f.fork(&[&a1, "--root", "../own", "--branch", "own"])));
+    assert!(f.private(&p0));
+    assert_eq!(
+        f.rows(&format!(
+            "SELECT CAST(count(*) AS TEXT) FROM g_private_ledger l JOIN blob b ON b.rid=l.rid WHERE b.uuid='{p0}'"
+        )),
+        ["1"]
+    );
+    assert!(
+        f.rows("SELECT name FROM config WHERE name='gossil-branch:own'")
+            .is_empty()
+    );
     let out = ok(f.fork(&[
         &a1, "--root", "../share", "--branch", "share", "--scope", "shared",
     ]));
@@ -696,6 +733,19 @@ fn a_fork_beside_git_exits_78_and_writes_nothing() {
     assert!(err.contains(".git"), "{err}");
     assert!(!f.home.join("g2").exists());
     std::fs::remove_dir(f.w.join(".git")).unwrap();
+    // `.git` as a regular file, as `git worktree add` and a submodule make it, refuses the
+    // same way, at DIR and at the root of the working copy.
+    let linked = f.home.join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    std::fs::write(linked.join(".git"), "gitdir: /elsewhere\n").unwrap();
+    let err = failed(f.fork(&[&a1, "--root", "../linked", "--branch", "g3"]), 78);
+    assert!(err.contains(".git"), "{err}");
+    assert!(!linked.join(".gossil").exists());
+    std::fs::write(f.w.join(".git"), "gitdir: /elsewhere\n").unwrap();
+    let err = failed(f.fork(&[&a1, "--root", "../g4", "--branch", "g4"]), 78);
+    assert!(err.contains(".git"), "{err}");
+    assert!(!f.home.join("g4").exists());
+    std::fs::remove_file(f.w.join(".git")).unwrap();
     assert_eq!(f.state(), before);
     f.verify();
 }
@@ -957,10 +1007,18 @@ fn the_edges_of_dir_and_of_the_options_refuse_and_write_nothing() {
 fn a_fork_with_a_given_user_prints_no_user_note_and_help_prints_the_usage() {
     let f = Fixture::new();
     let [a1, _, _, _] = f.example();
+    // The fixture sets GOSSIL_USER to `tester`, so another name shows that `--user` wins.
     let out = ok(f.fork(&[
-        &a1, "--root", "../given", "--branch", "given", "--user", "tester",
+        &a1, "--root", "../given", "--branch", "given", "--user", "gardener",
     ]));
     assert!(!out.contains("User: "), "{out}");
+    let hash = new_branch(&out);
+    assert_eq!(
+        f.rows(&format!(
+            "SELECT e.user FROM event e JOIN blob b ON b.rid=e.objid WHERE b.uuid='{hash}'"
+        )),
+        ["gardener"]
+    );
     let help = ok(f.fork(&["--help"]));
     assert!(help.starts_with("Usage: gossil vcs fork"), "{help}");
 }
@@ -976,6 +1034,106 @@ fn a_fork_of_a_point_whose_notes_are_those_of_its_code_member_prints_no_note() {
     let out = ok(f.fork(&[&point, "--root", "../same", "--branch", "same"]));
     assert!(!out.contains("gos v revert -r"), "{out}");
     assert_eq!(read(&f.home.join("same"), PLAN), "n3\n");
+    f.verify();
+}
+
+#[test]
+fn a_fork_shares_the_gest_project_and_close_drops_its_binding() {
+    // The new working copy shares the one live project of the SQLite file, as `gos i init`
+    // there would bind it, so its issue commands work at once.
+    let f = Fixture::new();
+    let [a1, _, _, _] = f.example();
+    let project = f.project();
+    let roses = f.home.join("roses");
+    let out = ok(f.fork(&[&a1, "--root", "../roses", "--branch", "roses"]));
+    assert!(
+        out.contains(&format!(
+            "The new working copy shares the Gest project {}.\n",
+            &project[..8]
+        )),
+        "{out}"
+    );
+    assert_eq!(
+        f.bindings(),
+        [
+            format!("binding roses {project} {}", roses.display()),
+            format!("binding w {project} {}", f.w.display()),
+            format!("project roses {project}"),
+            format!("project w {project}"),
+        ]
+    );
+    f.verify();
+    ok(f.run(
+        &roses,
+        &["i", "task", "create", "prune the roses", "-d", "body"],
+    ));
+    for root in [&roses, &f.w] {
+        let list = ok(f.run(root, &["i", "task", "list"]));
+        assert!(list.contains("prune the roses"), "{list}");
+    }
+    // A fork refused in its transaction, after the binding, leaves no binding.
+    let before = f.state();
+    let err = failed(
+        f.fork(&[
+            &a1,
+            "--root",
+            "../again",
+            "--branch",
+            "roses",
+            "--checkout",
+            "again",
+        ]),
+        1,
+    );
+    assert!(err.contains("already exists"), "{err}");
+    assert_eq!(f.state(), before);
+    assert!(!f.home.join("again").exists());
+    // Close drops the binding of the forked working copy, and `w` keeps its own.
+    ok(f.run(&roses, &["v", "close"]));
+    assert_eq!(
+        f.bindings(),
+        [
+            format!("binding w {project} {}", f.w.display()),
+            format!("project w {project}"),
+        ]
+    );
+    assert!(ok(f.w(&["i", "task", "list"])).contains("prune the roses"));
+    f.verify();
+}
+
+#[test]
+fn a_fork_with_no_gest_project_binds_nothing() {
+    // With no live project the fork binds nothing and prints no line of a project. A fork
+    // from a working copy with no binding still binds the one live project, as `gos i init`
+    // in the new working copy would.
+    let f = Fixture::bare();
+    write(&f.w, "src/a.rs", "a1\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs"]));
+    ok(f.w(&["v", "commit", "-m", "A1"]));
+    let plain = f.home.join("plain");
+    let out = ok(f.fork(&["--root", "../plain", "--branch", "plain"]));
+    assert!(!out.contains("Gest project"), "{out}");
+    assert!(f.bindings().is_empty());
+    let err = failed(f.run(&plain, &["i", "task", "list"]), 78);
+    assert!(err.contains("gos i init"), "{err}");
+    f.verify();
+    ok(f.w(&["i", "init"]));
+    let project = f.project();
+    let out = ok(f.run(
+        &plain,
+        &["v", "fork", "--root", "../later", "--branch", "later"],
+    ));
+    assert!(out.contains("shares the Gest project"), "{out}");
+    let later = f.home.join("later");
+    assert_eq!(
+        f.rows("SELECT project_id FROM g_checkout_project WHERE checkout_id='later'"),
+        [project]
+    );
+    assert!(
+        f.rows("SELECT project_id FROM g_checkout_project WHERE checkout_id='plain'")
+            .is_empty()
+    );
+    ok(f.run(&later, &["i", "task", "list"]));
     f.verify();
 }
 
@@ -1020,8 +1178,9 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
     raw || found != "0\n"
 }
 
-/// No stock clone and no push holds a private fork, its check-in, its notes or its
-/// working copy, and each holds the check-in of a shared fork (CBR-T39).
+/// No stock clone and no push holds a private fork, its check-in, its notes, its working
+/// copy or the ID of the Gest project, and each holds the check-in of a shared fork
+/// (CBR-T39).
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_holds_a_shared_fork_and_no_private_one() {
@@ -1047,6 +1206,7 @@ fn stock_fossil_holds_a_shared_fork_and_no_private_one() {
         &a1, "--root", "../share", "--branch", "share", "--scope", "shared",
     ])));
     let secrets = [
+        f.project(),
         "roses".to_owned(),
         "herbs".to_owned(),
         "rose notes\n".to_owned(),

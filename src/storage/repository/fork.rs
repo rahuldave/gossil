@@ -5,7 +5,10 @@
 //! so the binding rule of the restore guard writes nothing. It registers the new working
 //! copy at the shared root, and writes the first check-in of the branch through the writer
 //! of `branch new`. The check-in counts in the generation of the new working copy. The
-//! working copy where the fork runs keeps every row. The CLI then publishes the locator,
+//! working copy where the fork runs keeps every row.
+//!
+//! When the SQLite file holds exactly one live Gest project, the transaction binds the new
+//! working copy to it, as `gos i init` there would. The CLI then publishes the locator,
 //! and moves the new working copy to the check-in with the update of `open`, which takes
 //! each compartment to the paired C.
 //!
@@ -62,6 +65,9 @@ pub struct ForkOutcome {
     pub view: CheckoutView,
     /// The notes of a point whose member C differs from the paired C of its code member.
     pub notes: Vec<String>,
+    /// The Gest ID of the project that the new working copy shares, or `None` when the
+    /// SQLite file holds no live project, or more than one.
+    pub project: Option<String>,
 }
 
 /// Refuse a folder that holds an entry.
@@ -94,16 +100,18 @@ impl LocalOwnerRepository {
     /// The transaction checks that DIR holds no entry other than `.gossil`, registers the
     /// new working copy at the shared root, and writes the first check-in of NAME as
     /// `branch new` does. For that check-in it adds 1 to the generation of the new working
-    /// copy, as `branch new` adds 1 to the generation of its working copy. The working copy
-    /// where the fork runs keeps every row. Each refusal rolls the whole transaction back.
+    /// copy, as `branch new` adds 1 to the generation of its working copy. When the SQLite
+    /// file holds exactly one live Gest project, it binds the new working copy to it, as
+    /// `gos i init` there would. The working copy where the fork runs keeps every row. Each
+    /// refusal rolls the whole transaction back.
     /// # Arguments
     /// * `checkout` - The admitted working copy where the fork runs.
     /// * `request` - The version, the name, the new ID, the folder, the scope, the user
     ///   and the date.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// The hash of the first check-in, the new working copy at the shared root, and the
-    /// notes of a point.
+    /// The hash of the first check-in, the new working copy at the shared root, the notes
+    /// of a point, and the project that the new working copy shares.
     /// # Errors
     /// Refuses an ID that is not valid or that a registration holds, naming `--checkout`
     /// when the ID is NAME. Refuses a folder that holds an entry other than `.gossil` or
@@ -216,6 +224,12 @@ impl LocalOwnerRepository {
             // The rule of the guard reads the folder once more; an entry that appeared
             // after the check above refuses the same way.
             (!guarded).then_some(()).ok_or(refuse_entry(&root, None))?;
+            // The new working copy shares the one live project, as `gos i init` there
+            // would bind it, so its issue commands work at once. A refusal below rolls the
+            // binding back with the registration.
+            let project = tx
+                .bind_one_live_project(request.checkout_id, &mut work)
+                .await?;
             let hash = tx
                 .write_branch_first(
                     &self.principal,
@@ -265,7 +279,12 @@ impl LocalOwnerRepository {
             let view = tx
                 .read_checkout_view_budgeted(&self.principal, request.checkout_id, &mut work)
                 .await?;
-            Ok(ForkOutcome { hash, view, notes })
+            Ok(ForkOutcome {
+                hash,
+                view,
+                notes,
+                project,
+            })
         }
         .await;
         let result = tx.record(result);
