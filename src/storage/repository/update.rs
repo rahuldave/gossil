@@ -1990,12 +1990,13 @@ pub(super) async fn stamp(
 }
 
 impl WriteTransaction<'_> {
-    /// Refuse a version that no working copy can show.
+    /// Refuse a version of the code that no working copy can show.
     ///
     /// Such a version holds a working file that `gos v purge` removed, where stock Fossil
     /// stops at `missing content`. With path ceilings, it is also a version whose tree
     /// [`check_target_paths`] refuses. `update` and `fork` run this one rule, so a fork
-    /// never writes a branch that no update can open.
+    /// never writes a branch that no update can open. A check-in C of a compartment with
+    /// a purged working file stays fit to show, so a move to it goes on.
     /// # Arguments
     /// * `command` - The command, for the refusal.
     /// * `target` - The version.

@@ -157,17 +157,23 @@ pub(crate) fn captured(path: &str) -> bool {
     path.starts_with(CAPTURED)
 }
 
-/// Give the working part of a check-in C: its files less the captured paths.
+/// Give the working part of a check-in C: its files less the captured paths and less
+/// each working file that `gos v purge` removed.
 ///
-/// A working copy shows the working files of a C, and never a captured path. So each
-/// command that maps a C to the rows of a working copy, writes its working files, or
-/// checks a working copy against it reads this part only.
+/// A working copy shows the working files of a C, and never a captured path. A purged
+/// working file has no bytes, so a working copy that shows the C holds no row and no
+/// working file of it, and the next C of the compartment leaves the path out (the
+/// section "Purge" of the compartment branches amendment). So each command that maps a
+/// C to the rows of a working copy, writes its working files, or checks a working copy
+/// against it reads this part only.
 /// # Arguments
 /// * `commit` - The check-in.
 /// # Returns
-/// The check-in with its captured paths left out.
+/// The check-in with its captured paths and its purged working files left out.
 pub(super) fn working_part(mut commit: RecordedCommit) -> RecordedCommit {
-    commit.files.retain(|file| !captured(&file.path));
+    commit
+        .files
+        .retain(|file| !captured(&file.path) && file.rid != 0);
     commit
 }
 
@@ -198,6 +204,9 @@ pub(super) struct ShownCompartment {
     /// The captured paths of the C that the working copy shows, which `shown` leaves
     /// out, in path order.
     pub(super) captured: Vec<RecordedFile>,
+    /// The working files whose bytes `gos v purge` removed from the C that the working
+    /// copy shows, which `shown` leaves out, in path order. The working copy holds no row of them.
+    pub(super) purged: Vec<RecordedFile>,
 }
 
 /// Give the tree of a new C from the tree of its working files and its parent C: the
@@ -227,14 +236,15 @@ pub(super) fn with_captured(
 }
 
 impl ShownCompartment {
-    /// Give the whole C that the working copy shows, its captured paths included, for a
-    /// read of its files.
+    /// Give the whole C that the working copy shows, its captured paths and its purged
+    /// working files included, for a read of its files and as the parent of a new C.
     /// # Returns
     /// The C, or `None` before the working copy shows one.
     pub(super) fn whole(&self) -> Option<RecordedCommit> {
         self.shown.as_ref().map(|commit| {
             let mut commit = commit.clone();
             commit.files.extend(self.captured.iter().cloned());
+            commit.files.extend(self.purged.iter().cloned());
             commit.files.sort_by(|a, b| a.path.cmp(&b.path));
             commit
         })
@@ -249,8 +259,9 @@ impl WriteTransaction<'_> {
     /// check-in C of its branch. Each working file of a compartment has a row whose
     /// compartment claims its path, by the one claim rule of add and commit. A row with a
     /// version names a working file of the C that the working copy shows, with its mode,
-    /// and a row without one is a pending add. Each working file of that C has a row. No
-    /// working copy shows a C whose working file a purge removed.
+    /// and a row without one is a pending add. Each working file of that C has a row,
+    /// except a working file that `gos v purge` removed, which has none (rule 5 of the
+    /// proof of a purged history, as the compartment branches amendment changes it).
     ///
     /// The proof and each command that needs no target call this form, which finds none
     /// and reads no folder. [`Self::compartment_rows`] also finds the target of each
@@ -265,8 +276,8 @@ impl WriteTransaction<'_> {
     /// Each native compartment, in the order of its registry ID, with the C that the
     /// working copy shows, and no target.
     /// # Errors
-    /// Refuses each row that differs from these rules, a C that the proof refuses, a C
-    /// with a purged working file, and the refusals of the reads.
+    /// Refuses each row that differs from these rules, a C that the proof refuses, and
+    /// the refusals of the reads.
     pub(super) async fn validate_compartment_rows(
         &mut self,
         principal: &Principal,
@@ -399,6 +410,7 @@ impl WriteTransaction<'_> {
                 _ => None,
             };
             let mut captured = Vec::new();
+            let mut purged = Vec::new();
             let mut card = None;
             let commit = match heads.get(id) {
                 None => None,
@@ -445,18 +457,16 @@ impl WriteTransaction<'_> {
                             .filter(|file| self::captured(&file.path))
                             .cloned(),
                     );
-                    let commit = working_part(whole);
-                    // Rule 5 of the proof of a purged history: no working copy shows a
-                    // check-in whose working file a purge removed. A captured path is no
-                    // working file, so a purge of one leaves the C fit to show.
-                    if let Some(file) = commit.files.iter().find(|file| file.rid == 0) {
-                        return Err(StorageError::state(super::purge::shown_tombstone(
-                            checkout,
-                            &commit.hash,
-                            &file.path,
-                        )));
-                    }
-                    Some(commit)
+                    // Rule 5 of the proof of a purged history: a working copy may show a C
+                    // whose working file a purge removed, and holds no row of it.
+                    purged.extend(
+                        whole
+                            .files
+                            .iter()
+                            .filter(|file| !self::captured(&file.path) && file.rid == 0)
+                            .cloned(),
+                    );
+                    Some(working_part(whole))
                 }
             };
             shown.push(ShownCompartment {
@@ -466,6 +476,7 @@ impl WriteTransaction<'_> {
                 tip,
                 card,
                 captured,
+                purged,
             });
         }
         let owned = bounded_rows(
@@ -639,9 +650,14 @@ impl WriteTransaction<'_> {
             let commit = self
                 .recorded_version(principal, &hash, limits, work, parse)
                 .await?;
-            // A captured path is no working file, and no pattern claims it. The rows come
-            // in RID order, so a later C takes the place of an earlier one.
-            for file in working_part(commit).files {
+            // A captured path is no working file, and no pattern claims it. A purged
+            // working file still counts, because the C still names it. The rows come in
+            // RID order, so a later C takes the place of an earlier one.
+            for file in commit
+                .files
+                .into_iter()
+                .filter(|file| !captured(&file.path))
+            {
                 paths.insert(file.path, hash.clone());
             }
         }

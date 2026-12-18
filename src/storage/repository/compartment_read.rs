@@ -952,6 +952,10 @@ pub struct CompartmentStatus {
     pub held: Option<String>,
     /// Each tracked working file of the compartment and its state, in path order.
     pub changes: Vec<TrackedChange>,
+    /// Each working file whose bytes `gos v purge` removed from the C that the working
+    /// copy shows, with the time of the purge, in path order. The working copy holds no row and no
+    /// working file of it.
+    pub purged: Vec<(String, String)>,
 }
 
 /// What `status` reports of a working copy, for the code and each compartment that the
@@ -1070,8 +1074,14 @@ impl LocalOwnerRepository {
                     }
                     _ => None,
                 };
+                let mut purged = Vec::with_capacity(part.purged.len());
+                for file in &part.purged {
+                    let at = tx.purged_on(&file.hash).await?.unwrap_or_default().1;
+                    purged.push((file.path.clone(), at));
+                }
                 compartments.push(CompartmentStatus {
                     name: part.name.clone(),
+                    purged,
                     shown: shown_hash,
                     tip: part.tip.clone(),
                     held,

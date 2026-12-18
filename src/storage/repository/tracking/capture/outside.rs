@@ -349,7 +349,7 @@ fn open_folder(path: &Path) -> Result<File, StorageError> {
 
 impl Source {
     /// Walk `PATH` and list the files that a capture reads, and the entries that it
-    /// skips, each list in byte order of its paths.
+    /// skips, each list in byte order of the paths in it.
     /// # Arguments
     /// * `path` - `PATH` as given, absolute or relative to the current folder.
     /// * `fence` - The working copies and the files of the repository.
