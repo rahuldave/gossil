@@ -875,10 +875,12 @@ e4dc5c634ead571b11cca5e1daa38b69b919788635426b640753958bc1de8646 2026-12-09 14:0
 version, the time of the purge and the path. A backup made before the purge still holds the token, so
 change the token in any case. The <a href="cli.html#remove-a-path-from-the-private-commits">command reference</a>
 gives the refusals and the limits of a purge.</p>
-<p>This build cannot purge a working file of a compartment in a working copy with no Git. There each
-check-in of a compartment follows a branch of the code, and <code>gos v purge files</code> of such a path exits
-with status 69 and removes nothing. So keep a secret out of the folders that a compartment claims,
-such as <code>.agents/</code>.</p>
+<p>Purge a secret in the notes of an agent, such as <code>.agents/plan.md</code>, the same way.
+<code>gos v purge files .agents/plan.md --yes</code> takes the path from each check-in of the compartment, on
+every branch of it. First remove the working file from each working copy that tracks it. Run
+<code>gos v rm --path .agents/plan.md</code> there, commit, and delete the working file. After the purge,
+<code>gos v update</code> to old code still works. The working copy shows the old notes without the plan, and <code>gos v status</code> prints
+<code>.agents/plan.md: purged on DATE</code>.</p>
 </section>
 <section id="keep-the-code-in-git" class="level2">
 <h2 class="anchored" data-anchor-id="keep-the-code-in-git">Keep the code in Git</h2>
@@ -1828,7 +1830,7 @@ then refuses and names the working file.</li>
 <li><strong>More forms of purge.</strong> <code>gos v purge files</code> removes a path only from private check-ins. Gossil
 cannot yet purge a path of <code>trunk</code> or of another shared branch, before or after a push. It cannot
 yet remove every commit of a branch, as <code>fossil purge checkins</code> does, or carry a purge to your
-other computers. In a working copy with no Git, it cannot yet purge a working file of a compartment.</li>
+other computers.</li>
 <li><strong>The other issue commands.</strong> Gossil runs <code>init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code>. It
 refuses each other <code>gos i</code> command, such as <code>task update</code> or <code>task complete</code>, with status 69.</li>
 <li><strong>More of the binding of a commit to a trace and a task.</strong> Gossil binds a Git commit to a change,

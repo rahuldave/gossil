@@ -419,7 +419,7 @@ second capture of the same NAME records the new bytes on top of the last capture
 grows stores a small delta.</p>
 <p>As a commit of notes does, a capture names the check-in of the code of the working copy. That check-in
 must be the newest of its branch. A capture writes no working file, and status, diff, update and revert
-never show a captured path as a working file. <code>cat</code> reads it. Over a Git worktree, <code>gos v purge files</code> removes it. The
+never show a captured path as a working file. <code>cat</code> reads it, and <code>gos v purge files</code> removes it. The
 <a href="cli.html#capture-a-file-from-outside-the-working-copy">command reference</a> gives the rules.</p>
 <p><code>gos v capture list</code> names each capture, and <code>gos v capture export</code> writes every file of one capture
 into a new folder outside each working copy. That folder holds private bytes, and no <code>gos</code>
@@ -744,15 +744,19 @@ change the token in any case.</p>
 <p>A purge also writes one row of Fossil’s table <code>shun</code> for each removed version. The row holds the hash
 of the version and the fixed comment <code>gossil purge</code>. A <code>fossil clone</code>, a <code>fossil configuration push all</code> and a <code>fossil configuration pull shun</code> copy these rows, so a public clone gets the hash, but not
 the path. The path stays only in the Gossil table <code>g_purged</code>, which no stock command sends.</p>
-<p>In a working copy with no Git, this build cannot purge a working file of a compartment. The purge exits
-with status 69 and removes nothing. With <code>--branch NAME</code> or <code>--compartment main</code>, it purges only the
-versions of the code and keeps each check-in of the compartment.</p>
-<p>Over a Git worktree, purge such a working file the same way. The purge takes it from the check-ins of
-the compartment, which are all private. First commit its removal with <code>gos v rm --path PATH</code> and
-<code>gos v commit --compartment NAME</code>. Then delete the working file, because a pattern of the compartment
-still matches it. When private commits of the code and of a compartment both name a path, the purge
-refuses and names both parts. Then give <code>--compartment NAME</code> for each part to purge, with <code>main</code> for
-the code.</p>
+<p>Purge a working file of a compartment, such as the notes of <code>agent</code>, the same way. The purge takes
+it from each check-in of the compartment, on every branch of the compartment, and all of them are
+private. A working copy that tracks the path, or has a pending add of it, blocks the purge. First
+remove the path there with <code>gos v rm --path PATH</code> and a commit, or move that working copy to a version
+whose notes lack the path. Then delete the working file, because a pattern of the compartment still
+matches it.</p>
+<p>After the purge, a move to old code still works. The working copy shows the notes of that code without
+the purged working file, and <code>gos v status</code> prints <code>PATH: purged on DATE</code> under the compartment. The
+next commit of the notes leaves the path out.</p>
+<p>When private commits of the code and of a compartment both name a path, the purge refuses and names
+both parts. Then give <code>--compartment NAME</code> for each part to purge, with <code>main</code> for the code. With
+<code>--branch NAME</code> or <code>--compartment main</code>, the purge takes only the versions of the code and keeps each
+check-in of the compartment.</p>
 <p>The <a href="cli.html#remove-a-path-from-the-private-commits">command reference</a> gives the refusals and
 the rest of the rules.</p>
 </section>
