@@ -407,8 +407,11 @@ A shared fork refuses while the guard stands.
 
 When the update fails after the transaction, `noted` in
 `src/vcs_fork.rs` gives a `Stopped` error, whose source keeps the exit status of the update. Its text
-is the refusal of the update, where `qualified` says `Nothing was changed` of the update alone, and
-then a line that names `gos v update NAME`. `tests/fork_cli.rs` holds CBR-T35 to CBR-T43 and the
+is the refusal of the update, then a line that names `gos v update NAME`, then `New branch: HASH` and
+the line of the Gest project, if any. `qualified` changes the words of the refusal that are false after
+a fork, by the tables `FALSE_AFTER_FORK`, `BEFORE_PLAN` and `AFTER_PLAN`. The table and the line that
+names the update depend on whether the plan transaction of the update committed, which `first_update`
+reads from its planned version. `tests/fork_cli.rs` holds CBR-T35 to CBR-T43 and the
 binding of the Gest project, and `just tutorial-fossil` runs its ignored oracle.
 
 Take-in: `src/storage/repository/take_in.rs` brings a working copy to the target of a
@@ -1465,7 +1468,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.85.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.85.2. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

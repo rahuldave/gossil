@@ -2415,14 +2415,37 @@ then fail only in these cases:
 - A concurrent write. It is another writer that holds the lock past the busy timeout, or a
   `gos v purge files` of a path of the new branch.
 
-In each case the fork exits with the status of the update. It prints the refusal of the update, and
-then a line that names `gos v update NAME`. When the refusal ends with the words `Nothing was
-changed.`, the fork prints `The update changed nothing in that folder.` in their place. The branch,
-the working copy and the binding of the working copy to the Gest project stay.
+In each case the fork exits with the status of the update. On standard error it prints the refusal
+of the update, then a line that names `gos v update NAME`, then `New branch: HASH`. When the fork bound
+the new working copy to the Gest project, the line `The new working copy shares the Gest project ID.`
+comes last. The branch, the working copy and the binding of the working copy to the Gest project stay.
 
-Fix the cause, then run `gos v update NAME` in DIR. Until then the working copy is at the shared root, and
-`gos v status` there may name the tip of `trunk` and a plain `gos v update`. Do not run that plain
-update, because it goes to the tip of `trunk` and not to NAME.
+The update has two phases. Its plan transaction moves the working copy to the first check-in of NAME
+and opens the update journal. Then the update writes the working files. The line that names `gos v
+update NAME` says in which phase the update stopped:
+
+- Before the plan committed, the line says that the working copy is at the shared root.
+- After it, the line says that the update moved the working copy to the first check-in of NAME. It
+  also says that the update stopped before it wrote all the working files. The next write in DIR
+  finishes the update through the journal.
+
+Some words of the refusal are false after a fork, and the fork changes them as the table shows. For
+example, a second fork with the same NAME refuses the name, so the advice to run fork again would fail.
+The words that nothing was changed or stored change with a small or a capital first letter, and the
+new words keep that letter.
+
+| The update says | Before the plan, the fork prints | After the plan, the fork prints |
+|---|---|---|
+| `run the command again` | `run gos v update NAME in that folder` | the same |
+| `run fork again` | `run gos v update NAME in that folder` | the same |
+| `such as gos v update,` | `such as gos v update NAME,` | the same |
+| `nothing was changed` | `the update changed nothing in that folder` | `the update did not finish` |
+| `nothing was stored` | `the update stored nothing` | `the update did not finish` |
+
+Fix the cause, then run `gos v update NAME` in DIR. If the update stopped before its plan, the working
+copy stays at the shared root until you run that update. There, `gos v status` may name the tip of
+`trunk` and a plain `gos v update`. Do not run that plain update, because it goes to the tip of `trunk`
+and not to NAME.
 
 When the locator is missing, run `gos v open --repository REPO --checkout ID` in DIR, then `gos v
 update NAME`. The open writes the restore guard, as each rebuild of a lost locator does. While the
