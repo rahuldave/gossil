@@ -573,6 +573,11 @@ both forms of output. `task list` accepts these options:
 - `-a` or `--all` adds the tasks that are `done` or `cancelled`.
 - `-s STATUS` or `--status STATUS` keeps the tasks in that status. Without `--all`, a
   `done` or `cancelled` task stays out.
+- `--branch NAME` keeps only the tasks with a commit on the branch NAME of the code.
+  A task has such a commit when a live point of a change names the task and a
+  check-in of the code on NAME. Gest lacks the option. `private:NAME` and
+  `shared:NAME` take the check-ins of one scope only, as in a version name. The [issue read guide](issue-read.md#tasks-by-branch) gives the
+  rule.
 - `-j` or `--json` prints JSON.
 - `--no-color` and `--no-pager` change nothing.
 
@@ -609,6 +614,8 @@ The two read commands exit with these statuses of CLI-05:
 |---|---|---|
 | Success | 0 | None |
 | A parser failure, such as an unknown option, an extra argument or no ID | 2 | `gossil: ` and the problem, then the usage line |
+| A `--branch NAME` of `task list` that no branch of the code holds | 1 | `gossil: no branch of the code is named NAME; gos v branch list -a lists the branches` |
+| A `--branch` prefix other than `private:` and `shared:` | 69 | `gossil: the prefix PREFIX: is not supported in this build; a branch name takes the prefix private: or shared:` |
 | An option that this build does not support | 69 | `gossil: issue task COMMAND option --NAME is not available in this build`, where `COMMAND` is `list` or `show` |
 | An invalid prefix, such as `L` | 64 | `gossil: Id prefix must contain only characters k-z, found 'L'` |
 | A prefix that names no task | 66 | `gossil: not found: id prefix 'PREFIX'` |

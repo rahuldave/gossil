@@ -15,12 +15,16 @@
 //! A check-in C of a point whose bytes the SQLite file lacks, and a working file of a C that
 //! `gos v purge` removed, read as unavailable.
 //!
+//! `gos i task list --branch NAME` calls [`LocalOwnerRepository::tasks_on_branch`]. It reads
+//! the rows of `g_change_point` that `points_at` reads, with the same rule of a live point, and
+//! finds each task whose live point names a check-in of the code on the branch NAME.
+//!
 //! ## Recommendations
 //! Keep each lookup on the derived rows of `g_change_point` and `g_change_commit`, which the
 //! full proof compares with the records.
 use super::change_bind::{ALL_POINTS, PointEntry};
 use super::change_store::{text, texts};
-use super::recorded_history::bounded_rows;
+use super::recorded_history::{bounded_rows, bounded_scalar};
 use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, StorageError};
 use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
@@ -53,6 +57,28 @@ const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_com
 
 /// Say whether the SQLite file holds the bytes of an artifact.
 const HELD: &str = "SELECT count(*) FROM blob WHERE uuid=?1 AND size>=0";
+
+/// Say whether a check-in of the code holds the branch name ?1, in the scope ?2: 0 for
+/// either scope, 1 for a public check-in and 2 for a private one. A branch of a compartment
+/// is no branch of the code (CBR-01).
+const CODE_BRANCH: &str = "SELECT EXISTS(SELECT 1 FROM tagxref x WHERE x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') AND x.tagtype>0 AND x.value=?1 AND x.value NOT GLOB 'gossil-compartment/*' AND (?2=0 OR EXISTS(SELECT 1 FROM private p WHERE p.rid=x.rid)=?2-1))";
+
+/// Find the task of each live point that names a check-in of the code on the branch ?1, in
+/// the scope ?2 of [`CODE_BRANCH`]. A live point is neither a withdrawal nor withdrawn. A
+/// check-in member of the code is one that names no declared compartment, as in
+/// [`CODE_MEMBERS`].
+const TASKS_ON_BRANCH: &str = "SELECT DISTINCT s.member_ref FROM g_change_point s JOIN g_change_point c ON c.scope_key='combined' AND c.payload_hash=s.payload_hash AND c.member_kind='checkin' JOIN blob b ON b.uuid=c.member_ref JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE s.scope_key='combined' AND s.member_kind='state' AND x.value=?1 AND (?2=0 OR EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)=?2-1) AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=c.compartment_id AND g.declaration_payload IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM g_change_supersedes w WHERE w.scope_key='combined' AND (w.successor=s.payload_hash OR w.predecessor=s.payload_hash)) ORDER BY 1";
+
+/// [`LocalOwnerRepository::tasks_on_branch`] gives the tasks that it found, or the message
+/// that no branch of the code holds the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BranchTasks {
+    /// A branch of the code holds the name. The set holds the full Gest ID of each task that
+    /// a live point names beside a check-in of the code on that branch.
+    Tasks(std::collections::BTreeSet<String>),
+    /// No branch of the code holds the name, and the string is the message that says so.
+    NoBranch(String),
+}
 
 /// What `gos v change show --at` looks up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,6 +546,75 @@ impl LocalOwnerRepository {
                 (&mut work, &mut parse),
             )
             .await
+        }
+        .await;
+        let result = tx.record(result);
+        tx.rollback().await?;
+        result
+    }
+
+    /// Find the tasks that have a commit on a branch of the code, for `gos i task list
+    /// --branch NAME`, and change nothing.
+    ///
+    /// A task has a commit on the branch when a live point names the task and names a
+    /// check-in of the code whose branch is NAME (section "The issues compartment" of the
+    /// compartment branches amendment). A live point is neither a withdrawal nor withdrawn.
+    /// A point of a done change counts. A check-in before the start of the branch is on
+    /// another branch, and a Git commit is on no branch of the code. A plain NAME takes both
+    /// scopes, `private:NAME` only private check-ins and `shared:NAME` only public ones. The
+    /// call runs the checks of each command, then reads in one snapshot.
+    /// # Arguments
+    /// * `name` - The branch name, with `private:` or `shared:` before it, or none.
+    /// * `limits` - The ceilings of one artifact and one row.
+    /// # Returns
+    /// The tasks, or the words that say that no branch of the code holds the name. An empty
+    /// name and a name over 255 bytes name no branch.
+    /// # Errors
+    /// Refuses a prefix other than `private:` and `shared:` with status 69, and gives the
+    /// refusals of the checks of each command, exhausted ceilings and SQL failures.
+    /// # Examples
+    /// ```no_run
+    /// use gossil::storage::{AdmissionLimits, BranchTasks, LocalOwnerRepository, StorageError};
+    /// async fn on_b(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    ///     -> Result<BranchTasks, StorageError> {
+    ///     owner.tasks_on_branch("B", limits).await
+    /// }
+    /// ```
+    pub async fn tasks_on_branch(
+        &mut self,
+        name: &str,
+        limits: AdmissionLimits,
+    ) -> Result<BranchTasks, StorageError> {
+        let (bare, scope) = match super::branches::branch_name(name) {
+            Ok(found) => found,
+            Err(error) if crate::storage::unsupported(&error) => return Err(error),
+            Err(error) => return Ok(BranchTasks::NoBranch(error.to_string())),
+        };
+        let scope = Value::Integer(match scope {
+            super::version_name::NameScope::Either => 0,
+            super::version_name::NameScope::Shared => 1,
+            super::version_name::NameScope::Private => 2,
+        });
+        let (content, mut work, _) = super::verification::proof_ledgers(limits)?;
+        let limits = AdmissionLimits {
+            content,
+            parser: limits.parser,
+        };
+        let mut tx = self.store.begin_read().await?;
+        let result = async {
+            tx.check_admission_budgeted(&self.principal, &mut work)
+                .await?;
+            tx.check_recording_state(&self.principal, limits, &mut work)
+                .await?;
+            let args = vec![Value::Text(bare.into()), scope];
+            if bounded_scalar(&mut tx, CODE_BRANCH, args.clone(), &mut work).await? == 0 {
+                return Ok(BranchTasks::NoBranch(format!(
+                    "no branch of the code is named {name}; gos v branch list -a lists the branches"
+                )));
+            }
+            let rows =
+                bounded_rows(&mut tx, TASKS_ON_BRANCH, args, usize::MAX, 256, &mut work).await?;
+            Ok(BranchTasks::Tasks(texts(&rows)?.into_iter().collect()))
         }
         .await;
         let result = tx.record(result);

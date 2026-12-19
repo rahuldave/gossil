@@ -22,6 +22,8 @@ bound to the checkout. Before `gos i init` binds a project, both commands exit w
 - `-s STATUS` or `--status STATUS` keeps only the tasks in that status. As in Gest, the default list
   leaves out a `done` task also when `--status done` asks for it. To list the done tasks, use
   `--all --status done`.
+- `--branch NAME` keeps only the tasks that have a commit on the branch NAME of the code. Gest lacks the
+  option. The section [Tasks by branch](#tasks-by-branch) gives the rule.
 - `-j` or `--json` prints JSON.
 
 `task show` takes one task ID or prefix, and `-j` or `--json`. Both commands accept the global
@@ -66,6 +68,24 @@ repository. It does not compare the rows with the artifacts. `gos v verify` does
 `gos v verify --issue` does. It replays the artifact of the task, compares the rows of the task with that
 replay, and prints the task from its artifact. Both commands first run the checks of each command, which
 the [native storage guide](native-storage.md#check-a-repository) lists.
+
+## Tasks by branch
+
+`task list --branch NAME` keeps a task when a live point names the task and a check-in of the code whose
+branch is NAME. A live point is neither withdrawn nor a withdrawal. A point of a done change still
+counts. A commit with a current change writes such a point, and so does `gos v change link` with
+`--checkin`. A check-in from before the start of the branch is on another branch. A Git commit is on no
+branch of the code, so a point of `gos v change bind` counts for no NAME.
+
+A plain NAME takes the private and the shared check-ins on the branch of that name. `private:NAME` takes
+only the private ones, and `shared:NAME` only the public ones. `--branch` narrows the list that the other
+options give, in the same order, so a done task needs `--all` here too. `task list` exits with status 1
+for a NAME that no branch of the code holds. An empty NAME and the name of a branch of a compartment are
+such names. It exits with status 69 for another prefix, such as `tag:`.
+
+The command reads the rows of `g_change_point` in the same read snapshot as the tasks, through
+`tasks_on_branch` in `src/storage/change_at.rs`. It takes no write lock and writes no row.
+`tests/task_branch_cli.rs` holds the cases.
 
 ## Order of the list
 

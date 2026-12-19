@@ -179,6 +179,13 @@ $ gos i task list --json
 The JSON of a task is the same in `create`, `list` and `show`. Only the list
 leaves out the empty `notes` field, as Gest does.
 
+With `--branch NAME`, the list keeps only the tasks that have a commit on the
+branch NAME. A task has one when a point of its change names the task and a
+check-in on NAME. A commit with a current change writes such a point. The text
+output and the JSON output keep their form. The command exits with status 1 when
+no branch holds NAME. The
+[issue read guide](issue-read.md#tasks-by-branch) gives the rule.
+
 ## Show one task
 
 `gos i task show ID` prints one task. The ID can be a prefix of the task ID,

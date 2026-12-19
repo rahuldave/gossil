@@ -327,10 +327,14 @@ const TASK_CREATE_DETAILS: &str = "\nCreate a private task in the Gest project o
 /// The help text of `issue task list` after its summary.
 const TASK_LIST_DETAILS: &str = "\nList the tasks of the project bound to the open checkout, newest first.\n\
      Without --all, a task that is done or cancelled is left out. The text output\n\
-     is provisional; --json prints the JSON of Gest.\n\n\
+     is provisional; --json prints the JSON of Gest. With --branch NAME, the list\n\
+     keeps only the tasks with a commit on the branch NAME of the code: a live\n\
+     point of a change names the task and a check-in on NAME. A NAME that no\n\
+     branch of the code holds exits with status 1.\n\n\
      Options:\n\
      \x20 -a, --all              Show all tasks, including resolved\n\
      \x20 -s, --status <STATUS>  Filter by status\n\
+     \x20 --branch <NAME>        Only tasks with a commit on this branch (Gossil only)\n\
      \x20 -j, --json             Emit output as JSON\n\
      \x20 --no-color             Accepted; the output has no color\n\
      \x20 --no-pager             Accepted; the output is not paged\n\

@@ -331,6 +331,7 @@ const CASES: &[Case] = &[
     ),
     case(&["i", "task", "create", "-d", "d", "second"], Kind::Write),
     case(&["i", "task", "list"], Kind::Read),
+    case(&["i", "task", "list", "--branch", "trunk"], Kind::Read),
     case(&["i", "task", "show", "{task}"], Kind::Read),
     case(&["v", "change", "start", "task:{task}"], Kind::Write),
     case(

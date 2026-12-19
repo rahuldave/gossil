@@ -56,13 +56,13 @@ pub use repository::check_capture_name;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, AtRef, BoundWorkingCopy, BranchEntry, BranchInfo,
     BranchListRequest, BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest,
-    BranchState, CHECKOUT_LOCATION, CHECKOUT_ROOT, CaptureOutcome, CaptureRequest, CatRequest,
-    ChangeBind, ChangeBound, ChangeDescribe, ChangeEntry, ChangeFinish, ChangeFinished, ChangeLink,
-    ChangeNew, ChangeQuery, ChangeSource, ChangeStart, ChangeStarted, CheckoutStatus, CheckoutView,
-    ClaimedPath, ClockDate, CloseRequest, CommitChange, CommitOptions, CommittedPoint,
-    CompartmentCheckIn, CompartmentEntry, CompartmentStatus, CreateOptions, DefaultLocation,
-    DiffRequest, FileAction, FileChange, ForkOutcome, ForkRequest, FossilLock, HeldPath,
-    InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LinkCheckin,
+    BranchState, BranchTasks, CHECKOUT_LOCATION, CHECKOUT_ROOT, CaptureOutcome, CaptureRequest,
+    CatRequest, ChangeBind, ChangeBound, ChangeDescribe, ChangeEntry, ChangeFinish, ChangeFinished,
+    ChangeLink, ChangeNew, ChangeQuery, ChangeSource, ChangeStart, ChangeStarted, CheckoutStatus,
+    CheckoutView, ClaimedPath, ClockDate, CloseRequest, CommitChange, CommitOptions,
+    CommittedPoint, CompartmentCheckIn, CompartmentEntry, CompartmentStatus, CreateOptions,
+    DefaultLocation, DiffRequest, FileAction, FileChange, ForkOutcome, ForkRequest, FossilLock,
+    HeldPath, InitializeOptions, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LinkCheckin,
     LocalOwnerRepository, MaterializeKind, NamedChange, OtherLeaf, PathsChange, PathsEdit,
     PathsEdited, PendingAdd, PointAt, PointEntry, PointMember, PointUnlink, PointWritten, PointsAt,
     PrivateIssueRequest, PrivateRecordWrite, PrivateRecordingOutcome, PrivateRecordingRequest,
@@ -197,7 +197,7 @@ impl StorageError {
     /// * `message` - What is unsupported, and why.
     /// # Returns
     /// An error whose source is [`Unsupported`], so that the CLI can exit 69.
-    fn unsupported(message: impl Into<String>) -> Self {
+    pub(crate) fn unsupported(message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
             operation: message.clone(),
