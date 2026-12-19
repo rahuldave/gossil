@@ -6,7 +6,8 @@
 //! The parsers and printers are pure functions. The two handlers take a repository
 //! that the caller has already opened and write the output. They do not open a
 //! repository, read global flags or print a diagnostic. [`task_list`] reads every
-//! issue through [`LocalOwnerRepository::list_private_issues`]. [`task_show`] finds one
+//! issue through [`LocalOwnerRepository::list_private_issues`], and with `--branch` keeps
+//! the tasks that [`LocalOwnerRepository::tasks_on_branch`] finds. [`task_show`] finds one
 //! task with [`LocalOwnerRepository::find_task`] and proves it with
 //! [`LocalOwnerRepository::verify_issue`]. The caller maps each error to its exit
 //! status with [`UsageError::exit_code`] or [`ReadError::exit_code`].
@@ -32,7 +33,8 @@ use crate::gest_model::primitives::{Id, TaskStatus};
 use crate::gest_model::task::Model;
 use crate::gest_task_values::TaskValues;
 use crate::storage::{
-    IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository, StorageError,
+    BranchTasks, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
+    StorageError,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
@@ -42,7 +44,7 @@ use std::process::ExitCode;
 
 /// The usage line of `task list`.
 const LIST_USAGE: &str =
-    "Usage: gossil issue task list [-a|--all] [-s|--status STATUS] [-j|--json]";
+    "Usage: gossil issue task list [-a|--all] [-s|--status STATUS] [--branch NAME] [-j|--json]";
 
 /// The usage line of `task show`.
 const SHOW_USAGE: &str = "Usage: gossil issue task show [-j|--json] ID";
@@ -56,6 +58,9 @@ pub(crate) struct TaskListOptions {
     pub(crate) status: Option<TaskStatus>,
     /// Print JSON, as `-j` or `--json`.
     pub(crate) json: bool,
+    /// Show only the tasks with a commit on this branch of the code, as `--branch`. Gest
+    /// lacks the option, and Gossil adds it (CBR-T27).
+    pub(crate) branch: Option<String>,
 }
 
 /// The options that `task show` accepts in this build.
@@ -135,16 +140,24 @@ pub(crate) enum ReadError {
     Storage(StorageError),
     /// The output could not be written.
     Output(std::io::Error),
+    /// No branch of the code holds the name of `--branch`, and the string is the message that
+    /// says so.
+    NoBranch(String),
+    /// The name of `--branch` has a prefix other than `private:` and `shared:`.
+    BranchPrefix(StorageError),
 }
 impl ReadError {
     /// Give the exit status of the failure, as CLI-05 maps it.
     /// # Returns
-    /// 64 for an invalid prefix, 66 for a missing or ambiguous task, and 74 for a
-    /// storage or output failure.
+    /// 1 for a branch that no branch of the code holds, 64 for an invalid prefix, 66 for a
+    /// missing or ambiguous task, 69 for an unknown prefix of the name of `--branch`, and 74
+    /// for a storage or output failure.
     pub(crate) fn exit_code(&self) -> u8 {
         match self {
+            Self::NoBranch(_) => 1,
             Self::Lookup(LookupError::InvalidPrefix(_)) => 64,
             Self::Lookup(_) => 66,
+            Self::BranchPrefix(_) => 69,
             Self::Storage(_) | Self::Output(_) => 74,
         }
     }
@@ -158,8 +171,9 @@ impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Lookup(error) => write!(f, "{error}"),
-            Self::Storage(error) => write!(f, "{error}"),
+            Self::Storage(error) | Self::BranchPrefix(error) => write!(f, "{error}"),
             Self::Output(error) => write!(f, "cannot write the output: {error}"),
+            Self::NoBranch(words) => f.write_str(words),
         }
     }
 }
@@ -294,6 +308,13 @@ const LIST_SPECS: &[Spec] = &[
         long: "json",
         short: Some('j'),
         takes_value: false,
+        supported: true,
+    },
+    // Gest lacks `--branch`, and Gossil adds it.
+    Spec {
+        long: "branch",
+        short: None,
+        takes_value: true,
         supported: true,
     },
     Spec {
@@ -560,6 +581,7 @@ pub(crate) fn parse_task_list_args(args: &[OsString]) -> Result<TaskListOptions,
                     ))
                 })?);
             }
+            ("branch", Some(text)) => options.branch = Some(text),
             ("all", _) => options.all = true,
             _ => options.json = true,
         }
@@ -767,6 +789,10 @@ pub(crate) fn task_show_text(task: &Task<'_>) -> Vec<u8> {
 }
 
 /// Run `task list` on an open repository.
+///
+/// With `--branch NAME`, the list keeps only the selected tasks that have a commit on the
+/// branch NAME of the code, through [`LocalOwnerRepository::tasks_on_branch`], in the order
+/// of the list.
 /// # Arguments
 /// * `repo` - The admitted owner repository.
 /// * `project_id` - List only the tasks of this project, when given.
@@ -776,7 +802,8 @@ pub(crate) fn task_show_text(task: &Task<'_>) -> Vec<u8> {
 /// # Returns
 /// Success after the whole output is written.
 /// # Errors
-/// Refuses a failed list call and a failed write.
+/// Refuses a failed list call, a branch that no branch of the code holds, and a failed
+/// write.
 pub(crate) async fn task_list(
     repo: &mut LocalOwnerRepository,
     project_id: Option<&Id>,
@@ -788,13 +815,36 @@ pub(crate) async fn task_list(
         .list_private_issues(limits)
         .await
         .map_err(ReadError::Storage)?;
-    let selected = select(&tasks(&tickets), project_id, options);
+    let mut selected = select(&tasks(&tickets), project_id, options);
+    if let Some(name) = &options.branch {
+        let found = repo.tasks_on_branch(name, limits.admission).await;
+        match found.map_err(branch_failure)? {
+            BranchTasks::Tasks(on) => {
+                selected.retain(|task| on.contains(&task.values.gest_id.to_string()));
+            }
+            BranchTasks::NoBranch(words) => return Err(ReadError::NoBranch(words)),
+        }
+    }
     let bytes = if options.json {
         task_list_json(&selected)
     } else {
         task_list_text(&selected)
     };
     out.write_all(&bytes).map_err(ReadError::Output)
+}
+
+/// Turn a refusal of [`LocalOwnerRepository::tasks_on_branch`] into a failure of the read.
+/// # Arguments
+/// * `error` - The refusal.
+/// # Returns
+/// [`ReadError::BranchPrefix`] for an unknown prefix of the name, with status 69, and
+/// [`ReadError::Storage`] for each other refusal, with status 74.
+fn branch_failure(error: StorageError) -> ReadError {
+    if crate::storage::unsupported(&error) {
+        ReadError::BranchPrefix(error)
+    } else {
+        ReadError::Storage(error)
+    }
 }
 
 /// Run `task show` on an open repository.
@@ -864,7 +914,8 @@ pub(crate) async fn task_show(
 /// * `args` - The arguments after `task list`.
 /// # Returns
 /// Status 0 after the output on stdout. Otherwise the status of the failure after its
-/// diagnostic on stderr: 2 or 69 for the arguments, 78 outside an open checkout or
+/// diagnostic on stderr: 2 or 69 for the arguments, 1 for a `--branch` that no branch of
+/// the code holds, 69 for an unknown prefix of its name, 78 outside an open checkout or
 /// before `issue init`, and 74 for a storage failure or a failed write to stdout. A
 /// lock timeout gives 74 only when the second attempt refuses too.
 pub(super) fn run_list(args: &[OsString]) -> ExitCode {
@@ -1005,11 +1056,13 @@ fn usage_failure(error: UsageError) -> IssueFailure {
 /// # Arguments
 /// * `error` - The failure.
 /// # Returns
-/// Status 64, 66 or 74. A storage error prints as it is, as `issue init` prints it.
+/// Status 1, 64, 66, 69 or 74. A storage error and the refusal of a prefix of a branch
+/// name print as they are, as `issue init` prints a storage error.
 /// Every other failure gets the prefix `gossil: `.
 fn read_failure(error: ReadError) -> IssueFailure {
     let (message, locked) = match &error {
         ReadError::Storage(cause) => (cause.to_string(), crate::vcs_open::is_locked(cause)),
+        ReadError::BranchPrefix(cause) => (cause.to_string(), false),
         other => (format!("gossil: {other}"), false),
     };
     IssueFailure {

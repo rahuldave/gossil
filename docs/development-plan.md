@@ -235,7 +235,8 @@ Done in 0.65.0:
   state. A backup keeps the lock,
   and a restore keeps the lock state of the repository.
 - **Issues.** `gos i init`, `task create`, `task list` and `task show` store and
-  read private Gest tasks beside the check-ins, as Fossil tickets.
+  read private Gest tasks beside the check-ins, as Fossil tickets. `task list
+  --branch NAME` keeps the tasks that have a commit on the branch NAME of the code.
 - **Source registry.** `source add` registers a Git repository in a private
   entry of the SQLite file. It reads the Git repository through the read-only
   [Git reader](git-reader.md), and writes nothing into it. `source locate` adds
@@ -570,7 +571,8 @@ refuses each other recognised command with status 69. The
 [`issue task create`](cli.md#create-a-task), and `tests/issue_task_cli.rs` holds
 its controls. The handlers of `task list` and `task show` are in
 `product::issue_read`, and `tests/issue_read_cli.rs` holds the controls of the
-two commands. The [issue read guide](issue-read.md) gives their output.
+two commands. `tests/task_branch_cli.rs` holds the controls of `task list
+--branch`. The [issue read guide](issue-read.md) gives their output.
 
 `tests/issue_demo.rs` runs the walk-through of the [issue guide](issues.md) on the
 real `gos` binary. Its ignored test reads the demo repository with stock Fossil

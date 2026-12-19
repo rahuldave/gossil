@@ -98,13 +98,18 @@ fn ids(tasks: &[Task<'_>]) -> Vec<String> {
 }
 
 #[test]
-/// `task list` accepts `--all`, `--status` and `--json` in every Clap spelling, and
-/// the global `--no-color` and `--no-pager`.
+/// `task list` accepts `--all`, `--status` and `--json` in every Clap spelling, the
+/// global `--no-color` and `--no-pager`, and the `--branch` of Gossil.
 fn the_list_parser_accepts_the_supported_options() {
     let all = |status, json| TaskListOptions {
         all: true,
         status,
         json,
+        branch: None,
+    };
+    let branch = |name: &str| TaskListOptions {
+        branch: Some(name.to_owned()),
+        ..TaskListOptions::default()
     };
     for (args, expected) in [
         (&[][..], TaskListOptions::default()),
@@ -121,6 +126,16 @@ fn the_list_parser_accepts_the_supported_options() {
         (
             &["--no-color", "-a", "--no-pager", "--status", "cancelled"],
             all(Some(TaskStatus::Cancelled), false),
+        ),
+        (&["--branch", "B"], branch("B")),
+        (&["--branch=private:B"], branch("private:B")),
+        (&["--branch="], branch("")),
+        (
+            &["-a", "--branch", "trunk"],
+            TaskListOptions {
+                all: true,
+                ..branch("trunk")
+            },
         ),
     ] {
         assert_eq!(parse_task_list_args(&os(args)), Ok(expected), "{args:?}");
@@ -141,6 +156,12 @@ fn the_list_parser_refuses_malformed_arguments() {
         (&["-s"], "a value is required for '--status'"),
         (&["--status"], "a value is required for '--status'"),
         (&["--tag"], "a value is required for '--tag'"),
+        (&["--branch"], "a value is required for '--branch'"),
+        (&["--branch", "-a"], "a value is required for '--branch'"),
+        (
+            &["--branch", "B", "--branch=E"],
+            "the argument '--branch' cannot be used more than once",
+        ),
         (&["--all=yes"], "unexpected value for '--all'"),
         (
             &["--all", "-a"],
@@ -349,6 +370,7 @@ fn the_selection_filters_and_orders_as_gest() {
         all,
         status: Some(status),
         json: false,
+        branch: None,
     };
     assert!(pick(None, status(TaskStatus::Done, false)).is_empty());
     assert_eq!(pick(None, status(TaskStatus::Done, true)), [id("n")]);
@@ -524,6 +546,27 @@ fn the_errors_map_to_their_exit_codes() {
         read_failure(output),
         IssueFailure::new(74, "gossil: cannot write the output: closed")
     );
+    let missing = ReadError::NoBranch("no branch of the code is named x".into());
+    assert_eq!(missing.exit_code(), 1);
+    assert_eq!(
+        read_failure(missing),
+        IssueFailure::new(1, "gossil: no branch of the code is named x")
+    );
+    let prefix = ReadError::BranchPrefix(crate::storage::StorageError::unsupported("gossil: no"));
+    assert_eq!(prefix.exit_code(), 69);
+    assert_eq!(read_failure(prefix), IssueFailure::new(69, "gossil: no"));
+    // Another refusal of the storage, an unsupported one included, keeps its 74.
+    let other = ReadError::Storage(crate::storage::StorageError::unsupported("gossil: no"));
+    assert_eq!(other.exit_code(), 74);
+    assert_eq!(other.to_string(), "gossil: no");
+    // A refusal of the branch read keeps 69 only for an unknown prefix.
+    let refused = branch_failure(crate::storage::StorageError::unsupported("gossil: no"));
+    assert_eq!(
+        (refused.exit_code(), refused.to_string()),
+        (69, "gossil: no".to_owned())
+    );
+    let failed = branch_failure(crate::storage::StorageError::unusable("gone"));
+    assert_eq!(failed.exit_code(), 74);
 }
 
 #[test]

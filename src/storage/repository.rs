@@ -156,7 +156,7 @@ pub use change_done::{ChangeDescribe, ChangeFinish, ChangeFinished, ChangeNew};
 /// The module is a child of this one so that it shares the owner's admission.
 #[path = "change_at.rs"]
 mod change_at;
-pub use change_at::{AtRef, PointAt, PointsAt};
+pub use change_at::{AtRef, BranchTasks, PointAt, PointsAt};
 /// Write the native version and the point of a change in the transaction of a commit.
 ///
 /// The module is a child of this one so that it shares the owner's admission.

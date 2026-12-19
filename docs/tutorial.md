@@ -1569,6 +1569,18 @@ Closed checkout native; its files stay in ~/demo/native
 $ cd ~/demo/hello
 ```
 
+`gos i task list --branch NAME` lists only the tasks that have a commit on the branch NAME. A task has one
+when a point of its change names the task and a check-in on NAME. The task of the point above has a commit on
+`names`, and no task has one on `plans`:
+
+```text
+$ gos i task list --branch names
+nsuztslk  open         P1    Greet a list of names
+$ gos i task list --branch plans
+$ gos i task list --branch nosuch  # exit status 1
+gossil: no branch of the code is named nosuch; gos v branch list -a lists the branches
+```
+
 The [command reference](cli.md#commit-the-code-with-its-change) gives the rules.
 
 ## Verify the repository

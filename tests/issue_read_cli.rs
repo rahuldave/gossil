@@ -475,7 +475,7 @@ fn refused_arguments_exit_2_or_69() {
     let home = temp.path();
     let (repo, _) = fixture(home);
     let before = file_bytes(&repo);
-    let list = "\nUsage: gossil issue task list [-a|--all] [-s|--status STATUS] [-j|--json]\n";
+    let list = "\nUsage: gossil issue task list [-a|--all] [-s|--status STATUS] [--branch NAME] [-j|--json]\n";
     let show = "\nUsage: gossil issue task show [-j|--json] ID\n";
     for (args, text) in [
         (
