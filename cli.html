@@ -795,6 +795,11 @@ both forms of output. <code>task list</code> accepts these options:</p>
 <li><code>-a</code> or <code>--all</code> adds the tasks that are <code>done</code> or <code>cancelled</code>.</li>
 <li><code>-s STATUS</code> or <code>--status STATUS</code> keeps the tasks in that status. Without <code>--all</code>, a
 <code>done</code> or <code>cancelled</code> task stays out.</li>
+<li><code>--branch NAME</code> keeps only the tasks with a commit on the branch NAME of the code.
+A task has such a commit when a live point of a change names the task and a
+check-in of the code on NAME. Gest lacks the option. <code>private:NAME</code> and
+<code>shared:NAME</code> take the check-ins of one scope only, as in a version name. The <a href="issue-read.html#tasks-by-branch">issue read guide</a> gives the
+rule.</li>
 <li><code>-j</code> or <code>--json</code> prints JSON.</li>
 <li><code>--no-color</code> and <code>--no-pager</code> change nothing.</li>
 </ul>
@@ -840,6 +845,16 @@ second refusal gives 74.</p>
 <td>A parser failure, such as an unknown option, an extra argument or no ID</td>
 <td>2</td>
 <td><code>gossil: </code> and the problem, then the usage line</td>
+</tr>
+<tr>
+<td>A <code>--branch NAME</code> of <code>task list</code> that no branch of the code holds</td>
+<td>1</td>
+<td><code>gossil: no branch of the code is named NAME; gos v branch list -a lists the branches</code></td>
+</tr>
+<tr>
+<td>A <code>--branch</code> prefix other than <code>private:</code> and <code>shared:</code></td>
+<td>69</td>
+<td><code>gossil: the prefix PREFIX: is not supported in this build; a branch name takes the prefix private: or shared:</code></td>
 </tr>
 <tr>
 <td>An option that this build does not support</td>

@@ -1254,6 +1254,14 @@ print(&quot;Hello, names!&quot;)
 $ gos v close
 Closed checkout native; its files stay in ~/demo/native
 $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>gos i task list --branch NAME</code> lists only the tasks that have a commit on the branch NAME. A task has one
+when a point of its change names the task and a check-in on NAME. The task of the point above has a commit on
+<code>names</code>, and no task has one on <code>plans</code>:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb72"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos i task list --branch names
+nsuztslk  open         P1    Greet a list of names
+$ gos i task list --branch plans
+$ gos i task list --branch nosuch  # exit status 1
+gossil: no branch of the code is named nosuch; gos v branch list -a lists the branches</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The <a href="cli.html#commit-the-code-with-its-change">command reference</a> gives the rules.</p>
 </section>
 <section id="verify-the-repository" class="level2">
@@ -1261,7 +1269,7 @@ $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="cod
 <p>Each command above checks only what it reads and writes. <code>gos v verify</code> checks the whole repository. It
 replays every check-in and every task, compares each table with that replay, and changes nothing. With
 <code>--issue ID</code>, it checks one task:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb72"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb73"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v verify --repository ~/demo/hello.gossil
 verified: 26 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1283,7 +1291,7 @@ the closes and the tags, which are not check-ins. The 3 issues are the project a
 <code>fossil backup</code>. The copy is safe while another <code>gos</code> command, such as a commit of your agent,
 writes to the file. A plain <code>cp</code> at that moment can give a torn copy, which mixes two states of the
 file. With a folder as the target, the backup gets the name of the repository file:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb73"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb74"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ mkdir ~/demo/backups
 $ gos v backup --repository ~/demo/hello.gossil ~/demo/backups
 Backed up repository caeb2e5696fe8fdf5fda9f369102245231429e9f to ~/demo/backups/hello.gossil (892928 bytes)
 The backup holds every private file, check-in and task of the repository. Keep it private: never push it, serve it or put it where others can read it.
@@ -1297,7 +1305,7 @@ backup to the same file needs <code>--overwrite</code>. A backup with <code>--ov
 good backup with a file that <code>gos v verify</code> refuses.</p>
 <p>To go back to the backup, restore it. Before it writes, the restore keeps the current repository in a
 file beside it:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb74"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb75"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore ~/demo/backups/hello.gossil
 Restored repository caeb2e5696fe8fdf5fda9f369102245231429e9f at ~/demo/hello.gossil from ~/demo/backups/hello.gossil
 The repository from before the restore is in ~/demo/hello.gossil.before-restore-20261209T014137Z; it holds all private data, so remove it once the restore is right
 Work recorded after the backup is gone from the repository, and each checkout keeps its files. gos v status shows a file changed after the backup as E, and a deleted file as !
@@ -1306,7 +1314,7 @@ Run gos v verify --repository ~/demo/hello.gossil to prove the history
 $ rm ~/demo/hello.gossil.before-restore-*</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The restore wrote a restore guard. Until you clear it, Gossil writes no public check-in, branch or tag.
 List the working files that no path pattern claims now, then clear the guard:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb75"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore-done
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb76"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v backup --repository ~/demo/hello.gossil --restore-done
 This repository holds a restore guard: a restore went back to an older copy of this repository, and so to an older list of path patterns. A working file that was private may now look like code, and a commit on trunk or a shared branch would make its bytes public. Until the guard is cleared, Gossil writes nothing public.
 Working copy work at &#x27;~/demo/hello&#x27;: Git holds its code, so gos v add there takes only the paths of the compartments, and gos v commit records no code
 Working files to check: 0. A working file of the code that changed after the backup, or that came from a private branch after it, is not in the list: gos v status shows it as E, so check that it holds no private bytes before a public commit. A working copy that is not registered, such as one that the restore named as not in the backup, is not checked: open it again with gos v open first
@@ -1326,7 +1334,7 @@ says what a restore does to each checkout.</p>
 <p>On a server or a computer where agents work, lock the repository file. Stock Fossil then refuses the
 file. No stock command that opens it as a repository can show your private data, serve it or destroy
 the Gossil tables. On your own computer, leave the file unlocked. A new repository is unlocked.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb76"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb77"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v lock --repository ~/demo/hello.gossil
 locked ~/demo/hello.gossil against stock Fossil
 Stock Fossil now refuses to open this file as a repository, with &quot;not a valid repository&quot;.
 These stop working on this file:

@@ -221,7 +221,7 @@ refuse it. <code>unlock</code> drops the trigger, and <code>info</code> and <cod
 state. A backup keeps the lock,
 and a restore keeps the lock state of the repository.</li>
 <li><strong>Issues.</strong> <code>gos i init</code>, <code>task create</code>, <code>task list</code> and <code>task show</code> store and
-read private Gest tasks beside the check-ins, as Fossil tickets.</li>
+read private Gest tasks beside the check-ins, as Fossil tickets. <code>task list --branch NAME</code> keeps the tasks that have a commit on the branch NAME of the code.</li>
 <li><strong>Source registry.</strong> <code>source add</code> registers a Git repository in a private
 entry of the SQLite file. It reads the Git repository through the read-only
 <a href="git-reader.html">Git reader</a>, and writes nothing into it. <code>source locate</code> adds
@@ -508,7 +508,7 @@ refuses each other recognised command with status 69. The
 <a href="cli.html#create-a-task"><code>issue task create</code></a>, and <code>tests/issue_task_cli.rs</code> holds
 its controls. The handlers of <code>task list</code> and <code>task show</code> are in
 <code>product::issue_read</code>, and <code>tests/issue_read_cli.rs</code> holds the controls of the
-two commands. The <a href="issue-read.html">issue read guide</a> gives their output.</p>
+two commands. <code>tests/task_branch_cli.rs</code> holds the controls of <code>task list --branch</code>. The <a href="issue-read.html">issue read guide</a> gives their output.</p>
 <p><code>tests/issue_demo.rs</code> runs the walk-through of the <a href="issues.html">issue guide</a> on the
 real <code>gos</code> binary. Its ignored test reads the demo repository with stock Fossil
 and checks that Gossil refuses a copy after <code>fossil rebuild</code>. It then makes a clone with
