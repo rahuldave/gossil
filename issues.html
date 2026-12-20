@@ -147,10 +147,10 @@ of the tasks:</p>
 <p>The JSON of a task is the same in <a href="api/delta.html#create"><code>create</code></a>, <code>list</code> and <code>show</code>. Only the list
 leaves out the empty <code>notes</code> field, as Gest does.</p>
 <p>With <code>--branch NAME</code>, the list keeps only the tasks that have a commit on the
-branch NAME. A task has one when a point of its change names the task and a
-check-in on NAME. A commit with a current change writes such a point. The text
-output and the JSON output keep their form. The command exits with status 1 when
-no branch holds NAME. The
+branch NAME of the code. A task has one when a live point of its change names
+the task and a check-in of the code on NAME. A commit with a current change
+writes such a point. The text output and the JSON output keep their form. The
+command exits with status 1 when no branch of the code holds NAME. The
 <a href="issue-read.html#tasks-by-branch">issue read guide</a> gives the rule.</p>
 </section>
 <section id="show-one-task" class="level2">

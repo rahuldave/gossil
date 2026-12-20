@@ -797,9 +797,10 @@ both forms of output. <code>task list</code> accepts these options:</p>
 <code>done</code> or <code>cancelled</code> task stays out.</li>
 <li><code>--branch NAME</code> keeps only the tasks with a commit on the branch NAME of the code.
 A task has such a commit when a live point of a change names the task and a
-check-in of the code on NAME. Gest lacks the option. <code>private:NAME</code> and
-<code>shared:NAME</code> take the check-ins of one scope only, as in a version name. The <a href="issue-read.html#tasks-by-branch">issue read guide</a> gives the
-rule.</li>
+check-in of the code on NAME. The point names the check-in as a member or as a
+version. Gest lacks the option. <code>private:NAME</code> and <code>shared:NAME</code> take the
+check-ins of one scope only, as in a version name. The
+<a href="issue-read.html#tasks-by-branch">issue read guide</a> gives the rule.</li>
 <li><code>-j</code> or <code>--json</code> prints JSON.</li>
 <li><code>--no-color</code> and <code>--no-pager</code> change nothing.</li>
 </ul>
@@ -852,6 +853,11 @@ second refusal gives 74.</p>
 <td><code>gossil: no branch of the code is named NAME; gos v branch list -a lists the branches</code></td>
 </tr>
 <tr>
+<td>An empty <code>--branch</code> NAME of <code>task list</code>, or one over 255 bytes</td>
+<td>1</td>
+<td><code>gossil: a branch or tag name has 1 to 255 bytes, and this one is empty</code>, or <code>... and this one has SIZE</code></td>
+</tr>
+<tr>
 <td>A <code>--branch</code> prefix other than <code>private:</code> and <code>shared:</code></td>
 <td>69</td>
 <td><code>gossil: the prefix PREFIX: is not supported in this build; a branch name takes the prefix private: or shared:</code></td>
@@ -902,7 +908,10 @@ second refusal gives 74.</p>
 <p>The other failures of the locator and the configuration give the statuses that the
 <a href="#create-the-gest-project-of-a-checkout"><code>init</code> table</a> lists. The parser checks the
 arguments before the command opens the repository. So a parser failure or an
-unsupported option exits with 2 or 69 even outside a checkout.</p>
+unsupported option exits with 2 or 69 even outside a checkout. <code>task list</code> also checks
+the NAME of <code>--branch</code> before the open. So an empty NAME, a NAME over 255 bytes or
+another prefix exits with 1 or 69 outside a working copy too. Such a NAME exits with
+1 or 69 also from a SQLite file that the checks of each command refuse.</p>
 </section>
 </section>
 <section id="initialize-a-repository" class="level2">

@@ -63,16 +63,23 @@ the <a href="native-storage.html#check-a-repository">native storage guide</a> li
 <h2 class="anchored" data-anchor-id="tasks-by-branch">Tasks by branch</h2>
 <p><code>task list --branch NAME</code> keeps a task when a live point names the task and a check-in of the code whose
 branch is NAME. A live point is neither withdrawn nor a withdrawal. A point of a done change still
-counts. A commit with a current change writes such a point, and so does <code>gos v change link</code> with
-<code>--checkin</code>. A check-in from before the start of the branch is on another branch. A Git commit is on no
+counts. A check-in from before the start of the branch is on another branch. A Git commit is on no
 branch of the code, so a point of <code>gos v change bind</code> counts for no NAME.</p>
+<p>The point names the check-in as a member, or as a version of the native history when it has no check-in
+member of the code. A commit with a current change writes such a point. So does <code>gos v change link</code> with
+<code>--checkin</code> of a check-in of the code, or with <code>--version</code> of a version that such a commit wrote.</p>
 <p>A plain NAME takes the private and the shared check-ins on the branch of that name. <code>private:NAME</code> takes
 only the private ones, and <code>shared:NAME</code> only the public ones. <code>--branch</code> narrows the list that the other
-options give, in the same order, so a done task needs <code>--all</code> here too. <code>task list</code> exits with status 1
-for a NAME that no branch of the code holds. An empty NAME and the name of a branch of a compartment are
-such names. It exits with status 69 for another prefix, such as <code>tag:</code>.</p>
-<p>The command reads the rows of <code>g_change_point</code> in the same read snapshot as the tasks, through
-<code>tasks_on_branch</code> in <code>src/storage/change_at.rs</code>. It takes no write lock and writes no row.
+options give, in the same order, so a done task needs <code>--all</code> here too.</p>
+<p><code>task list</code> exits with status 1 for a NAME that no branch of the code holds. An empty NAME and a NAME
+over 255 bytes are such names. So are a name that only a tag holds and the name of a branch of a
+compartment. The command exits with status 69 for another prefix, such as <code>tag:</code>.</p>
+<p>The command checks the name before it opens the SQLite file. So an empty NAME, a NAME over 255 bytes or
+another prefix gets status 1 or 69 outside a working copy too. Such a NAME gets that status also from a
+SQLite file that the checks of each command refuse.</p>
+<p>The command runs the checks of each command once. Then it reads the tasks and the rows of
+<code>g_change_point</code> in one read snapshot, through <code>tasks_on_branch</code> in <code>src/storage/change_at.rs</code>. It takes
+no write lock and writes no row.
 <code>tests/task_branch_cli.rs</code> holds the cases.</p>
 </section>
 <section id="order-of-the-list" class="level2">
