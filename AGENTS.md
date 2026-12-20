@@ -210,8 +210,9 @@ Read and follow @.agents/instructions/prose.md
   provisional, and the JSON output is Gest's. Its guide is
   `docs/issue-read.md`, and `just issue-read-oracle` compares the JSON with a reference `gest`.
   `task list --branch NAME` (slice 4 of the compartment branches amendment, CBR-T27) keeps the tasks
-  that a live point names beside a check-in of the code on the branch NAME, through `tasks_on_branch`
-  in `src/storage/change_at.rs`, in the read snapshot of the list. A NAME that no branch of the code
+  that a live point names beside a check-in of the code on the branch NAME, as a member or as a native
+  version, through `tasks_on_branch` in `src/storage/change_at.rs`, which reads the list and the points in
+  one snapshot. `check_branch_tasks_name` checks NAME before the open. A NAME that no branch of the code
   holds exits 1. `tests/task_branch_cli.rs` holds the cases.
 - Issue demo: `tests/issue_demo.rs` runs the walk-through of the user guide
   `docs/issues.md` on the real binaries. `just issue-demo` runs its ignored part,
@@ -1486,7 +1487,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.86.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.86.2. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -846,6 +846,28 @@ async fn the_list_handler_reads_a_repository_with_check_ins() {
 }
 
 #[tokio::test]
+/// The list handler checks the name of `--branch` itself, as the library call does, also
+/// when no CLI checked it before the open: an empty name names no branch, and another
+/// prefix is refused with 69.
+async fn the_list_handler_checks_the_branch_name() {
+    let (_temp, mut owner, _) = fixture().await;
+    for (name, code) in [
+        ("", 1),
+        (&*"b".repeat(256), 1),
+        ("bad:B", 69),
+        ("nosuch", 1),
+    ] {
+        let options = parse_task_list_args(&os(&["--branch", name])).unwrap();
+        let mut out = Vec::new();
+        let refused = task_list(&mut owner, None, &options, limits(), &mut out)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.exit_code(), code, "{name}: {refused}");
+        assert!(out.is_empty());
+    }
+}
+
+#[tokio::test]
 /// `task show` finds a task by a unique prefix, and refuses a missing or ambiguous
 /// prefix with 66 and an invalid one with 64.
 async fn the_show_handler_looks_up_by_prefix() {
