@@ -441,6 +441,78 @@ fn a_point_of_a_native_version_counts_by_its_check_in() {
     f.verify();
 }
 
+/// A point with a native version and only a check-in C of a declared compartment counts by
+/// the check-in of the version, because a C is no check-in of the code: T is then on
+/// `trunk`, and the branch of the C is no branch of the code.
+#[test]
+fn a_native_version_beside_a_check_in_c_counts_by_its_check_in() {
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.root.join(".agents")).unwrap();
+    std::fs::write(f.root.join(".agents/n.md"), "n\n").unwrap();
+    f.gos(&["v", "add", "--path", ".agents/n.md"]);
+    f.gos(&["v", "commit", "-m", "notes"]);
+    let c = sql(
+        &f.repo,
+        "SELECT s.head FROM g_checkout_compartment s JOIN g_compartment g ON g.compartment_id=s.compartment_id WHERE s.checkout_id='work' AND g.name='agent'",
+    );
+    let c_branch = sql(
+        &f.repo,
+        &format!(
+            "SELECT x.value FROM tagxref x JOIN blob b ON b.rid=x.rid WHERE b.uuid='{c}' AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch')"
+        ),
+    );
+    assert!(c_branch.starts_with("gossil-compartment/"), "{c_branch}");
+    assert_eq!(f.json_ids(&["--branch", "trunk"]), vec![f.u.clone()]);
+    f.gos(&[
+        "v",
+        "change",
+        "link",
+        &f.u_change,
+        "--version",
+        &f.a1,
+        "--checkin",
+        &format!("agent:{c}"),
+        "--task",
+        &f.t,
+    ]);
+    assert_eq!(
+        f.json_ids(&["--branch", "trunk"]),
+        vec![f.u.clone(), f.t.clone()]
+    );
+    let (status, _, stderr) = f.list(&["--branch", &c_branch]);
+    assert_eq!(status, Some(1), "{stderr}");
+    f.verify();
+}
+
+/// A point that names only the native version of the private check-in B1 counts for
+/// `private:B` and for `B`, and `shared:B` names no branch of the code.
+#[test]
+fn a_native_version_of_a_private_check_in_counts_in_the_private_scope() {
+    let f = Fixture::new();
+    f.gos(&[
+        "v",
+        "change",
+        "link",
+        &format!("task:{}", f.t),
+        "--version",
+        &f.b1,
+        "--task",
+        &f.u,
+    ]);
+    assert_eq!(
+        f.json_ids(&["--branch", "private:B"]),
+        vec![f.u.clone(), f.t.clone()]
+    );
+    assert_eq!(f.json_ids(&["--branch", "B"]).len(), 2);
+    let (status, _, stderr) = f.list(&["--branch", "shared:B"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("no branch of the code is named shared:B"),
+        "{stderr}"
+    );
+    f.verify();
+}
+
 /// `--branch` keeps the rules of `--all` and `--status`: a done task with a commit on the
 /// branch shows only with `--all`.
 #[test]

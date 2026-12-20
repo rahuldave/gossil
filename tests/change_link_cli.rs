@@ -613,7 +613,10 @@ fn link_refuses_each_member_that_may_not_be_one() {
         ),
         (
             vec!["--version".into(), "abcd".into()],
-            format!("the change {} has no version of the Git commit abcd", f.key),
+            format!(
+                "the change {} has no version of the Git commit or check-in abcd",
+                f.key
+            ),
         ),
         (
             vec!["--task".into(), "zzzzzzzz".into()],
@@ -787,4 +790,38 @@ fn a_point_of_other_members_of_the_same_count_is_written() {
     assert_ne!(address(&one), address(&other), "{one}{other}");
     assert_ne!(address(&one), first);
     f.verify();
+}
+
+/// The refusals of `link --version` name a native version a check-in: a check-in that is
+/// a version of another change, and a change with no version of the prefix. Neither
+/// writes.
+#[test]
+fn link_refusals_name_a_native_version_a_check_in() {
+    let f = Fixture::new(true);
+    let made = f.gos_root(&["v", "change", "new", "-m", "native"]);
+    let native = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_owned();
+    let a1 = f.code_commit("n.txt");
+    let before = f.bytes();
+    let (status, stderr) = f.refused(&["v", "change", "link", &f.key, "--version", &a1]);
+    assert_eq!(status, Some(74), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "the check-in {a1} is a version of the change {native}, not of {}",
+            f.key
+        )),
+        "{stderr}"
+    );
+    let (status, stderr) = f.refused(&["v", "change", "link", &native, "--version", "abcd"]);
+    assert_eq!(status, Some(74), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "the change {native} has no version of the Git commit or check-in abcd; gos v change bind binds a Git commit to a change of a Git source, and gos v commit stores a check-in of the code"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(f.bytes(), before);
 }

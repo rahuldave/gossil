@@ -3142,7 +3142,7 @@ compartment to the notes of that version, in one plan:
   `ADDED` line for each path, as a pending add of the code does.
 - An edited working file of a compartment follows the rule of an edit of the code. The move keeps it
   when the move does not change it, and refuses before any write when the move would change it.
-- `update point:PREFIX` moves the code to the check-in of the code that the point names, and each
+- `update point:PREFIX` moves the code to the check-in of the code of the point, and each
   compartment to the notes of that check-in. When a C of the point differs from those notes, it says
   so and names `gos v cat -r point:PREFIX` and `gos v revert -r point:PREFIX --compartment NAME`. A
   point with no check-in of the code exits 1 and names the same two commands.
@@ -4822,8 +4822,8 @@ show`. The command takes at least one member, and each option may be given more 
   branch of a native compartment is a check-in C of that compartment. Each other check-in is a check-in
   of the code, which the output names `main`. `NAME:HASH` also checks that the check-in belongs to the
   compartment NAME, in any letter case, where `main` names the code.
-- `--version OID` names a version of the change by its Git commit, in full or a prefix of 4 to 64 hex
-  digits.
+- `--version OID` names a version of the change, in full or a prefix of 4 to 64 hex digits. OID is the
+  Git commit of the version, or the check-in of a version of the native history.
 - `--task ID` names the state of a task, by its ID or a prefix of it. The state names each artifact of
   the task at the link.
 
@@ -4864,7 +4864,7 @@ Fossil sees the artifacts of each record as private, so a clone and a push carry
 | Status | Case |
 | ------ | ---- |
 | 64 | A usage error, such as no member, a HASH or OID that is not 4 to 64 hex digits, or a PREFIX that is not 10 to 64. |
-| 74 | A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in of the code whose working file `gos v purge` removed, or a check-in whose bytes the SQLite file lacks. A Git commit of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write. |
+| 74 | A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in of the code whose working file `gos v purge` removed, or a check-in whose bytes the SQLite file lacks. A Git commit or a check-in of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write. |
 | 78 | A CHANGE or a task that names nothing, or two or more. |
 
 ## Commit the code with its change
@@ -4943,9 +4943,14 @@ read the working files of the code and of the compartments at the check-ins of t
 
 - `git:OID`, a Git commit, by its full ID or a prefix of 4 to 64 hex digits
 - `checkin:HASH`, a check-in, by its full hash or a prefix of 4 to 64 hex digits. It is a check-in C,
-  or a check-in of the code that `gos v commit` or `change link` wrote into a point
+  or a check-in of the code of a point
 - `task:ID`, a task, by its ID or a prefix of it that names one task
 - a bare prefix of 4 to 64 hex digits, of a Git commit or of a check-in
+
+The code of a point is each check-in of the code that it names as a member. A point may name no such
+member, such as a point of `change link --version HASH`. Its code is then the check-in of each version
+of the native history that it names. `checkin:HASH`, a bare prefix, `point:PREFIX` and `gos i task list
+--branch NAME` read the code of a point by this one rule.
 
 A prefix must name one Git commit or one check-in that a point names. `git:` finds only a version of a
 Git repository, and not a version of the native history. `change show` refuses a bare prefix
@@ -4963,9 +4968,11 @@ point:06cbbd6dd4 change yuvnuuzqrwkxmmtvvsxxzmsznpussmmp
 ```
 
 A check-in whose working file `gos v purge` removed gets the line `unavailable: PATH, purged on DATE`
-below it. A check-in whose bytes the SQLite file lacks gets the line `unavailable: the SQLite file no
-longer holds the check-in HASH`. The command reads the points in one snapshot, and writes nothing. With `--repository`, it reads that SQLite file with no working copy, so a copy of
-the SQLite file alone gives the same output. `--at` takes no CHANGE and no `--path`.
+below it. So does a version of the native history that is the code of its point. A check-in whose
+bytes the SQLite file lacks gets the line `unavailable: the SQLite file no longer holds the check-in
+HASH`. The command reads the points in one snapshot, and writes nothing. With `--repository`, it reads
+that SQLite file with no working copy, so a copy of the SQLite file alone gives the same output. `--at`
+takes no CHANGE and no `--path`.
 
 The version name `point:PREFIX` names one point. PREFIX is 10 to 64 hex digits of its address, as
 `change show` prints it. The digits may be in either letter case, and the word `point:` is in lower
@@ -4981,8 +4988,8 @@ $ gos v cat -r point:06cbbd6dd4 --path .agents/plan.md
 plan one
 ```
 
-A point that names two or more check-ins of the code names no one version of the code. To read one of
-them, give `-r HASH`.
+A point whose code holds two or more check-ins names no one version of the code. A point of two
+versions of the native history is an example. To read one of them, give `-r HASH`.
 
 `--compartment NAME` selects one compartment of the point, and `--compartment main` the code. A diff of two versions covers the
 compartments of each point. A compartment that one point does not name reads as no check-in on that

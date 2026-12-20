@@ -43,12 +43,13 @@ const COMPARTMENT_NAMED: &str = "SELECT compartment_id FROM g_compartment WHERE 
 /// Read the name of a compartment by its ID.
 const COMPARTMENT_NAME: &str = "SELECT name FROM g_compartment WHERE scope_key='combined' AND compartment_id=?1 ORDER BY name LIMIT 1";
 
-/// Find the versions of one change whose Git commit starts with a prefix, with the carrier
-/// of each, among the records of the K of the change.
+/// Find the versions of one change whose Git commit or check-in starts with a prefix, with
+/// the carrier of each, among the records of the K of the change.
 const VERSION_PREFIX: &str = "SELECT DISTINCT c.oid,c.payload_hash,r.carrier_hash FROM g_change_commit c JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=c.payload_hash AND r.record_kind='change_version' AND r.target_k=?3 AND r.status='valid' WHERE c.scope_key='combined' AND c.change_key=?2 AND substr(c.oid,1,length(?1))=?1 ORDER BY 1,2,3 LIMIT 2";
 
-/// Find the changes of other versions whose Git commit starts with a prefix.
-const OTHER_VERSIONS: &str = "SELECT DISTINCT change_key FROM g_change_commit WHERE scope_key='combined' AND change_key<>?2 AND substr(oid,1,length(?1))=?1 ORDER BY 1 LIMIT 2";
+/// Find the changes of other versions whose Git commit or check-in starts with a prefix,
+/// with the backend of each version.
+const OTHER_VERSIONS: &str = "SELECT DISTINCT change_key,backend FROM g_change_commit WHERE scope_key='combined' AND change_key<>?2 AND substr(oid,1,length(?1))=?1 ORDER BY 1,2 LIMIT 2";
 
 /// Read the payload of each live point of one change: active, and named by no withdrawal.
 pub(super) const LIVE_POINTS: &str = "SELECT DISTINCT payload_hash FROM g_change_point p WHERE scope_key='combined' AND change_key=?1 AND active=1 AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.predecessor=p.payload_hash) ORDER BY 1";
@@ -78,8 +79,8 @@ pub struct ChangeLink<'a> {
     pub change: &'a str,
     /// Each check-in member.
     pub checkins: &'a [LinkCheckin<'a>],
-    /// The Git commit of each version member, in full or a prefix of 4 to 64 lowercase hex
-    /// digits.
+    /// The Git commit or the check-in of each version member, in full or a prefix of 4 to 64
+    /// lowercase hex digits.
     pub versions: &'a [String],
     /// The full Gest ID of each task whose exact state is a member.
     pub tasks: &'a [String],
@@ -231,13 +232,13 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `change` - The key of the change.
     /// * `k` - The K of the change.
-    /// * `prefix` - The Git commit, in full or a prefix.
+    /// * `prefix` - The Git commit or the check-in, in full or a prefix.
     /// * `work` - The operation's content ledger.
     /// # Returns
     /// The member.
     /// # Errors
-    /// Refuses a commit that no version of the change has, with the change that has it when
-    /// another change has it, and a prefix of two versions.
+    /// Refuses a Git commit or a check-in that no version of the change has, with the change
+    /// that has it when another change has it, and a prefix of two versions.
     pub(super) async fn link_version(
         &mut self,
         change: &str,
@@ -253,12 +254,19 @@ impl WriteTransaction<'_> {
             [one] => (text(one.get(1))?, text(one.get(2))?),
             [] => {
                 let others = bounded_rows(self, OTHER_VERSIONS, args, 2, 256, work).await?;
-                return Err(StorageError::state(match texts(&others)?.first() {
-                    Some(other) => format!(
-                        "the Git commit {prefix} is a version of the change {other}, not of {change}; a point names only versions of its own change"
-                    ),
+                return Err(StorageError::state(match others.first() {
+                    Some(row) => {
+                        let what = match text(row.get(1))?.as_str() {
+                            "native" => "check-in",
+                            _ => "Git commit",
+                        };
+                        format!(
+                            "the {what} {prefix} is a version of the change {}, not of {change}; a point names only versions of its own change",
+                            text(row.first())?
+                        )
+                    }
                     None => format!(
-                        "the change {change} has no version of the Git commit {prefix}; gos v change bind binds a Git commit to it"
+                        "the change {change} has no version of the Git commit or check-in {prefix}; gos v change bind binds a Git commit to a change of a Git source, and gos v commit stores a check-in of the code as a version of the current change"
                     ),
                 }));
             }

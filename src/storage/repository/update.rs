@@ -2930,7 +2930,7 @@ mod tests {
         let error = point_member("update", ReadScope::Code, &point).unwrap_err();
         assert!(
             error.to_string().contains(
-                "the point names two or more check-ins of the code, so it gives no one version of the code; the point names no version of the code; it names the check-in codehash of the code"
+                "the point names two or more check-ins of the code, so it gives no one version of the code; it names the check-in codehash of the code, which -r codehash reads; it names the check-in otherhash of the code"
             ),
             "{error}"
         );

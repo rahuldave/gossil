@@ -8,16 +8,22 @@
 //! check-in is refused, and the refusal gives both prefixed forms. The call reads in one
 //! snapshot and writes no row.
 //!
-//! `update`, `checkout`, `cat` and `diff` resolve `point:PREFIX` through
-//! `WriteTransaction::point_version`, which gives the Git commit of the version of the point
-//! and the check-in C of each compartment that it names.
+//! `update`, `checkout`, `cat`, `diff` and `fork` resolve `point:PREFIX` through
+//! `WriteTransaction::point_version`, which gives the Git commit of the version of the point,
+//! its check-ins of the code and the check-in C of each compartment that it names.
+//!
+//! One rule, the macro `code_of`, gives the code of a point. The code is each check-in member
+//! of the code, or, when the point has none, the check-in of each version of the native
+//! history.
+//! `point:PREFIX`, `checkin:HASH`, a bare prefix and `task list --branch` read it. A native
+//! version is never a Git commit, so `git:OID` finds only a version of a Git source.
 //!
 //! A check-in C of a point whose bytes the SQLite file lacks, and a working file of a C that
 //! `gos v purge` removed, read as unavailable.
 //!
 //! `gos i task list --branch NAME` calls [`LocalOwnerRepository::tasks_on_branch`]. It reads
 //! the rows of `g_change_point` that `points_at` reads, with the same rule of a live point, and
-//! finds each task whose live point names a check-in of the code on the branch NAME.
+//! finds each task whose live point has a check-in of the code on the branch NAME.
 //!
 //! ## Recommendations
 //! Keep each lookup on the derived rows of `g_change_point` and `g_change_commit`, which the
@@ -52,12 +58,8 @@ macro_rules! withdrawn {
 /// Test that the row of a point is a check-in member of the code, one that names no
 /// declared compartment.
 ///
-/// The macro takes the alias of the row, `p` by default. [`CODE_MEMBERS`] and
-/// [`TASKS_ON_BRANCH`] share this one rule.
+/// The macro takes the alias of the row. `code_of!` alone uses it.
 macro_rules! code_checkin {
-    () => {
-        code_checkin!("p")
-    };
     ($row:literal) => {
         concat!(
             $row,
@@ -68,19 +70,54 @@ macro_rules! code_checkin {
     };
 }
 
+/// Select the check-ins of the code of the point whose payload hash is `$point`: each
+/// check-in member of the code, or, when the point has none, the check-in of each version of
+/// the native history that it names.
+///
+/// The macro is the one rule of the code of a point. [`CODE_MEMBERS`], and so `point:PREFIX`,
+/// [`CHECKIN_PREFIX`], [`POINTS_NAMING`] and [`TASKS_ON_BRANCH`] share it. The commit of a
+/// native version is a check-in of the code (`check_native_version` of `change_store.rs`). A
+/// Git commit is no check-in of the code, so a version of a Git source never counts.
+macro_rules! code_of {
+    ($point:literal) => {
+        concat!(
+            "SELECT k.member_ref FROM g_change_point k WHERE k.scope_key='combined' AND k.payload_hash=",
+            $point,
+            " AND ",
+            code_checkin!("k"),
+            " UNION SELECT m.oid FROM g_change_point v JOIN g_change_commit m ON m.scope_key='combined' AND m.payload_hash=v.member_ref AND m.backend='native' WHERE v.scope_key='combined' AND v.payload_hash=",
+            $point,
+            " AND v.member_kind='version' AND NOT EXISTS(SELECT 1 FROM g_change_point q WHERE q.scope_key='combined' AND q.payload_hash=",
+            $point,
+            " AND ",
+            code_checkin!("q"),
+            ")"
+        )
+    };
+}
+
 /// Find the Git commits that a point names whose ID starts with a prefix.
 const GIT_PREFIX: &str = "SELECT DISTINCT c.oid FROM g_change_commit c JOIN g_change_point p ON p.scope_key='combined' AND p.member_kind='version' AND p.member_ref=c.payload_hash WHERE c.scope_key='combined' AND c.backend='git' AND substr(c.oid,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
 
-/// Find the check-ins that a point names whose hash starts with a prefix.
-const CHECKIN_PREFIX: &str = "SELECT DISTINCT member_ref FROM g_change_point WHERE scope_key='combined' AND member_kind='checkin' AND substr(member_ref,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
+/// Find the check-ins that a point names whose hash starts with a prefix: each check-in
+/// member, and each check-in of a native version that is the code of its point by
+/// `code_of!`.
+const CHECKIN_PREFIX: &str = concat!(
+    "SELECT member_ref FROM g_change_point WHERE scope_key='combined' AND member_kind='checkin' AND substr(member_ref,1,length(?1))=?1 UNION SELECT c.oid FROM g_change_commit c JOIN g_change_point p ON p.scope_key='combined' AND p.member_kind='version' AND p.member_ref=c.payload_hash WHERE c.scope_key='combined' AND c.backend='native' AND substr(c.oid,1,length(?1))=?1 AND c.oid IN(",
+    code_of!("p.payload_hash"),
+    ") ORDER BY 1 LIMIT 8"
+);
 
 /// Find each point that names a member, with its change, in the order of its carrier. A
 /// version member names the payload of the version, so a Git commit finds its versions
-/// first.
+/// first. A check-in finds each point that names it as a member, and each point whose code
+/// is the check-in of its native version by `code_of!`.
 const POINTS_NAMING: &str = concat!(
     "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND ",
     no_withdrawal!(),
-    " AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.backend='git' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)"
+    " AND ((?1<>'version' AND p.member_kind=?1 AND p.member_ref=?2) OR (?1<>'state' AND p.member_kind='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.oid=?2 AND c.backend=CASE ?1 WHEN 'version' THEN 'git' ELSE 'native' END) AND (?1='version' OR ?2 IN(",
+    code_of!("p.payload_hash"),
+    ")))) GROUP BY p.payload_hash ORDER BY min(b.rid)"
 );
 
 /// Find the points, but no withdrawal, whose payload hash starts with a prefix, and say for
@@ -98,12 +135,8 @@ const POINT_PREFIX: &str = concat!(
 /// has no declaration, names the code.
 const CHECKIN_MEMBERS: &str = "SELECT p.member_ref,coalesce(p.compartment_id,''),coalesce((SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id ORDER BY g.scope_key LIMIT 1),p.compartment_id,'') FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 3,1";
 
-/// Read the check-in members of one point that are check-ins of the code.
-const CODE_MEMBERS: &str = concat!(
-    "SELECT p.member_ref FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND ",
-    code_checkin!(),
-    " ORDER BY 1"
-);
+/// Read the check-ins of the code of one point, by `code_of!`.
+const CODE_MEMBERS: &str = concat!(code_of!("?1"), " ORDER BY 1");
 
 /// Read the Git commit of the version of one point.
 const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_commit c ON c.scope_key='combined' AND c.backend='git' AND c.payload_hash=p.member_ref WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='version' ORDER BY 1 LIMIT 1";
@@ -116,25 +149,18 @@ const HELD: &str = "SELECT count(*) FROM blob WHERE uuid=?1 AND size>=0";
 /// is no branch of the code (CBR-01).
 const CODE_BRANCH: &str = "SELECT EXISTS(SELECT 1 FROM tagxref x WHERE x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') AND x.tagtype>0 AND x.value=?1 AND x.value NOT GLOB 'gossil-compartment/*' AND (?2=0 OR EXISTS(SELECT 1 FROM private p WHERE p.rid=x.rid)=?2-1))";
 
-/// Find the task of each live point that names a check-in of the code on the branch ?1, in
-/// the scope ?2 of [`CODE_BRANCH`].
+/// Find the task of each live point whose code, by `code_of!`, holds a check-in on the
+/// branch ?1, in the scope ?2 of [`CODE_BRANCH`].
 ///
-/// The row `t` names the task, and the row `p` of the same point names the check-in. It
-/// names the check-in as a check-in member of the code, as [`CODE_MEMBERS`] reads it, or as
-/// a version of the native history. The commit of such a version is a check-in of the code
-/// (`check_native_version` of `change_store.rs`). The version counts only when the point has
-/// no check-in member of the code. `point:PREFIX` also takes such a member in place of the
-/// version.
-///
-/// The test of a declared compartment is defence in depth, because [`CODE_BRANCH`] already
-/// refuses a name of a branch of a compartment. Each test of a withdrawal reads one index of
-/// `g_change_supersedes`.
+/// The row `p` names the task. `CROSS JOIN` keeps `p` the outer loop, so `code_of!` runs
+/// once for each point, and not once for each check-in of the branch and each point. Each
+/// test of a withdrawal reads one index of `g_change_supersedes`. The rule of `code_of!`
+/// leaves out a declared compartment. The test of a declared compartment is defence in depth,
+/// because [`CODE_BRANCH`] already refuses a name of a branch of a compartment.
 const TASKS_ON_BRANCH: &str = concat!(
-    "SELECT DISTINCT t.member_ref FROM g_change_point t JOIN g_change_point p ON p.scope_key='combined' AND p.payload_hash=t.payload_hash AND p.member_kind IN('checkin','version') JOIN blob b ON b.uuid=(CASE WHEN ",
-    code_checkin!(),
-    " THEN p.member_ref ELSE (SELECT m.oid FROM g_change_commit m WHERE m.scope_key='combined' AND m.payload_hash=p.member_ref AND m.backend='native' AND p.member_kind='version' AND NOT EXISTS(SELECT 1 FROM g_change_point q WHERE q.scope_key='combined' AND q.payload_hash=p.payload_hash AND ",
-    code_checkin!("q"),
-    ") LIMIT 1) END) JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE t.scope_key='combined' AND t.member_kind='state' AND x.value=?1 AND (?2=0 OR EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)=?2-1) AND ",
+    "SELECT DISTINCT p.member_ref FROM g_change_point p CROSS JOIN blob b ON b.uuid IN(",
+    code_of!("p.payload_hash"),
+    ") CROSS JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE p.scope_key='combined' AND p.member_kind='state' AND x.value=?1 AND (?2=0 OR EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)=?2-1) AND ",
     no_withdrawal!(),
     " AND NOT EXISTS(",
     withdrawn!(),
@@ -203,8 +229,9 @@ pub struct PointAt {
     pub change: String,
     /// The point, with every member.
     pub point: PointEntry,
-    /// Each check-in member that is unavailable, with the words that say why: the SQLite
-    /// file no longer holds it, or `gos v purge` removed a working file of it.
+    /// Each check-in member, and each native version that is the code of the point, that is
+    /// unavailable, with the words that say why: the SQLite file no longer holds it, or
+    /// `gos v purge` removed a working file of it.
     pub unavailable: Vec<(String, String)>,
 }
 
@@ -249,9 +276,10 @@ pub(super) struct PointVersion {
     /// Each check-in C, by the name of its compartment. A point written by hand may name
     /// two or more of one compartment.
     pub(super) checkins: Vec<PointCheckin>,
-    /// The hash of each check-in of the code that the point names. A version name
-    /// `point:PREFIX` reads the code of a point that names exactly one, such as a point of
-    /// `gos v commit --change`.
+    /// The hash of each check-in of the code of the point, by `code_of!`: each check-in
+    /// member of the code, or else the check-in of each native version. A version name
+    /// `point:PREFIX` reads the code of a point that has exactly one, such as a point of
+    /// `gos v commit --change` or of `gos v change link --version HASH` of a check-in.
     pub(super) code: Vec<String>,
 }
 
@@ -274,18 +302,23 @@ impl PointVersion {
 
     /// Give the words of the code of the point, for a refusal.
     /// # Returns
-    /// The words that name the Git commit of the version.
+    /// The words that name the Git commit of the version and each check-in of the code, or
+    /// that say the point names no version of the code.
     pub(super) fn code_words(&self) -> String {
-        let mut words = self.oid.as_ref().map_or_else(
-            || "the point names no version of the code".to_owned(),
-            |oid| format!("its code is the Git commit {oid}, which Git holds"),
-        );
+        let mut words: Vec<String> = self
+            .oid
+            .iter()
+            .map(|oid| format!("its code is the Git commit {oid}, which Git holds"))
+            .collect();
         for hash in &self.code {
-            words.push_str(&format!(
-                "; it names the check-in {hash} of the code, which -r {hash} reads"
+            words.push(format!(
+                "it names the check-in {hash} of the code, which -r {hash} reads"
             ));
         }
-        words
+        if words.is_empty() {
+            return "the point names no version of the code".to_owned();
+        }
+        words.join("; ")
     }
 
     /// Give the words that say why a version name reads no check-in of the code.
@@ -579,9 +612,32 @@ async fn read_points_at(
             withdrawn.push((point.address, text(row.get(1))?));
             continue;
         }
+        // A check-in member, or a native version that is the code of the point, may be
+        // unavailable. A version of a check-in member is read once, by its member.
+        let code = bounded_rows(
+            tx,
+            CODE_MEMBERS,
+            vec![Value::Text(point.payload.clone())],
+            usize::MAX,
+            256,
+            work,
+        )
+        .await?;
+        let code = texts(&code)?;
         let mut unavailable = Vec::new();
         for member in &point.members {
-            if let super::PointMember::Checkin { checkin, .. } = member {
+            let checkin = match member {
+                super::PointMember::Checkin { checkin, .. } => Some(checkin),
+                super::PointMember::Version { oid, .. }
+                    if code.contains(oid) && !point.members.iter().any(|other| {
+                        matches!(other, super::PointMember::Checkin { checkin, .. } if checkin == oid)
+                    }) =>
+                {
+                    Some(oid)
+                }
+                _ => None,
+            };
+            if let Some(checkin) = checkin {
                 for words in tx
                     .unavailable_in(principal, checkin, limits, (&mut *work, &mut *parse))
                     .await?
