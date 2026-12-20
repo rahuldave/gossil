@@ -152,7 +152,7 @@ read takes at most one step for each <code>blob</code> row.</p>
 </section>
 <section id="check_branch_tasks_name" class="level2">
 <h2 class="anchored" data-anchor-id="check_branch_tasks_name">fn check_branch_tasks_name</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L178" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L204" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fu">check_branch_tasks_name</span>(name: <span class="kw">&amp;</span><span class="dt">str</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="bu">String</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Check the name of <code>gos i task list --branch NAME</code> before any read.</p>
 <p>The check reads no SQLite file, so a CLI runs it before it opens one.</p>
@@ -349,7 +349,7 @@ whatever they say.</p>
 </section>
 <section id="AtRef" class="level2">
 <h2 class="anchored" data-anchor-id="AtRef">enum AtRef</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L188" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L214" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> AtRef<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>gos v change show --at</code> looks up.</p>
 <div class="sd-table">
@@ -742,7 +742,7 @@ whatever they say.</p>
 </section>
 <section id="BranchTasks" class="level2">
 <h2 class="anchored" data-anchor-id="BranchTasks">enum BranchTasks</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L147" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L173" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> BranchTasks</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><a href="storage.html#LocalOwnerRepository.tasks_on_branch"><code>LocalOwnerRepository::tasks_on_branch</code></a> gives the tasks of the list and the tasks that it
 found on the branch, or the message that no branch of the code holds the name.</p>
@@ -1193,7 +1193,7 @@ at the root.</p>
 </section>
 <section id="ChangeLink" class="level2">
 <h2 class="anchored" data-anchor-id="ChangeLink">struct ChangeLink</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L76" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L77" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb32"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> ChangeLink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Ask to write a point by hand.</p>
 <p>No field grants owner authority.</p>
@@ -1220,7 +1220,7 @@ at the root.</p>
 <tr>
 <td><code>versions</code></td>
 <td>&amp;'a [String]</td>
-<td>The Git commit of each version member, in full or a prefix of 4 to 64 lowercase hex digits.</td>
+<td>The Git commit or the check-in of each version member, in full or a prefix of 4 to 64 lowercase hex digits.</td>
 </tr>
 <tr>
 <td><code>tasks</code></td>
@@ -1458,7 +1458,7 @@ at the root.</p>
 </section>
 <section id="CheckoutStatus" class="level2">
 <h2 class="anchored" data-anchor-id="CheckoutStatus">struct CheckoutStatus</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L965" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L967" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb38"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CheckoutStatus</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>status</code> reports of a working copy, for the code and each compartment that the
 command covers.</p>
@@ -1868,7 +1868,7 @@ which a commit recorded.</p>
 </section>
 <section id="CompartmentStatus" class="level2">
 <h2 class="anchored" data-anchor-id="CompartmentStatus">struct CompartmentStatus</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L941" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L943" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb48"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CompartmentStatus</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>status</code> reports of one compartment of a working copy.</p>
 <div class="sd-table">
@@ -2538,7 +2538,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LinkCheckin" class="level2">
 <h2 class="anchored" data-anchor-id="LinkCheckin">struct LinkCheckin</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L65" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L66" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LinkCheckin<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One check-in that <code>link</code> names.</p>
 <div class="sd-table">
@@ -5962,7 +5962,7 @@ with the reason. It writes nothing.</p>
 </section>
 <section id="LocalOwnerRepository.checkout_status" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.checkout_status">LocalOwnerRepository::checkout_status</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L997" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/compartment_read.rs#L999" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb154"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">checkout_status</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -7008,7 +7008,7 @@ failures.</p>
 </section>
 <section id="LocalOwnerRepository.points_at" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.points_at">LocalOwnerRepository::points_at</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L628" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L684" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb191"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">points_at</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     at: AtRef<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -7063,7 +7063,7 @@ parse, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.tasks_on_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tasks_on_branch">LocalOwnerRepository::tasks_on_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L692" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L748" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb193"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tasks_on_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     name: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -7127,7 +7127,7 @@ failures.</p>
 </section>
 <section id="LocalOwnerRepository.link_change" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.link_change">LocalOwnerRepository::link_change</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L400" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L408" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb195"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">link_change</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: ChangeLink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -7187,7 +7187,7 @@ record store, exhausted ceilings and SQL failures.</p>
 </section>
 <section id="LocalOwnerRepository.unlink_point" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unlink_point">LocalOwnerRepository::unlink_point</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L560" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L568" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb197"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unlink_point</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     request: PointUnlink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="bu">_</span><span class="op">&gt;</span>,
@@ -8321,7 +8321,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PointAt" class="level2">
 <h2 class="anchored" data-anchor-id="PointAt">struct PointAt</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L201" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L227" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb236"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PointAt</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One point that names the member that REF gives.</p>
 <div class="sd-table">
@@ -8347,7 +8347,7 @@ Its bytes remain live on disk.</p>
 <tr>
 <td><code>unavailable</code></td>
 <td>Vec&lt;(String, String)&gt;</td>
-<td>Each check-in member that is unavailable, with the words that say why: the SQLite file no longer holds it, or <code>gos v purge</code> removed a working file of it.</td>
+<td>Each check-in member, and each native version that is the code of the point, that is unavailable, with the words that say why: the SQLite file no longer holds it, or <code>gos v purge</code> removed a working file of it.</td>
 </tr>
 </tbody>
 </table>
@@ -8427,7 +8427,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PointUnlink" class="level2">
 <h2 class="anchored" data-anchor-id="PointUnlink">struct PointUnlink</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L97" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L98" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb239"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PointUnlink<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Ask to withdraw a point.</p>
 <p>No field grants owner authority.</p>
@@ -8462,7 +8462,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PointWritten" class="level2">
 <h2 class="anchored" data-anchor-id="PointWritten">struct PointWritten</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L108" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_link.rs#L109" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb240"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> PointWritten</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>link</code> or <code>unlink</code> did.</p>
 <div class="sd-table">
@@ -8497,7 +8497,7 @@ Its bytes remain live on disk.</p>
 </section>
 <section id="PointsAt" class="level2">
 <h2 class="anchored" data-anchor-id="PointsAt">enum PointsAt</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L213" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/change_at.rs#L240" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb241"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">enum</span> PointsAt</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <a href="storage.html#LocalOwnerRepository.points_at"><code>LocalOwnerRepository::points_at</code></a> found.</p>
 <div class="sd-table">

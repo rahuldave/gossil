@@ -67,7 +67,9 @@ counts. A check-in from before the start of the branch is on another branch. A G
 branch of the code, so a point of <code>gos v change bind</code> counts for no NAME.</p>
 <p>The point names the check-in as a member, or as a version of the native history when it has no check-in
 member of the code. A commit with a current change writes such a point. So does <code>gos v change link</code> with
-<code>--checkin</code> of a check-in of the code, or with <code>--version</code> of a version that such a commit wrote.</p>
+<code>--checkin</code> of a check-in of the code, or with <code>--version</code> of a version that such a commit wrote.
+<code>gos v change show --at checkin:HASH</code> and the version name <code>point:PREFIX</code> read the code of a point by
+the same rule.</p>
 <p>A plain NAME takes the private and the shared check-ins on the branch of that name. <code>private:NAME</code> takes
 only the private ones, and <code>shared:NAME</code> only the public ones. <code>--branch</code> narrows the list that the other
 options give, in the same order, so a done task needs <code>--all</code> here too.</p>

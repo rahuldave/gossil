@@ -3762,7 +3762,7 @@ stops the move before any write, with <code>there are unsaved changes in the cur
 <code>ADDED</code> line for each path, as a pending add of the code does.</li>
 <li>An edited working file of a compartment follows the rule of an edit of the code. The move keeps it
 when the move does not change it, and refuses before any write when the move would change it.</li>
-<li><code>update point:PREFIX</code> moves the code to the check-in of the code that the point names, and each
+<li><code>update point:PREFIX</code> moves the code to the check-in of the code of the point, and each
 compartment to the notes of that check-in. When a C of the point differs from those notes, it says
 so and names <code>gos v cat -r point:PREFIX</code> and <code>gos v revert -r point:PREFIX --compartment NAME</code>. A
 point with no check-in of the code exits 1 and names the same two commands.</li>
@@ -5450,8 +5450,8 @@ gos v change unlink point:PREFIX <span class="op">[</span>--repository REPO<span
 branch of a native compartment is a check-in C of that compartment. Each other check-in is a check-in
 of the code, which the output names <code>main</code>. <code>NAME:HASH</code> also checks that the check-in belongs to the
 compartment NAME, in any letter case, where <code>main</code> names the code.</li>
-<li><code>--version OID</code> names a version of the change by its Git commit, in full or a prefix of 4 to 64 hex
-digits.</li>
+<li><code>--version OID</code> names a version of the change, in full or a prefix of 4 to 64 hex digits. OID is the
+Git commit of the version, or the check-in of a version of the native history.</li>
 <li><code>--task ID</code> names the state of a task, by its ID or a prefix of it. The state names each artifact of
 the task at the link.</li>
 </ul>
@@ -5492,7 +5492,7 @@ Fossil sees the artifacts of each record as private, so a clone and a push carry
 </tr>
 <tr>
 <td>74</td>
-<td>A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in of the code whose working file <code>gos v purge</code> removed, or a check-in whose bytes the SQLite file lacks. A Git commit of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write.</td>
+<td>A check-in prefix of no check-in or of two. A check-in of another compartment than NAME, or a NAME of no native compartment. A check-in of the code whose working file <code>gos v purge</code> removed, or a check-in whose bytes the SQLite file lacks. A Git commit or a check-in of no version of the change, or of a version of another change, which the message names. A prefix of no point or of two. Another failure to read or write.</td>
 </tr>
 <tr>
 <td>78</td>
@@ -5564,10 +5564,13 @@ read the working files of the code and of the compartments at the check-ins of t
 <ul>
 <li><code>git:OID</code>, a Git commit, by its full ID or a prefix of 4 to 64 hex digits</li>
 <li><code>checkin:HASH</code>, a check-in, by its full hash or a prefix of 4 to 64 hex digits. It is a check-in C,
-or a check-in of the code that <code>gos v commit</code> or <code>change link</code> wrote into a point</li>
+or a check-in of the code of a point</li>
 <li><code>task:ID</code>, a task, by its ID or a prefix of it that names one task</li>
 <li>a bare prefix of 4 to 64 hex digits, of a Git commit or of a check-in</li>
 </ul>
+<p>The code of a point is each check-in of the code that it names as a member. A point may name no such
+member, such as a point of <code>change link --version HASH</code>. Its code is then the check-in of each version
+of the native history that it names. <code>checkin:HASH</code>, a bare prefix, <code>point:PREFIX</code> and <code>gos i task list --branch NAME</code> read the code of a point by this one rule.</p>
 <p>A prefix must name one Git commit or one check-in that a point names. <code>git:</code> finds only a version of a
 Git repository, and not a version of the native history. <code>change show</code> refuses a bare prefix
 that matches both a Git commit and a check-in, and its message gives both prefixed forms. The first
@@ -5580,8 +5583,10 @@ point:06cbbd6dd4 change yuvnuuzqrwkxmmtvvsxxzmsznpussmmp
   checkin agent c57821d77baddb1f1d0742fdeeeb229a0d2909c0963a57da46293b0baaee7223
   task mmnopsuuronuktytutqttttylmspwvkp</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>A check-in whose working file <code>gos v purge</code> removed gets the line <code>unavailable: PATH, purged on DATE</code>
-below it. A check-in whose bytes the SQLite file lacks gets the line <code>unavailable: the SQLite file no longer holds the check-in HASH</code>. The command reads the points in one snapshot, and writes nothing. With <code>--repository</code>, it reads that SQLite file with no working copy, so a copy of
-the SQLite file alone gives the same output. <code>--at</code> takes no CHANGE and no <code>--path</code>.</p>
+below it. So does a version of the native history that is the code of its point. A check-in whose
+bytes the SQLite file lacks gets the line <code>unavailable: the SQLite file no longer holds the check-in HASH</code>. The command reads the points in one snapshot, and writes nothing. With <code>--repository</code>, it reads
+that SQLite file with no working copy, so a copy of the SQLite file alone gives the same output. <code>--at</code>
+takes no CHANGE and no <code>--path</code>.</p>
 <p>The version name <code>point:PREFIX</code> names one point. PREFIX is 10 to 64 hex digits of its address, as
 <code>change show</code> prints it. The digits may be in either letter case, and the word <code>point:</code> is in lower
 case.</p>
@@ -5591,8 +5596,8 @@ names no check-in of the code, because its version is a Git commit. So with such
 its compartments:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb98"><pre class="sourceCode text code-with-copy"><code class="sourceCode text">$ gos v cat -r point:06cbbd6dd4 --path .agents/plan.md
 plan one</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>A point that names two or more check-ins of the code names no one version of the code. To read one of
-them, give <code>-r HASH</code>.</p>
+<p>A point whose code holds two or more check-ins names no one version of the code. A point of two
+versions of the native history is an example. To read one of them, give <code>-r HASH</code>.</p>
 <p><code>--compartment NAME</code> selects one compartment of the point, and <code>--compartment main</code> the code. A diff of two versions covers the
 compartments of each point. A compartment that one point does not name reads as no check-in on that
 side. A captured path, below <code>.gossil/capture/</code>, reads as it was at the bind.</p>
