@@ -79,6 +79,8 @@ branch of the code, so a point of `gos v change bind` counts for no NAME.
 The point names the check-in as a member, or as a version of the native history when it has no check-in
 member of the code. A commit with a current change writes such a point. So does `gos v change link` with
 `--checkin` of a check-in of the code, or with `--version` of a version that such a commit wrote.
+`gos v change show --at checkin:HASH` and the version name `point:PREFIX` read the code of a point by
+the same rule.
 
 A plain NAME takes the private and the shared check-ins on the branch of that name. `private:NAME` takes
 only the private ones, and `shared:NAME` only the public ones. `--branch` narrows the list that the other

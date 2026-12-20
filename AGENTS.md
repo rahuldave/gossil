@@ -204,6 +204,9 @@ Read and follow @.agents/instructions/prose.md
   `update` and `checkout` the one check-in that the move takes, as `--compartment NAME HASH` does,
   `main` included. `version_name::not_a_task` refuses
   `task:ID` as a version name in every command. `tests/change_at_cli.rs` holds the cases.
+  The macro `code_of` in `change_at.rs` is the one rule of the code of a point: each check-in member
+  of the code, or, when the point has none, the check-in of each native version. `point:PREFIX`,
+  `checkin:HASH`, a bare prefix and `task list --branch` read it, and `git:OID` finds only a Git commit.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
   `task list` and `task show`. `task list` reads them through `list_private_issues`,
   and `task show` through `find_task` and `verify_issue`. The text output is
@@ -1487,7 +1490,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.86.2. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.86.3. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

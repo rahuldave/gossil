@@ -165,7 +165,8 @@ enum Request {
         /// Each `--checkin`: the name of its compartment, if given, and the hash or a prefix,
         /// in lowercase hex.
         checkins: Vec<(Option<String>, String)>,
-        /// Each `--version`: the Git commit or a prefix, in lowercase hex.
+        /// Each `--version`: the Git commit or the check-in of a version, in full or a
+        /// prefix, in lowercase hex.
         versions: Vec<String>,
         /// Each `--task`: a task ID or a prefix of one.
         tasks: Vec<String>,
@@ -604,7 +605,7 @@ fn link_request(args: &[OsString]) -> Result<Request, IssueFailure> {
                 let text = value(&mut args)?;
                 versions.push(hex_prefix(&text).ok_or_else(|| {
                     usage(&format!(
-                        "change link --version takes 4 to 64 hex digits of the Git commit of a version, not {text}"
+                        "change link --version takes 4 to 64 hex digits of the Git commit or check-in of a version, not {text}"
                     ))
                 })?);
             }
@@ -1580,7 +1581,7 @@ struct LinkArgs<'a> {
     path: Option<&'a Path>,
     /// Each check-in: the name of its compartment, if given, and its hash or a prefix.
     checkins: &'a [(Option<String>, String)],
-    /// Each version, by its Git commit or a prefix.
+    /// Each version, by its Git commit or its check-in, in full or a prefix.
     versions: &'a [String],
     /// Each task, by its ID or a prefix.
     tasks: &'a [String],
@@ -2328,8 +2329,8 @@ fn at_words(at: &At) -> String {
 /// * `found` - What the read found.
 /// * `at` - REF, for the refusals.
 /// # Returns
-/// The line `at: REF`, then each point with every member, and below each check-in the
-/// words that say why it is unavailable.
+/// The line `at: REF`, then each point with every member, and below each check-in, and each
+/// native version that is the code of its point, the words that say why it is unavailable.
 /// # Errors
 /// Refuses no match and two or more matches with status 78.
 fn at_text(found: PointsAt, at: &At) -> Result<String, IssueFailure> {
@@ -2369,8 +2370,17 @@ fn at_text(found: PointsAt, at: &At) -> Result<String, IssueFailure> {
                 block.push_str(&format!(" change {}", found.change));
             }
             block.push('\n');
+            // The words of an unavailable check-in stand once below its member: the check-in,
+            // or else a native version of it.
             let Some(hash) = line
                 .strip_prefix("  checkin ")
+                .or_else(|| {
+                    line.strip_prefix("  version native ").filter(|oid| {
+                        !found.point.members.iter().any(|member| {
+                            matches!(member, PointMember::Checkin { checkin, .. } if checkin == oid)
+                        })
+                    })
+                })
                 .and_then(|rest| rest.rsplit(' ').next())
             else {
                 continue;

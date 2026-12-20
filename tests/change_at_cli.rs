@@ -910,3 +910,218 @@ fn a_tampered_point_hash_is_refused_without_a_panic() {
         }
     }
 }
+
+/// The working copy `work` of a fixture, in Gossil alone, with a change of the native
+/// history and two check-ins of the code, A1 and A2. Each commit wrote a native version and
+/// a point of the change.
+struct Native {
+    /// The fixture, with no working copy in `web`.
+    f: Fixture,
+    /// The root of the working copy `work`.
+    root: PathBuf,
+    /// The key of the change of the native history.
+    change: String,
+    /// The first check-in of the code, which holds `a.txt` as `a`.
+    a1: String,
+    /// The second check-in of the code, which holds `a.txt` as `b`.
+    a2: String,
+}
+
+impl Native {
+    /// Make the fixture.
+    fn new() -> Self {
+        let f = Fixture::new(false);
+        let root = f.home.join("root");
+        let made = gos_in(&f.home, &root, &["v", "change", "new", "-m", "native"]);
+        let change = made
+            .lines()
+            .find_map(|line| line.strip_prefix("current change: "))
+            .unwrap_or_else(|| panic!("{made}"))
+            .to_owned();
+        let commit = |text: &str, message: &str| {
+            std::fs::write(root.join("a.txt"), text).unwrap();
+            gos_in(&f.home, &root, &["v", "add", "--path", "a.txt"]);
+            let out = gos_in(&f.home, &root, &["v", "commit", "-m", message]);
+            out.lines()
+                .find_map(|line| line.strip_prefix("Recorded shared check-in: "))
+                .unwrap_or_else(|| panic!("{out}"))
+                .to_owned()
+        };
+        let a1 = commit("a\n", "A1");
+        let a2 = commit("b\n", "A2");
+        Self {
+            f,
+            root,
+            change,
+            a1,
+            a2,
+        }
+    }
+
+    /// Run `gos` in `root` and require success.
+    fn gos(&self, args: &[&str]) -> String {
+        gos_in(&self.f.home, &self.root, args)
+    }
+
+    /// Run `gos` in `root` and require a failure.
+    fn refused(&self, args: &[&str]) -> (Option<i32>, String) {
+        refused_in(&self.f.home, &self.root, args)
+    }
+
+    /// Link a point by hand to the change with the task and more members.
+    /// # Returns
+    /// The address of the point.
+    fn link(&self, extra: &[&str]) -> String {
+        let mut args = vec!["v", "change", "link", &self.change, "--task", &self.f.task];
+        args.extend_from_slice(extra);
+        let linked = self.gos(&args);
+        linked
+            .lines()
+            .find(|line| line.starts_with("point:"))
+            .unwrap_or_else(|| panic!("{linked}"))
+            .to_owned()
+    }
+
+    /// Give the block that `show --at` prints of the point of the commit of a check-in.
+    fn commit_block(&self, hash: &str) -> String {
+        let shown = self.gos(&["v", "change", "show", "--at", &format!("checkin:{hash}")]);
+        let lines: Vec<&str> = shown.lines().collect();
+        lines[1..4].join("\n") + "\n"
+    }
+}
+
+/// A point by hand that names a native version and no check-in of the code is found by
+/// `checkin:HASH` and a bare prefix of the check-in of its version, and never by `git:`.
+/// A point that also names a check-in of the code is found by that check-in alone, and a
+/// withdrawn point is left out.
+#[test]
+fn show_at_finds_a_point_by_its_native_version() {
+    let n = Native::new();
+    let commit = n.commit_block(&n.a1);
+    assert!(
+        commit.ends_with(&format!(
+            "  version native {a1}\n  checkin main {a1}\n",
+            a1 = n.a1
+        )),
+        "{commit}"
+    );
+    let point = n.link(&["--version", &n.a1[..10]]);
+    let block = format!(
+        "{point} change {}\n  version native {}\n  task {}\n",
+        n.change, n.a1, n.f.task
+    );
+    let before = std::fs::read(&n.f.repo).unwrap();
+    for at in [format!("checkin:{}", n.a1), n.a1[..12].to_owned()] {
+        assert_eq!(
+            n.gos(&["v", "change", "show", "--at", &at]),
+            format!("at: checkin:{}\n{commit}{block}", n.a1),
+            "{at}"
+        );
+    }
+    assert_eq!(std::fs::read(&n.f.repo).unwrap(), before);
+    // A native version is no Git commit.
+    let (status, stderr) = n.refused(&["v", "change", "show", "--at", &format!("git:{}", n.a1)]);
+    assert_eq!(status, Some(78), "{stderr}");
+    assert!(stderr.contains("no point names git:"), "{stderr}");
+    // With the check-in A2 of the code, the point counts by A2 alone.
+    let both = n.link(&["--version", &n.a1, "--checkin", &format!("main:{}", n.a2)]);
+    let at_a1 = n.gos(&["v", "change", "show", "--at", &format!("checkin:{}", n.a1)]);
+    assert!(!at_a1.contains(&both), "{at_a1}");
+    let at_a2 = n.gos(&["v", "change", "show", "--at", &format!("checkin:{}", n.a2)]);
+    assert!(at_a2.contains(&format!("{both} change ")), "{at_a2}");
+    n.gos(&["v", "change", "unlink", &point]);
+    assert_eq!(
+        n.gos(&["v", "change", "show", "--at", &format!("checkin:{}", n.a1)]),
+        format!("at: checkin:{}\n{commit}", n.a1)
+    );
+    n.f.verify();
+}
+
+/// `point:PREFIX` of a point with a native version and no check-in of the code names the
+/// check-in of the version: `cat`, `diff`, `update` and `fork` take it. A check-in member of
+/// the code wins over the version, and two native versions name no one version of the code.
+#[test]
+fn point_prefix_reads_the_check_in_of_a_native_version() {
+    let n = Native::new();
+    let point = n.link(&["--version", &n.a1]);
+    assert_eq!(n.gos(&["v", "cat", "-r", &point, "--path", "a.txt"]), "a\n");
+    assert_eq!(
+        n.gos(&[
+            "v",
+            "cat",
+            "-r",
+            &point,
+            "--compartment",
+            "main",
+            "--path",
+            "a.txt"
+        ]),
+        "a\n"
+    );
+    let diff = n.gos(&["v", "diff", "--from", &point, "--to", &n.a2]);
+    assert!(diff.contains("-a\n+b\n"), "{diff}");
+    let both = n.link(&["--version", &n.a1, "--checkin", &format!("main:{}", n.a2)]);
+    assert_eq!(n.gos(&["v", "cat", "-r", &both, "--path", "a.txt"]), "b\n");
+    let two = n.link(&["--version", &n.a1, "--version", &n.a2]);
+    let (status, stderr) = n.refused(&["v", "cat", "-r", &two, "--path", "a.txt"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{two} names 2 check-ins of the code")),
+        "{stderr}"
+    );
+    n.gos(&["v", "update", &point]);
+    assert_eq!(
+        std::fs::read_to_string(n.root.join("a.txt")).unwrap(),
+        "a\n"
+    );
+    assert_eq!(
+        sql(
+            &n.f.repo,
+            "SELECT head FROM g_checkout WHERE checkout_id='work'"
+        ),
+        n.a1
+    );
+    let fork = n.f.home.join("fork");
+    let fork_text = fork.to_str().unwrap().to_owned();
+    n.gos(&["v", "fork", &point, "--root", &fork_text, "--branch", "F"]);
+    assert_eq!(std::fs::read_to_string(fork.join("a.txt")).unwrap(), "a\n");
+    n.f.verify();
+}
+
+/// A native version that is the code of its point reads as unavailable in `show --at` when
+/// the SQLite file no longer holds its check-in, as a check-in member does.
+#[test]
+fn an_unavailable_native_version_reads_as_unavailable() {
+    let n = Native::new();
+    let point = n.link(&["--version", &n.a1]);
+    sql(
+        &n.f.repo,
+        &format!(
+            "UPDATE blob SET size=-1, content=NULL WHERE uuid='{a1}'; INSERT INTO phantom SELECT rid FROM blob WHERE uuid='{a1}'",
+            a1 = n.a1
+        ),
+    );
+    let shown = n.gos(&["v", "change", "show", "--at", &format!("checkin:{}", n.a1)]);
+    let gone = format!(
+        "    unavailable: the SQLite file no longer holds the check-in {}",
+        n.a1
+    );
+    assert!(
+        shown.contains(&format!(
+            "{point} change {}\n  version native {}\n{gone}\n  task ",
+            n.change, n.a1
+        )),
+        "{shown}"
+    );
+    // The point of the commit names A1 as its version and as its check-in, and gives the
+    // words once, below the check-in.
+    assert!(
+        shown.contains(&format!(
+            " change {}\n  version native {a1}\n  checkin main {a1}\n{gone}\npoint:",
+            n.change,
+            a1 = n.a1
+        )),
+        "{shown}"
+    );
+    assert_eq!(shown.matches(&gone).count(), 2, "{shown}");
+}

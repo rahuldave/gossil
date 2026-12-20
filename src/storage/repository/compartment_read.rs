@@ -625,6 +625,8 @@ async fn read_point(
         })
         .or_else(|| Some((None, code.as_ref()?.as_ref().ok()?.clone())));
     let Some((owner, commit)) = first else {
+        // A point of two or more check-ins of the code gives no one version of it.
+        version.one_code()?;
         return Err(StorageError::state(
             match commits.into_iter().chain(code).find_map(Result::err) {
                 Some(words) => words,
