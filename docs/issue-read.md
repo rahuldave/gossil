@@ -73,18 +73,28 @@ the [native storage guide](native-storage.md#check-a-repository) lists.
 
 `task list --branch NAME` keeps a task when a live point names the task and a check-in of the code whose
 branch is NAME. A live point is neither withdrawn nor a withdrawal. A point of a done change still
-counts. A commit with a current change writes such a point, and so does `gos v change link` with
-`--checkin`. A check-in from before the start of the branch is on another branch. A Git commit is on no
+counts. A check-in from before the start of the branch is on another branch. A Git commit is on no
 branch of the code, so a point of `gos v change bind` counts for no NAME.
+
+The point names the check-in as a member, or as a version of the native history when it has no check-in
+member of the code. A commit with a current change writes such a point. So does `gos v change link` with
+`--checkin` of a check-in of the code, or with `--version` of a version that such a commit wrote.
 
 A plain NAME takes the private and the shared check-ins on the branch of that name. `private:NAME` takes
 only the private ones, and `shared:NAME` only the public ones. `--branch` narrows the list that the other
-options give, in the same order, so a done task needs `--all` here too. `task list` exits with status 1
-for a NAME that no branch of the code holds. An empty NAME and the name of a branch of a compartment are
-such names. It exits with status 69 for another prefix, such as `tag:`.
+options give, in the same order, so a done task needs `--all` here too.
 
-The command reads the rows of `g_change_point` in the same read snapshot as the tasks, through
-`tasks_on_branch` in `src/storage/change_at.rs`. It takes no write lock and writes no row.
+`task list` exits with status 1 for a NAME that no branch of the code holds. An empty NAME and a NAME
+over 255 bytes are such names. So are a name that only a tag holds and the name of a branch of a
+compartment. The command exits with status 69 for another prefix, such as `tag:`.
+
+The command checks the name before it opens the SQLite file. So an empty NAME, a NAME over 255 bytes or
+another prefix gets status 1 or 69 outside a working copy too. Such a NAME gets that status also from a
+SQLite file that the checks of each command refuse.
+
+The command runs the checks of each command once. Then it reads the tasks and the rows of
+`g_change_point` in one read snapshot, through `tasks_on_branch` in `src/storage/change_at.rs`. It takes
+no write lock and writes no row.
 `tests/task_branch_cli.rs` holds the cases.
 
 ## Order of the list

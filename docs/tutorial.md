@@ -1569,8 +1569,8 @@ Closed checkout native; its files stay in ~/demo/native
 $ cd ~/demo/hello
 ```
 
-`gos i task list --branch NAME` lists only the tasks that have a commit on the branch NAME. A task has one
-when a point of its change names the task and a check-in on NAME. The task of the point above has a commit on
+`gos i task list --branch NAME` lists only the tasks that have a commit on the branch NAME of the code. A
+task has one when a live point of its change names the task and a check-in of the code on NAME. The task of the point above has a commit on
 `names`, and no task has one on `plans`:
 
 ```text

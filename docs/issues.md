@@ -180,10 +180,10 @@ The JSON of a task is the same in `create`, `list` and `show`. Only the list
 leaves out the empty `notes` field, as Gest does.
 
 With `--branch NAME`, the list keeps only the tasks that have a commit on the
-branch NAME. A task has one when a point of its change names the task and a
-check-in on NAME. A commit with a current change writes such a point. The text
-output and the JSON output keep their form. The command exits with status 1 when
-no branch holds NAME. The
+branch NAME of the code. A task has one when a live point of its change names
+the task and a check-in of the code on NAME. A commit with a current change
+writes such a point. The text output and the JSON output keep their form. The
+command exits with status 1 when no branch of the code holds NAME. The
 [issue read guide](issue-read.md#tasks-by-branch) gives the rule.
 
 ## Show one task

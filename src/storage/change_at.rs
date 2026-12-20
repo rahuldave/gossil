@@ -25,9 +25,48 @@
 use super::change_bind::{ALL_POINTS, PointEntry};
 use super::change_store::{text, texts};
 use super::recorded_history::{bounded_rows, bounded_scalar};
-use super::{AdmissionLimits, LocalOwnerRepository, ParseWork, StorageError};
+use super::{
+    AdmissionLimits, IssueLimits, IssueTicket, LocalOwnerRepository, ParseWork, StorageError,
+};
 use crate::storage::{WriteTransaction, content::Budget, policy::Principal};
 use libsql::Value;
+
+/// Test that the point `p` is no withdrawal.
+///
+/// [`POINTS_NAMING`], [`POINT_PREFIX`] and [`TASKS_ON_BRANCH`] share this one rule.
+macro_rules! no_withdrawal {
+    () => {
+        "NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash)"
+    };
+}
+
+/// Query a withdrawal of the point `p`.
+///
+/// [`POINT_PREFIX`] and [`TASKS_ON_BRANCH`] share this one rule.
+macro_rules! withdrawn {
+    () => {
+        "SELECT 1 FROM g_change_supersedes w WHERE w.scope_key='combined' AND w.predecessor=p.payload_hash"
+    };
+}
+
+/// Test that the row of a point is a check-in member of the code, one that names no
+/// declared compartment.
+///
+/// The macro takes the alias of the row, `p` by default. [`CODE_MEMBERS`] and
+/// [`TASKS_ON_BRANCH`] share this one rule.
+macro_rules! code_checkin {
+    () => {
+        code_checkin!("p")
+    };
+    ($row:literal) => {
+        concat!(
+            $row,
+            ".member_kind='checkin' AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=",
+            $row,
+            ".compartment_id AND g.declaration_payload IS NOT NULL)"
+        )
+    };
+}
 
 /// Find the Git commits that a point names whose ID starts with a prefix.
 const GIT_PREFIX: &str = "SELECT DISTINCT c.oid FROM g_change_commit c JOIN g_change_point p ON p.scope_key='combined' AND p.member_kind='version' AND p.member_ref=c.payload_hash WHERE c.scope_key='combined' AND c.backend='git' AND substr(c.oid,1,length(?1))=?1 ORDER BY 1 LIMIT 8";
@@ -38,11 +77,21 @@ const CHECKIN_PREFIX: &str = "SELECT DISTINCT member_ref FROM g_change_point WHE
 /// Find each point that names a member, with its change, in the order of its carrier. A
 /// version member names the payload of the version, so a Git commit finds its versions
 /// first.
-const POINTS_NAMING: &str = "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.backend='git' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)";
+const POINTS_NAMING: &str = concat!(
+    "SELECT p.payload_hash,p.change_key FROM g_change_point p JOIN g_change_record r ON r.scope_key='combined' AND r.payload_hash=p.payload_hash AND r.record_kind='change_point' JOIN blob b ON b.uuid=r.carrier_hash WHERE p.scope_key='combined' AND ",
+    no_withdrawal!(),
+    " AND p.member_kind=?1 AND ((?1='version' AND p.member_ref IN (SELECT c.payload_hash FROM g_change_commit c WHERE c.scope_key='combined' AND c.backend='git' AND c.oid=?2)) OR (?1<>'version' AND p.member_ref=?2)) GROUP BY p.payload_hash ORDER BY min(b.rid)"
+);
 
 /// Find the points, but no withdrawal, whose payload hash starts with a prefix, and say for
 /// each whether a withdrawal names it.
-const POINT_PREFIX: &str = "SELECT DISTINCT payload_hash,EXISTS(SELECT 1 FROM g_change_supersedes w WHERE w.scope_key='combined' AND w.predecessor=p.payload_hash) FROM g_change_point p WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 AND NOT EXISTS(SELECT 1 FROM g_change_supersedes s WHERE s.scope_key='combined' AND s.successor=p.payload_hash) ORDER BY 1 LIMIT 2";
+const POINT_PREFIX: &str = concat!(
+    "SELECT DISTINCT payload_hash,EXISTS(",
+    withdrawn!(),
+    ") FROM g_change_point p WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 AND ",
+    no_withdrawal!(),
+    " ORDER BY 1 LIMIT 2"
+);
 
 /// Read the check-in members of one point that are check-ins C of a native compartment,
 /// with the name of each compartment, by name. The row `main` of `g_compartment`, which
@@ -50,7 +99,11 @@ const POINT_PREFIX: &str = "SELECT DISTINCT payload_hash,EXISTS(SELECT 1 FROM g_
 const CHECKIN_MEMBERS: &str = "SELECT p.member_ref,coalesce(p.compartment_id,''),coalesce((SELECT g.name FROM g_compartment g WHERE g.compartment_id=p.compartment_id ORDER BY g.scope_key LIMIT 1),p.compartment_id,'') FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 3,1";
 
 /// Read the check-in members of one point that are check-ins of the code.
-const CODE_MEMBERS: &str = "SELECT p.member_ref FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='checkin' AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=p.compartment_id AND g.declaration_payload IS NOT NULL) ORDER BY 1";
+const CODE_MEMBERS: &str = concat!(
+    "SELECT p.member_ref FROM g_change_point p WHERE p.scope_key='combined' AND p.payload_hash=?1 AND ",
+    code_checkin!(),
+    " ORDER BY 1"
+);
 
 /// Read the Git commit of the version of one point.
 const POINT_COMMIT: &str = "SELECT c.oid FROM g_change_point p JOIN g_change_commit c ON c.scope_key='combined' AND c.backend='git' AND c.payload_hash=p.member_ref WHERE p.scope_key='combined' AND p.payload_hash=?1 AND p.member_kind='version' ORDER BY 1 LIMIT 1";
@@ -64,20 +117,70 @@ const HELD: &str = "SELECT count(*) FROM blob WHERE uuid=?1 AND size>=0";
 const CODE_BRANCH: &str = "SELECT EXISTS(SELECT 1 FROM tagxref x WHERE x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') AND x.tagtype>0 AND x.value=?1 AND x.value NOT GLOB 'gossil-compartment/*' AND (?2=0 OR EXISTS(SELECT 1 FROM private p WHERE p.rid=x.rid)=?2-1))";
 
 /// Find the task of each live point that names a check-in of the code on the branch ?1, in
-/// the scope ?2 of [`CODE_BRANCH`]. A live point is neither a withdrawal nor withdrawn. A
-/// check-in member of the code is one that names no declared compartment, as in
-/// [`CODE_MEMBERS`].
-const TASKS_ON_BRANCH: &str = "SELECT DISTINCT s.member_ref FROM g_change_point s JOIN g_change_point c ON c.scope_key='combined' AND c.payload_hash=s.payload_hash AND c.member_kind='checkin' JOIN blob b ON b.uuid=c.member_ref JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE s.scope_key='combined' AND s.member_kind='state' AND x.value=?1 AND (?2=0 OR EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)=?2-1) AND NOT EXISTS(SELECT 1 FROM g_compartment g WHERE g.compartment_id=c.compartment_id AND g.declaration_payload IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM g_change_supersedes w WHERE w.scope_key='combined' AND (w.successor=s.payload_hash OR w.predecessor=s.payload_hash)) ORDER BY 1";
+/// the scope ?2 of [`CODE_BRANCH`].
+///
+/// The row `t` names the task, and the row `p` of the same point names the check-in. It
+/// names the check-in as a check-in member of the code, as [`CODE_MEMBERS`] reads it, or as
+/// a version of the native history. The commit of such a version is a check-in of the code
+/// (`check_native_version` of `change_store.rs`). The version counts only when the point has
+/// no check-in member of the code. `point:PREFIX` also takes such a member in place of the
+/// version.
+///
+/// The test of a declared compartment is defence in depth, because [`CODE_BRANCH`] already
+/// refuses a name of a branch of a compartment. Each test of a withdrawal reads one index of
+/// `g_change_supersedes`.
+const TASKS_ON_BRANCH: &str = concat!(
+    "SELECT DISTINCT t.member_ref FROM g_change_point t JOIN g_change_point p ON p.scope_key='combined' AND p.payload_hash=t.payload_hash AND p.member_kind IN('checkin','version') JOIN blob b ON b.uuid=(CASE WHEN ",
+    code_checkin!(),
+    " THEN p.member_ref ELSE (SELECT m.oid FROM g_change_commit m WHERE m.scope_key='combined' AND m.payload_hash=p.member_ref AND m.backend='native' AND p.member_kind='version' AND NOT EXISTS(SELECT 1 FROM g_change_point q WHERE q.scope_key='combined' AND q.payload_hash=p.payload_hash AND ",
+    code_checkin!("q"),
+    ") LIMIT 1) END) JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE t.scope_key='combined' AND t.member_kind='state' AND x.value=?1 AND (?2=0 OR EXISTS(SELECT 1 FROM private v WHERE v.rid=b.rid)=?2-1) AND ",
+    no_withdrawal!(),
+    " AND NOT EXISTS(",
+    withdrawn!(),
+    ") ORDER BY 1"
+);
 
-/// [`LocalOwnerRepository::tasks_on_branch`] gives the tasks that it found, or the message
-/// that no branch of the code holds the name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// [`LocalOwnerRepository::tasks_on_branch`] gives the tasks of the list and the tasks that it
+/// found on the branch, or the message that no branch of the code holds the name.
+#[derive(Clone, Debug, PartialEq)]
 pub enum BranchTasks {
-    /// A branch of the code holds the name. The set holds the full Gest ID of each task that
-    /// a live point names beside a check-in of the code on that branch.
-    Tasks(std::collections::BTreeSet<String>),
+    /// A branch of the code holds the name.
+    Tasks {
+        /// Each issue of the SQLite file, as [`LocalOwnerRepository::list_private_issues`]
+        /// reads it, in the same snapshot.
+        tickets: Vec<IssueTicket>,
+        /// The full Gest ID of each task that a live point names beside a check-in of the code
+        /// on that branch.
+        on: std::collections::BTreeSet<String>,
+    },
     /// No branch of the code holds the name, and the string is the message that says so.
     NoBranch(String),
+}
+
+/// Check the name of `gos i task list --branch NAME` before any read.
+///
+/// The check reads no SQLite file, so a CLI runs it before it opens one.
+/// # Arguments
+/// * `name` - The branch name, with `private:` or `shared:` before it, or none.
+/// # Returns
+/// `None` for a name that the read takes, or the words that say that the name names no
+/// branch, for an empty name and for a name over 255 bytes.
+/// # Errors
+/// Refuses a prefix other than `private:` and `shared:` with status 69.
+/// # Examples
+/// ```
+/// use gossil::storage::check_branch_tasks_name;
+/// assert_eq!(check_branch_tasks_name("private:B").unwrap(), None);
+/// assert!(check_branch_tasks_name("").unwrap().is_some());
+/// assert!(check_branch_tasks_name("bad:B").is_err());
+/// ```
+pub fn check_branch_tasks_name(name: &str) -> Result<Option<String>, StorageError> {
+    match super::branches::branch_name(name) {
+        Ok(_) => Ok(None),
+        Err(error) if crate::storage::unsupported(&error) => Err(error),
+        Err(error) => Ok(Some(error.to_string())),
+    }
 }
 
 /// What `gos v change show --at` looks up.
@@ -553,29 +656,35 @@ impl LocalOwnerRepository {
         result
     }
 
-    /// Find the tasks that have a commit on a branch of the code, for `gos i task list
-    /// --branch NAME`, and change nothing.
+    /// Read the issues and find the tasks that have a commit on a branch of the code, in one
+    /// snapshot, for `gos i task list --branch NAME`, and change nothing.
     ///
-    /// A task has a commit on the branch when a live point names the task and names a
-    /// check-in of the code whose branch is NAME (section "The issues compartment" of the
-    /// compartment branches amendment). A live point is neither a withdrawal nor withdrawn.
+    /// The call reads the issues as [`LocalOwnerRepository::list_private_issues`] does. A
+    /// task has a commit on the branch when a live point names the task and names a check-in
+    /// of the code whose branch is NAME (section "The issues compartment" of the compartment
+    /// branches amendment). The point names the check-in as a member, or as a version of the
+    /// native history when it has no check-in member of the code. A live point is neither a
+    /// withdrawal nor withdrawn.
+    ///
     /// A point of a done change counts. A check-in before the start of the branch is on
     /// another branch, and a Git commit is on no branch of the code. A plain NAME takes both
     /// scopes, `private:NAME` only private check-ins and `shared:NAME` only public ones. The
-    /// call runs the checks of each command, then reads in one snapshot.
+    /// call checks the name first, through [`check_branch_tasks_name`], then runs the checks
+    /// of each command once and reads.
     /// # Arguments
     /// * `name` - The branch name, with `private:` or `shared:` before it, or none.
-    /// * `limits` - The ceilings of one artifact and one row.
+    /// * `limits` - The ceilings of the list call.
     /// # Returns
-    /// The tasks, or the words that say that no branch of the code holds the name. An empty
-    /// name and a name over 255 bytes name no branch.
+    /// The issues and the tasks on the branch, or the words that say that no branch of the
+    /// code holds the name. An empty name and a name over 255 bytes name no branch.
     /// # Errors
     /// Refuses a prefix other than `private:` and `shared:` with status 69, and gives the
-    /// refusals of the checks of each command, exhausted ceilings and SQL failures.
+    /// refusals of the checks of each command and of the list, exhausted ceilings and SQL
+    /// failures.
     /// # Examples
     /// ```no_run
-    /// use gossil::storage::{AdmissionLimits, BranchTasks, LocalOwnerRepository, StorageError};
-    /// async fn on_b(owner: &mut LocalOwnerRepository, limits: AdmissionLimits)
+    /// use gossil::storage::{BranchTasks, IssueLimits, LocalOwnerRepository, StorageError};
+    /// async fn on_b(owner: &mut LocalOwnerRepository, limits: IssueLimits)
     ///     -> Result<BranchTasks, StorageError> {
     ///     owner.tasks_on_branch("B", limits).await
     /// }
@@ -583,28 +692,24 @@ impl LocalOwnerRepository {
     pub async fn tasks_on_branch(
         &mut self,
         name: &str,
-        limits: AdmissionLimits,
+        limits: IssueLimits,
     ) -> Result<BranchTasks, StorageError> {
-        let (bare, scope) = match super::branches::branch_name(name) {
-            Ok(found) => found,
-            Err(error) if crate::storage::unsupported(&error) => return Err(error),
-            Err(error) => return Ok(BranchTasks::NoBranch(error.to_string())),
-        };
+        if let Some(words) = check_branch_tasks_name(name)? {
+            return Ok(BranchTasks::NoBranch(words));
+        }
+        let (bare, scope) = super::branches::branch_name(name)?;
         let scope = Value::Integer(match scope {
             super::version_name::NameScope::Either => 0,
             super::version_name::NameScope::Shared => 1,
             super::version_name::NameScope::Private => 2,
         });
-        let (content, mut work, _) = super::verification::proof_ledgers(limits)?;
-        let limits = AdmissionLimits {
-            content,
-            parser: limits.parser,
-        };
+        // Ceilings bound each row, not the whole list, as in `list_private_issues`.
+        let (_, mut work, _) = super::verification::proof_ledgers(limits.admission)?;
         let mut tx = self.store.begin_read().await?;
         let result = async {
             tx.check_admission_budgeted(&self.principal, &mut work)
                 .await?;
-            tx.check_recording_state(&self.principal, limits, &mut work)
+            tx.check_recording_state(&self.principal, limits.admission, &mut work)
                 .await?;
             let args = vec![Value::Text(bare.into()), scope];
             if bounded_scalar(&mut tx, CODE_BRANCH, args.clone(), &mut work).await? == 0 {
@@ -612,9 +717,11 @@ impl LocalOwnerRepository {
                     "no branch of the code is named {name}; gos v branch list -a lists the branches"
                 )));
             }
+            let tickets = tx.read_typed_issues(limits, &mut work).await?;
             let rows =
                 bounded_rows(&mut tx, TASKS_ON_BRANCH, args, usize::MAX, 256, &mut work).await?;
-            Ok(BranchTasks::Tasks(texts(&rows)?.into_iter().collect()))
+            let on = texts(&rows)?.into_iter().collect();
+            Ok(BranchTasks::Tasks { tickets, on })
         }
         .await;
         let result = tx.record(result);

@@ -575,9 +575,10 @@ both forms of output. `task list` accepts these options:
   `done` or `cancelled` task stays out.
 - `--branch NAME` keeps only the tasks with a commit on the branch NAME of the code.
   A task has such a commit when a live point of a change names the task and a
-  check-in of the code on NAME. Gest lacks the option. `private:NAME` and
-  `shared:NAME` take the check-ins of one scope only, as in a version name. The [issue read guide](issue-read.md#tasks-by-branch) gives the
-  rule.
+  check-in of the code on NAME. The point names the check-in as a member or as a
+  version. Gest lacks the option. `private:NAME` and `shared:NAME` take the
+  check-ins of one scope only, as in a version name. The
+  [issue read guide](issue-read.md#tasks-by-branch) gives the rule.
 - `-j` or `--json` prints JSON.
 - `--no-color` and `--no-pager` change nothing.
 
@@ -615,6 +616,7 @@ The two read commands exit with these statuses of CLI-05:
 | Success | 0 | None |
 | A parser failure, such as an unknown option, an extra argument or no ID | 2 | `gossil: ` and the problem, then the usage line |
 | A `--branch NAME` of `task list` that no branch of the code holds | 1 | `gossil: no branch of the code is named NAME; gos v branch list -a lists the branches` |
+| An empty `--branch` NAME of `task list`, or one over 255 bytes | 1 | `gossil: a branch or tag name has 1 to 255 bytes, and this one is empty`, or `... and this one has SIZE` |
 | A `--branch` prefix other than `private:` and `shared:` | 69 | `gossil: the prefix PREFIX: is not supported in this build; a branch name takes the prefix private: or shared:` |
 | An option that this build does not support | 69 | `gossil: issue task COMMAND option --NAME is not available in this build`, where `COMMAND` is `list` or `show` |
 | An invalid prefix, such as `L` | 64 | `gossil: Id prefix must contain only characters k-z, found 'L'` |
@@ -628,7 +630,10 @@ The two read commands exit with these statuses of CLI-05:
 The other failures of the locator and the configuration give the statuses that the
 [`init` table](#create-the-gest-project-of-a-checkout) lists. The parser checks the
 arguments before the command opens the repository. So a parser failure or an
-unsupported option exits with 2 or 69 even outside a checkout.
+unsupported option exits with 2 or 69 even outside a checkout. `task list` also checks
+the NAME of `--branch` before the open. So an empty NAME, a NAME over 255 bytes or
+another prefix exits with 1 or 69 outside a working copy too. Such a NAME exits with
+1 or 69 also from a SQLite file that the checks of each command refuse.
 
 ## Initialize a repository
 

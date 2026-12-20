@@ -52,6 +52,7 @@ mod schema;
 pub use backup::{BackupSummary, RestoreSummary};
 pub(crate) use backup::{backup, restore};
 pub use content::Limits;
+pub use repository::check_branch_tasks_name;
 pub use repository::check_capture_name;
 pub use repository::{
     AddOptions, AddOutcome, AdmissionLimits, AtRef, BoundWorkingCopy, BranchEntry, BranchInfo,

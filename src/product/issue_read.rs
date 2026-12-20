@@ -5,12 +5,14 @@
 //!
 //! The parsers and printers are pure functions. The two handlers take a repository
 //! that the caller has already opened and write the output. They do not open a
-//! repository, read global flags or print a diagnostic. [`task_list`] reads every
-//! issue through [`LocalOwnerRepository::list_private_issues`], and with `--branch` keeps
-//! the tasks that [`LocalOwnerRepository::tasks_on_branch`] finds. [`task_show`] finds one
-//! task with [`LocalOwnerRepository::find_task`] and proves it with
-//! [`LocalOwnerRepository::verify_issue`]. The caller maps each error to its exit
-//! status with [`UsageError::exit_code`] or [`ReadError::exit_code`].
+//! repository, read global flags or print a diagnostic.
+//!
+//! [`task_list`] reads every issue through [`LocalOwnerRepository::list_private_issues`].
+//! With `--branch` it reads them through [`LocalOwnerRepository::tasks_on_branch`] instead.
+//! The call also finds the tasks on the branch in the same snapshot, and the list keeps only
+//! those tasks. [`task_show`] finds one task with [`LocalOwnerRepository::find_task`] and
+//! proves it with [`LocalOwnerRepository::verify_issue`]. The caller maps each error to its
+//! exit status with [`UsageError::exit_code`] or [`ReadError::exit_code`].
 //!
 //! [`run_list`] and [`run_show`] are that caller for `gos i task list` and
 //! `gos i task show`. They parse the arguments, open the repository of the checkout
@@ -34,7 +36,7 @@ use crate::gest_model::task::Model;
 use crate::gest_task_values::TaskValues;
 use crate::storage::{
     BranchTasks, IssueLimits, IssueMatch, IssueRecord, IssueTicket, LocalOwnerRepository,
-    StorageError,
+    StorageError, check_branch_tasks_name,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
@@ -791,8 +793,8 @@ pub(crate) fn task_show_text(task: &Task<'_>) -> Vec<u8> {
 /// Run `task list` on an open repository.
 ///
 /// With `--branch NAME`, the list keeps only the selected tasks that have a commit on the
-/// branch NAME of the code, through [`LocalOwnerRepository::tasks_on_branch`], in the order
-/// of the list.
+/// branch NAME of the code, in the order of the list. [`LocalOwnerRepository::tasks_on_branch`]
+/// runs the checks of each command once, then reads the list and those tasks in one snapshot.
 /// # Arguments
 /// * `repo` - The admitted owner repository.
 /// * `project_id` - List only the tasks of this project, when given.
@@ -811,19 +813,25 @@ pub(crate) async fn task_list(
     limits: IssueLimits,
     out: &mut impl Write,
 ) -> Result<(), ReadError> {
-    let tickets = repo
-        .list_private_issues(limits)
-        .await
-        .map_err(ReadError::Storage)?;
-    let mut selected = select(&tasks(&tickets), project_id, options);
-    if let Some(name) = &options.branch {
-        let found = repo.tasks_on_branch(name, limits.admission).await;
-        match found.map_err(branch_failure)? {
-            BranchTasks::Tasks(on) => {
-                selected.retain(|task| on.contains(&task.values.gest_id.to_string()));
-            }
+    let (tickets, on) = match &options.branch {
+        None => (
+            repo.list_private_issues(limits)
+                .await
+                .map_err(ReadError::Storage)?,
+            None,
+        ),
+        Some(name) => match repo
+            .tasks_on_branch(name, limits)
+            .await
+            .map_err(branch_failure)?
+        {
+            BranchTasks::Tasks { tickets, on } => (tickets, Some(on)),
             BranchTasks::NoBranch(words) => return Err(ReadError::NoBranch(words)),
-        }
+        },
+    };
+    let mut selected = select(&tasks(&tickets), project_id, options);
+    if let Some(on) = on {
+        selected.retain(|task| on.contains(&task.values.gest_id.to_string()));
     }
     let bytes = if options.json {
         task_list_json(&selected)
@@ -833,7 +841,8 @@ pub(crate) async fn task_list(
     out.write_all(&bytes).map_err(ReadError::Output)
 }
 
-/// Turn a refusal of [`LocalOwnerRepository::tasks_on_branch`] into a failure of the read.
+/// Turn a refusal of [`LocalOwnerRepository::tasks_on_branch`] or of
+/// [`check_branch_tasks_name`] into a failure of the read.
 /// # Arguments
 /// * `error` - The refusal.
 /// # Returns
@@ -917,7 +926,9 @@ pub(crate) async fn task_show(
 /// diagnostic on stderr: 2 or 69 for the arguments, 1 for a `--branch` that no branch of
 /// the code holds, 69 for an unknown prefix of its name, 78 outside an open checkout or
 /// before `issue init`, and 74 for a storage failure or a failed write to stdout. A
-/// lock timeout gives 74 only when the second attempt refuses too.
+/// lock timeout gives 74 only when the second attempt refuses too. The command checks the
+/// name of `--branch` before the open, so its status 1 or 69 comes before each refusal of
+/// the open.
 pub(super) fn run_list(args: &[OsString]) -> ExitCode {
     let result = parse_task_list_args(args)
         .map_err(usage_failure)
@@ -946,6 +957,12 @@ where
     O: FnMut() -> F,
     F: std::future::Future<Output = Result<IssueRepository, IssueFailure>>,
 {
+    if let Some(name) = &options.branch {
+        let checked = check_branch_tasks_name(name).map_err(branch_failure);
+        if let Some(words) = checked.map_err(read_failure)? {
+            return Err(read_failure(ReadError::NoBranch(words)));
+        }
+    }
     retry_locked(|| {
         let opening = open();
         async move {

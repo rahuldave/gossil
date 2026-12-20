@@ -324,7 +324,15 @@ fn the_name_takes_the_scope_prefixes() {
     assert_eq!(status, Some(69), "{err}");
     assert!(err.contains("the prefix bad: is not supported"), "{err}");
     // A commit of notes on `B` writes a C on a branch of the compartment, which no code
-    // check-in holds.
+    // check-in holds. The task W has no commit before it.
+    let w = after(
+        &f.gos(&["i", "task", "create", "W", "-d", "w", "-j"]),
+        "  \"id\": \"",
+    )
+    .trim_end_matches("\",")
+    .to_owned();
+    f.gos(&["v", "change", "start", &format!("task:{w}")]);
+    assert_eq!(f.json_ids(&["--branch", "B"]), vec![f.t.clone()]);
     f.gos(&["v", "compartment", "new", "notes", "--path", "notes/*"]);
     std::fs::create_dir(f.root.join("notes")).unwrap();
     std::fs::write(f.root.join("notes/plan.md"), "plan\n").unwrap();
@@ -337,8 +345,9 @@ fn the_name_takes_the_scope_prefixes() {
     assert!(branch.ends_with("/B"), "{branch}");
     let (status, _, err) = f.list(&["--branch", &branch]);
     assert_eq!(status, Some(1), "{err}");
-    // The point of the commit of notes alone names the head B1, so T stays on `B`.
-    assert_eq!(f.json_ids(&["--branch", "B"]), vec![f.t.clone()]);
+    // The point of the commit of notes alone names the head B1, so W is on `B` now.
+    assert_eq!(f.json_ids(&["--branch", "B"]), vec![w, f.t.clone()]);
+    assert_eq!(f.json_ids(&["--branch", "trunk"]), vec![f.u.clone()]);
     f.verify();
 }
 
@@ -379,6 +388,59 @@ fn a_withdrawn_point_drops_out_and_a_done_change_stays() {
     f.verify();
 }
 
+/// A point by hand that names a native version of a check-in of the code, and no check-in,
+/// counts by the check-in of that version. A version of a check-in of `trunk` puts T on
+/// `trunk`, and a withdrawal of the point drops it again.
+#[test]
+fn a_point_of_a_native_version_counts_by_its_check_in() {
+    let f = Fixture::new();
+    // The commit of U wrote the native version of A1 on the change of U. A point by hand
+    // of that change may name it, with the task T and no check-in.
+    let linked = f.gos(&[
+        "v",
+        "change",
+        "link",
+        &f.u_change,
+        "--version",
+        &f.a1,
+        "--task",
+        &f.t,
+    ]);
+    let point = after(&linked, "point:");
+    let members = sql(
+        &f.repo,
+        &format!(
+            "SELECT group_concat(member_kind,',') FROM (SELECT member_kind FROM g_change_point WHERE payload_hash GLOB '{point}*' ORDER BY 1)"
+        ),
+    );
+    assert_eq!(members, "state,version");
+    assert_eq!(
+        f.json_ids(&["--branch", "trunk"]),
+        vec![f.u.clone(), f.t.clone()]
+    );
+    assert_eq!(f.json_ids(&["--branch", "shared:trunk"]).len(), 2);
+    assert_eq!(f.json_ids(&["--branch", "B"]), vec![f.t.clone()]);
+    f.gos(&["v", "change", "unlink", &format!("point:{point}")]);
+    assert_eq!(f.json_ids(&["--branch", "trunk"]), vec![f.u.clone()]);
+    // A point with the version of A1 and the check-in B1 of the code counts by B1 alone,
+    // the code member that `point:PREFIX` takes.
+    f.gos(&[
+        "v",
+        "change",
+        "link",
+        &f.u_change,
+        "--version",
+        &f.a1,
+        "--checkin",
+        &f.b1,
+        "--task",
+        &f.t,
+    ]);
+    assert_eq!(f.json_ids(&["--branch", "trunk"]), vec![f.u.clone()]);
+    assert_eq!(f.json_ids(&["--branch", "B"]), vec![f.t.clone()]);
+    f.verify();
+}
+
 /// `--branch` keeps the rules of `--all` and `--status`: a done task with a commit on the
 /// branch shows only with `--all`.
 #[test]
@@ -400,6 +462,7 @@ fn the_branch_keeps_the_other_options() {
         f.json_ids(&["--branch", "trunk", "-s", "done", "-a"]),
         Vec::<String>::new()
     );
+    f.verify();
 }
 
 /// Beside Git, a point of `change bind` names a Git commit, which is on no branch of the
@@ -488,4 +551,178 @@ fn a_git_commit_is_on_no_branch_of_the_code() {
     assert!(at.contains(&format!("version git {oid}")), "{at}");
     let listed = gos_in(&home, &root, &["i", "task", "list", "--branch", "trunk"]);
     assert_eq!(listed, "");
+    gos_in(&home, &home, &["v", "verify", "--repository", &repo]);
+}
+
+/// A name over 255 bytes and a name that only a tag holds exit 1. A closed branch still
+/// counts, and the help of `task list` names the option.
+#[test]
+fn a_long_name_and_a_tag_exit_1_and_a_closed_branch_counts() {
+    let f = Fixture::new();
+    let long = "b".repeat(256);
+    let (status, out, err) = f.list(&["--branch", &long]);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{err}");
+    assert_eq!(
+        err,
+        "gossil: a branch or tag name has 1 to 255 bytes, and this one has 256\n"
+    );
+    f.gos(&["v", "tag", "add", "rel", &f.a1]);
+    let (status, out, err) = f.list(&["--branch", "rel"]);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{err}");
+    assert_eq!(
+        err,
+        "gossil: no branch of the code is named rel; gos v branch list -a lists the branches\n"
+    );
+    f.gos(&["v", "update", "trunk"]);
+    f.gos(&["v", "branch", "close", "B"]);
+    let branches = f.gos(&["v", "branch", "list", "-c"]);
+    assert!(branches.contains("B"), "{branches}");
+    assert_eq!(f.json_ids(&["--branch", "B"]), vec![f.t.clone()]);
+    let help = f.gos(&["i", "task", "list", "--help"]);
+    assert!(
+        help.contains("  --branch <NAME>        Only tasks with a commit on this branch"),
+        "{help}"
+    );
+    f.verify();
+}
+
+/// The checks of each command refuse a SQLite file that holds the config row
+/// `gossil-agentic-glob`, and `--branch` gives that refusal with status 74. The name is
+/// checked before the SQLite file is opened, so a bad prefix still exits 69 and an empty
+/// name 1.
+#[test]
+fn the_name_is_checked_before_a_refused_sqlite_file() {
+    let f = Fixture::new();
+    sql(
+        &f.repo,
+        "INSERT INTO config(name,value,mtime) VALUES('gossil-agentic-glob','x',0)",
+    );
+    let (status, out, err) = f.list(&["--branch", "B"]);
+    assert_eq!((status, out.as_str()), (Some(74), ""), "{err}");
+    assert!(err.contains("the config row gossil-agentic-glob"), "{err}");
+    let (status, _, err) = f.list(&["--branch", "bad:B"]);
+    assert_eq!(status, Some(69), "{err}");
+    let (status, _, err) = f.list(&["--branch", ""]);
+    assert_eq!(status, Some(1), "{err}");
+    assert!(err.contains("this one is empty"), "{err}");
+    // Outside a working copy the name comes first too; a good name gets the 78 of the open.
+    for (name, code) in [("bad:B", 69), ("", 1), ("B", 78)] {
+        let output = run_in(&f.home, &f.home, &["i", "task", "list", "--branch", name]);
+        assert_eq!(output.status.code(), Some(code), "{name:?}");
+    }
+}
+
+/// Run the pinned Fossil of `GOSSIL_FOSSIL_REFERENCE` in `cwd` and require success.
+fn fossil(home: &Path, cwd: &Path, args: &[&str]) -> String {
+    let binary =
+        std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable");
+    let output = Command::new("jlog")
+        .arg("run")
+        .arg(binary)
+        .args(args)
+        .current_dir(cwd)
+        .env("HOME", home)
+        .env("FOSSIL_HOME", home)
+        .env("USER", "tester")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "fossil {args:?}: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Stock Fossil writes, in a clone that it pushes back, a check-in on `trunk`, a fork of
+/// `trunk` and a public branch `B` beside the private `B`. A point by hand that names each
+/// of them counts: a stock check-in and a fork of NAME carry the name. A plain `B` takes
+/// both scopes, `private:B` only the private check-in and `shared:B` only the public one.
+/// `gos v verify` admits the file after each read.
+#[test]
+#[ignore = "needs the pinned Fossil reference; just tutorial-fossil runs it"]
+fn stock_check_ins_a_fork_and_both_scopes_of_one_name_count() {
+    let f = Fixture::new();
+    let repo = f.repo.to_str().unwrap().to_owned();
+    let team = f.home.join("team.fossil");
+    let team_text = team.to_str().unwrap().to_owned();
+    fossil(&f.home, &f.home, &["clone", &repo, &team_text]);
+    fossil(
+        &f.home,
+        &f.home,
+        &["branch", "new", "B", "trunk", "-R", &team_text],
+    );
+    let stock = f.home.join("stock");
+    std::fs::create_dir(&stock).unwrap();
+    fossil(&f.home, &stock, &["open", &team_text, "trunk"]);
+    std::fs::write(stock.join("a.txt"), "a stock check-in\n").unwrap();
+    fossil(&f.home, &stock, &["commit", "-m", "A2"]);
+    fossil(&f.home, &stock, &["update", &f.a1]);
+    std::fs::write(stock.join("a.txt"), "a fork of trunk\n").unwrap();
+    fossil(&f.home, &stock, &["commit", "-m", "A3", "--allow-fork"]);
+    fossil(
+        &f.home,
+        &f.home,
+        &["pull", &team_text, "-R", &repo, "--once"],
+    );
+    let by_comment = |comment: &str| {
+        sql(
+            &f.repo,
+            &format!(
+                "SELECT b.uuid FROM blob b JOIN event e ON e.objid=b.rid WHERE e.type='ci' AND e.comment='{comment}'"
+            ),
+        )
+    };
+    let a2 = by_comment("A2");
+    let a3 = by_comment("A3");
+    let shared_b = sql(
+        &f.repo,
+        "SELECT b.uuid FROM blob b JOIN tagxref x ON x.rid=b.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE x.value='B' AND NOT EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid)",
+    );
+    assert_eq!(
+        (a2.len(), a3.len(), shared_b.len()),
+        (64, 64, 64),
+        "{a2} {a3} {shared_b}"
+    );
+    // A2 and A3 are two leaves of `trunk`, so A3 is a fork.
+    let leaves = sql(
+        &f.repo,
+        "SELECT count(*) FROM leaf l JOIN tagxref x ON x.rid=l.rid AND x.tagtype>0 AND x.tagid=(SELECT tagid FROM tag WHERE tagname='branch') WHERE x.value='trunk'",
+    );
+    assert_eq!(leaves, "2");
+    f.verify();
+    let mut ids = Vec::new();
+    for (name, checkin) in [("X", &a2), ("Y", &a3), ("Z", &shared_b)] {
+        let id = after(
+            &f.gos(&["i", "task", "create", name, "-d", name, "-j"]),
+            "  \"id\": \"",
+        )
+        .trim_end_matches("\",")
+        .to_owned();
+        f.gos(&[
+            "v",
+            "change",
+            "link",
+            &f.u_change,
+            "--checkin",
+            checkin,
+            "--task",
+            &id,
+        ]);
+        ids.push(id);
+    }
+    let sorted = |mut list: Vec<String>| {
+        list.sort();
+        list
+    };
+    let on = |name: &str| sorted(f.json_ids(&["--branch", name]));
+    assert_eq!(
+        on("trunk"),
+        sorted(vec![f.u.clone(), ids[0].clone(), ids[1].clone()])
+    );
+    assert_eq!(on("B"), sorted(vec![f.t.clone(), ids[2].clone()]));
+    assert_eq!(on("private:B"), vec![f.t.clone()]);
+    assert_eq!(on("shared:B"), vec![ids[2].clone()]);
+    f.verify();
 }
