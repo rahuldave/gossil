@@ -8,6 +8,9 @@
 //! lines, the `Index:` line, the `---` and `+++` lines and the hunks of
 //! [`crate::diff::unified`]. The diff writes nothing.
 //!
+//! A file of a version whose bytes `gos v purge` removed gets the line `PATH: purged on
+//! DATE` in the place of its other lines, unless a pending add of the path prints `ADDED`.
+//!
 //! ## Recommendations
 //! Give the output to a buffered writer, as it comes. The diff holds in memory only the
 //! two versions of one file at a time.
@@ -384,7 +387,8 @@ fn work_rows<'a>(
     rows
 }
 
-/// Read the bytes of a file of a version through the chain reader.
+/// Read the bytes of a file of a version through the chain reader. The caller first names
+/// each file that `gos v purge` removed, through [`purged_lines`], and does not read it.
 /// # Arguments
 /// * `tx` - The read transaction.
 /// * `principal` - The owner.
@@ -402,17 +406,40 @@ async fn read_file(
 ) -> Result<Vec<u8>, StorageError> {
     match file {
         Some(file) => {
-            // A version that `gos v purge` removed names its own path.
-            if let Some(at) = tx.purge_time(file).await? {
-                return Err(StorageError::state(super::purge::purged_line(
-                    &file.path, &at,
-                )));
-            }
             tx.read_recording_content_budget(principal, &file.hash, work)
                 .await
         }
         None => Ok(Vec::new()),
     }
+}
+
+/// Give the lines that name the purge of the files of one path of a diff, by the rule of a
+/// purged working file (`purge_time` of `purge.rs`). The diff prints them in the place of
+/// every other line of the path, and reads no byte of it.
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `path` - The path, as the diff prints it.
+/// * `files` - The files of the versions that the diff compares at the path, old first.
+/// # Returns
+/// `PATH: purged on DATE` and a line end for each file that `gos v purge` removed, less a
+/// line equal to the one before it. The text is empty when the SQLite file holds each file.
+/// # Errors
+/// Refuses SQL failures.
+async fn purged_lines(
+    tx: &mut crate::storage::WriteTransaction<'_>,
+    path: &str,
+    files: [Option<&RecordedFile>; 2],
+) -> Result<String, StorageError> {
+    let mut lines = String::new();
+    for file in files.into_iter().flatten() {
+        if let Some(at) = tx.purge_time(file).await? {
+            let line = format!("{}\n", super::purge::purged_line(path, &at));
+            if !lines.ends_with(&line) {
+                lines.push_str(&line);
+            }
+        }
+    }
+    Ok(lines)
 }
 
 /// What one part of a diff compares: the code, or one compartment.
@@ -474,6 +501,12 @@ impl LocalOwnerRepository {
     /// `COMPARTMENT NAME: from OLD to NEW` before its first change. A version names a
     /// check-in of one part, and each other part takes its commit at the date of that
     /// version. So the code has that line too when a version names a check-in C.
+    ///
+    /// A file of a version whose bytes `gos v purge` removed, of the code or of a
+    /// compartment, gets the line `PATH: purged on DATE` in the place of each other line of
+    /// its path, by the rule of `purge_time` of `purge.rs`. The method reads no byte of
+    /// it. A pending add of the path prints `ADDED`. In a plain diff, the working copy
+    /// tracks no such path.
     ///
     /// When a named path matched no file to show, and nothing is at that path under
     /// the root, the method refuses the path. Like Fossil, it gives the refusal
@@ -682,13 +715,21 @@ impl LocalOwnerRepository {
                             }
                         };
                         let path = old.or(new).map_or("", |file| file.path.as_str());
-                        if !filter.matches(path) {
+                        if !filter.matches(path)
+                            || (side == Side::Both && old.map(|f| &f.hash) == new.map(|f| &f.hash))
+                        {
+                            continue;
+                        }
+                        // A purged working file of either version names the purge in
+                        // the place of its other lines.
+                        let purged = purged_lines(&mut tx, path, [old, new]).await?;
+                        if !purged.is_empty() {
+                            printer.put(purged.as_bytes())?;
                             continue;
                         }
                         match side {
                             Side::Deleted => printer.put(format!("DELETED {path}\n").as_bytes())?,
                             Side::Added => printer.put(format!("ADDED   {path}\n").as_bytes())?,
-                            Side::Both if old.map(|f| &f.hash) == new.map(|f| &f.hash) => continue,
                             Side::Both if request.brief => {
                                 printer.put(format!("CHANGED {path}\n").as_bytes())?;
                                 continue;
@@ -762,9 +803,25 @@ impl LocalOwnerRepository {
                 // Without a version, each working file is compared with the version that
                 // its part shows: the head of the code, or the C of its compartment.
                 let from = request.from.is_some().then_some(part.old.as_slice());
+                // The files of the version that the rows compare with, by path.
+                let version: std::collections::HashMap<&str, &RecordedFile> = from
+                    .unwrap_or(&part.current)
+                    .iter()
+                    .map(|file| (file.path.as_str(), file))
+                    .collect();
                 for row in work_rows(&changes, &part.current, from) {
                     if !filter.matches(row.path) {
                         continue;
+                    }
+                    // A purged working file of the version names the purge in the place
+                    // of its other lines, unless the row is a pending add.
+                    if !row.new {
+                        let held = version.get(row.path).copied();
+                        let purged = purged_lines(&mut tx, row.path, [held, None]).await?;
+                        if !purged.is_empty() {
+                            printer.put(purged.as_bytes())?;
+                            continue;
+                        }
                     }
                     let exists = pass.present(row.path, tracking)?;
                     let mut side = Side::Both;

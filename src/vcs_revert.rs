@@ -159,7 +159,10 @@ fn revert_text(outcome: &RevertOutcome) -> String {
     let mut out: String = outcome
         .changes
         .iter()
-        .map(|line| format!("{:<8} {}\n", line.action.word(), line.path))
+        .map(|line| {
+            let path = line.purged.as_deref().unwrap_or(&line.path);
+            format!("{:<8} {path}\n", line.action.word())
+        })
         .collect();
     if outcome.saved
         && outcome
@@ -445,10 +448,17 @@ mod tests {
                 RevertLine {
                     path: "a".into(),
                     action: RevertAction::Revert,
+                    purged: None,
                 },
                 RevertLine {
                     path: "b".into(),
                     action: RevertAction::Unmanage,
+                    purged: None,
+                },
+                RevertLine {
+                    path: "c".into(),
+                    action: RevertAction::Kept,
+                    purged: Some("c: purged on 2026-12-20 10:00:00".into()),
                 },
             ],
             saved: true,
@@ -456,10 +466,15 @@ mod tests {
         };
         assert_eq!(
             revert_text(&revert),
-            format!("REVERT   a\nUNMANAGE b\n{UNDO_NOTE}")
+            format!(
+                "REVERT   a\nUNMANAGE b\nKEPT     c: purged on 2026-12-20 10:00:00\n{UNDO_NOTE}"
+            )
         );
         revert.changes.remove(0);
-        assert_eq!(revert_text(&revert), "UNMANAGE b\n");
+        assert_eq!(
+            revert_text(&revert),
+            "UNMANAGE b\nKEPT     c: purged on 2026-12-20 10:00:00\n"
+        );
         let mut undo = UndoOutcome {
             available: Some(UndoDirection::Undo),
             command: "revert".into(),

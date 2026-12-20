@@ -1281,8 +1281,9 @@ impl WriteTransaction<'_> {
             // Scalar output and bind storage are bounded before asking for any payload.
             // The name holds 40 or 64 bytes, so this cannot overflow.
             budget.charge_decoded(name.len() * 2 + 1024)?;
-            // A version that `gos v purge` removed reads as its tombstone, so cat and
-            // diff print `PATH: purged on DATE`.
+            // When `gos v purge` removed the bytes of a version, `g_purged` names it, and a
+            // read that reaches it refuses with `PATH: purged on DATE`. `cat` and `diff` name
+            // the purge before they read, through `purge_time` of `purge.rs`.
             if let [row] = self
                 .query_bound(PURGED_ROW, vec![Value::Text(name.into())])
                 .await?

@@ -1723,13 +1723,15 @@ fn status_leaves_out_a_purged_working_file_that_the_code_tracks() {
 
 /// The reads of a shown C with a purged working file follow one rule: a read of its bytes
 /// names the purge. `cat` with no `-r` names it, plain `diff` says nothing of the path,
-/// which the working copy does not track, and `diff --from A1 --to A2` names it. `revert
-/// -r A1 --path PATH` of a path that the working copy tracks with new bytes names the
-/// purge, as `cat` does, and changes nothing. `checkout` to the old code, `undo` and
-/// `redo` go on, and write no notes.
+/// which the working copy does not track. `diff -r A1`, `diff --from A1 --to A2` and `diff
+/// --from A1 --to B1` name it as `PATH: purged on DATE` under the line of the compartment,
+/// with no `DELETED` line, and exit with 0. `revert -r A1 --path PATH` of a path that the
+/// working copy tracks with new bytes names the purge, as `cat` does, and changes nothing.
+/// A revert of the whole working copy keeps the working file and names the purge on its
+/// `KEPT` line. `checkout` to the old code, `undo` and `redo` go on, and write no notes.
 #[test]
 fn the_reads_and_revert_name_a_purged_working_file() {
-    let (f, [a1, a2, _], _) = notes_on_two_branches();
+    let (f, [a1, a2, b1], _) = notes_on_two_branches();
     ok(f.purge(&[]));
     ok(f.one(&["checkout", &a1]));
     assert!(!f.one.join(NOTES).exists());
@@ -1737,8 +1739,22 @@ fn the_reads_and_revert_name_a_purged_working_file() {
     assert!(cat.starts_with(&format!("{NOTES}: purged on 20")), "{cat}");
     let diff = ok(f.one(&["diff"]));
     assert!(!diff.contains(NOTES), "{diff}");
-    let both = refused(f.one(&["diff", "--from", &a1, "--to", &a2]));
-    assert!(both.contains(&format!("{NOTES}: purged on 20")), "{both}");
+    let named = |args: &[&str]| {
+        let text = ok(f.one(args));
+        assert_eq!(
+            text.matches(&format!("\n{NOTES}: purged on 20")).count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.contains("COMPARTMENT agent: from check-in ") && !text.contains("DELETED"),
+            "{text}"
+        );
+    };
+    named(&["diff", "-r", &a1]);
+    named(&["diff", "-r", &a1, "--brief"]);
+    named(&["diff", "--from", &a1, "--to", &a2]);
+    named(&["diff", "--from", &a1, "--to", &b1]);
     ok(f.one(&["update", &a2]));
     write(&f.one, NOTES, b"new notes\n");
     ok(f.one(&["add", "--path", NOTES]));
@@ -1750,6 +1766,13 @@ fn the_reads_and_revert_name_a_purged_working_file() {
         "{revert}"
     );
     assert_eq!(std::fs::read(f.one.join(NOTES)).unwrap(), b"new notes\n");
+    let whole = ok(f.one(&["revert", "-r", &a1]));
+    assert!(
+        whole.contains(&format!("KEPT     {NOTES}: purged on 20")),
+        "{whole}"
+    );
+    assert_eq!(std::fs::read(f.one.join(NOTES)).unwrap(), b"new notes\n");
+    ok(f.one(&["undo"]));
     ok(f.one(&["update", &a1]));
     assert!(!f.one.join(NOTES).exists());
     ok(f.one(&["undo"]));
@@ -1786,6 +1809,52 @@ fn an_edit_keeps_a_purged_path_with_a_true_reason() {
         "{edit}"
     );
     assert_eq!(rows(&f.repo, "SELECT count(*) FROM ticketchng"), tickets);
+    f.verify();
+}
+
+/// Point p of `compartment edit` also names the purge when the new list would give another
+/// compartment a path whose bytes a purge removed from a C of the compartment.
+#[test]
+fn an_edit_that_gives_a_purged_path_away_names_the_purge() {
+    let (f, ..) = notes_on_two_branches();
+    ok(f.purge(&[]));
+    let id = |name: &str| {
+        ok(f.one(&["compartment", "show", name]))
+            .lines()
+            .find_map(|line| line.strip_prefix("id: ").map(str::to_owned))
+            .unwrap()
+    };
+    let agent = id("agent");
+    // The compartment of the lower registry ID claims a path that two compartments
+    // match, so take one whose ID sorts after that of agent.
+    let bee = (0..64)
+        .map(|at| format!("bee{at}"))
+        .find(|name| {
+            ok(f.one(&["compartment", "new", name, "--path", &format!("{name}/*")]));
+            id(name) > agent
+        })
+        .unwrap();
+    ok(f.one(&["compartment", "edit", &bee, "--add-path", NOTES]));
+    let edit = failed(
+        f.one(&[
+            "compartment",
+            "edit",
+            "agent",
+            "--remove-path",
+            ".claude/*",
+            "--add-path",
+            ".claude/keep.md",
+        ]),
+        78,
+    );
+    assert!(
+        edit.contains(&format!(
+            "the new list would give \"{NOTES}\" to the compartment {bee}, but the check-in "
+        )) && edit.contains(
+            "it for the compartment agent, also after gos v purge removed its bytes there on 20"
+        ),
+        "{edit}"
+    );
     f.verify();
 }
 
@@ -1861,7 +1930,7 @@ fn revert_writes_no_purged_byte_of_the_code() {
     );
     assert_eq!(std::fs::read(f.one.join("p.md")).unwrap(), b"base\n");
     let whole = ok(f.one(&["revert", "-r", &b1]));
-    assert!(whole.contains("KEPT"), "{whole}");
+    assert!(whole.contains("KEPT     p.md: purged on 20"), "{whole}");
     assert_eq!(std::fs::read(f.one.join("p.md")).unwrap(), b"base\n");
     assert_eq!(std::fs::read(f.one.join("a.txt")).unwrap(), b"b\n");
     assert_eq!(found(&f.repo, std::slice::from_ref(&f.marker)), 0);

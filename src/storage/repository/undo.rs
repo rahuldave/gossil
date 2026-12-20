@@ -127,6 +127,9 @@ pub struct RevertLine {
     pub path: String,
     /// What the revert does to it.
     pub action: RevertAction,
+    /// The words `PATH: purged on DATE` that a `KEPT` line prints in the place of the
+    /// path, when `gos v purge` removed the bytes of the path from the version, or `None`.
+    pub purged: Option<String>,
 }
 
 /// The result of `revert`.
@@ -468,7 +471,7 @@ impl LocalOwnerRepository {
                 let path = change.path.as_str();
                 if !current_files.contains_key(path) {
                     if whole {
-                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept, purged: None });
                         plans.push(None);
                         kept.insert(path.to_owned());
                         continue;
@@ -476,7 +479,7 @@ impl LocalOwnerRepository {
                     if request.revision.is_some() {
                         return Err(StorageError::state(format!("cannot revert {path:?} to another version: it is a pending addition; nothing was changed")));
                     }
-                    changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Unmanage });
+                    changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Unmanage, purged: None });
                     plans.push(None);
                     changed = true;
                     continue;
@@ -489,7 +492,7 @@ impl LocalOwnerRepository {
                     && let Some(at) = tx.purge_time(file).await?
                 {
                     if whole {
-                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept, purged: Some(super::purge::purged_line(path, &at)) });
                         plans.push(None);
                         kept.insert(path.to_owned());
                         continue;
@@ -498,7 +501,7 @@ impl LocalOwnerRepository {
                 }
                 let Some(new) = target_files.get(path) else {
                     if whole {
-                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept });
+                        changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Kept, purged: None });
                         plans.push(None);
                         kept.insert(path.to_owned());
                         continue;
@@ -540,7 +543,7 @@ impl LocalOwnerRepository {
                         }
                 };
                 changed |= change.state == TrackedState::Removed || before_state != after;
-                changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Revert });
+                changes.push(RevertLine { path: path.to_owned(), action: RevertAction::Revert, purged: None });
                 plans.push(Some((before_state, saved, after)));
             }
             if !changed {

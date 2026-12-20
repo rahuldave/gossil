@@ -1927,6 +1927,9 @@ The output is the unified diff of `fossil diff`, byte for byte:
   with `/dev/null` as its other name.
 - `--brief` prints `CHANGED  PATH`, or `CHANGED PATH` between two versions, for
   each changed file, and no hunk.
+- For a file of a version whose bytes `gos v purge` removed, diff prints
+  `PATH: purged on DATE` in place of each other line of the path. It exits with 0.
+  The section [After a purge](#after-a-purge) gives the rules.
 
 Diff shows nothing for a change of the executable bit alone, as Fossil does.
 
@@ -3271,9 +3274,9 @@ the note is `NOTE: the compartment NAME stays behind the tip of its branch, HASH
 
 A working file of the C that `gos v purge` removed has no row. The group names it in the line
 `PATH: purged on DATE`, as
-[Remove a path from the private commits](#remove-a-path-from-the-private-commits) says. When status
-prints a row of the working copy for the same path, as code or as a pending add, it prints that row
-and no `PATH: purged on DATE` line. Status leaves out a group with no working file, no purged working file and no note, if
+[Remove a path from the private commits](#remove-a-path-from-the-private-commits) says. The working
+copy can track the same path in a part that status covers, as code or as a pending add. Then status
+prints the row of that working file and no `PATH: purged on DATE` line. Status leaves out a group with no working file, no purged working file and no note, if
 `--compartment` does not name it.
 
 `diff` shows the code first, then each compartment with a change, after a line that names the two
@@ -3367,7 +3370,8 @@ part. `undo` takes it back.
 
 With no `--path`, `revert -r VERSION` takes every tracked working file of the parts that it covers. It
 prints `KEPT` for a working file that the version of its part lacks, and leaves that working file as it
-is. It does the same for a working file whose bytes `gos v purge` removed from that version.
+is. It does the same for a recorded working file whose bytes `gos v purge` removed from that version,
+and its line reads `KEPT     PATH: purged on DATE`.
 
 Over a Git worktree, `revert -r VERSION --compartment NAME` exits 1. `-r` with `--compartment main`
 keeps its meaning.
@@ -4150,8 +4154,9 @@ branch other than the branch of the working copy.
 
 The refusal names the full hash of the newest C that holds the path, and
 `gos v cat -r HASH --compartment NAME --path PATH` prints the path as that C holds it. A path whose bytes `gos v purge`
-removed from that C still counts, because the C still names it. When the new list leaves such a path
-to no compartment, the refusal says so and gives the date of the purge.
+removed from that C still counts, because the C still names it. The new list may leave such a path
+to no compartment, or give it to another compartment. Then the refusal says so, and gives the date of
+the purge.
 
 `gos v rm` drops a pending add, and a commit or `gos v checkout` clears the state that `gos v undo`
 keeps. After that, edit the list.
@@ -5400,9 +5405,15 @@ has no undo. Only a backup brings the bytes back.
 ### After a purge
 
 `gos v cat` of the path at a commit that the purge kept prints `PATH: purged on DATE` on stderr, and
-exits with 1. `gos v diff` of two such commits does the same. Each other path of the commit reads as
-before. `gos v update` and `gos v checkout` to a commit of the code that holds the path refuse before
-any write, and name the path and the date of the purge.
+exits with 1. Each other path of the commit reads as before. `gos v update` and `gos v checkout` to a
+commit of the code that holds the path refuse before any write. The refusal names the path and the
+date of the purge.
+
+`gos v diff -r V` and `gos v diff --from V --to W` print `PATH: purged on DATE` on standard output, and
+exit with 0. The line takes the place of each other line of the path, such as `DELETED` or the lines
+of its changes. With `--to`, the diff prints the line for a purge of V or of W, and one line when both
+are purged on one date. A path with the same bytes in V and W prints nothing. With `-r V`, a pending add
+of the path prints `ADDED` and no line of the purge.
 
 A check-in of a compartment whose working file the purge removed stays fit to show. So a move to old
 code goes on, also when the notes of that code held the path. `gos v update`, `gos v checkout`,
@@ -5420,7 +5431,7 @@ Each read of the bytes of the path names the purge with `PATH: purged on DATE`, 
 `gos v cat --path PATH` with no `-r` prints `PATH: purged on DATE`.
 `gos v revert -r VERSION --path PATH` of a tracked working file refuses with `PATH: purged on DATE` when the purge removed PATH from
 VERSION. In Gossil alone the same refusal holds for the notes of VERSION. A revert of the whole working copy
-keeps such a working file as it is.
+keeps such a working file as it is, and prints `KEPT     PATH: purged on DATE` for it.
 
 A plain `gos v diff` says nothing of the path, which the working copy does not track.
 `gos v change link` takes such a check-in as a member of a point, as a commit point and `gos v change bind` do.
