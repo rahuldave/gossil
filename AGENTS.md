@@ -152,7 +152,7 @@ Read and follow @.agents/instructions/prose.md
   the cases, and the ignored oracle of `tests/vcs_change_cli.rs` checks a description and a done mark.
 - Points by hand: slice 2 of step 9 builds `gos v change link` and `gos v change unlink point:PREFIX`,
   in `src/vcs_change.rs` and `src/storage/change_link.rs`. `link` resolves each `--checkin [NAME:]HASH`,
-  `--version OID` and `--task ID`, refuses a check-in that no working copy can show, by `unavailable_in`
+  `--version OID` and `--task ID`. It refuses a check-in that no working copy can show, by `unavailable_in`
   and the rule of a purged working file, and writes
   one private `change_point`, or nothing when a live point has the same members. `unlink` writes a
   successor with `active: false` that names each head of the relation ID. `check_point` and
@@ -429,9 +429,9 @@ member, with a note when a member C differs. `update --compartment` and `checkou
 
 A version whose code holds a working file of a compartment takes it as code and moves that
 compartment to no C, and a commit refuses an edit of it while the paired C holds it, also with
-`--compartment main` (CBR-T26). A move that leaves a compartment at no C, by a version with no paired
-C or into that held state, refuses a pending add of a working file of the compartment by name, before
-any write, as it refuses a pending add of the code.
+`--compartment main` (CBR-T26). A move can leave a compartment at no C, by a version with no paired
+C or into that held state. It then refuses a pending add of a working file of the compartment by name,
+before any write, as it refuses a pending add of the code.
 
 A commit takes in each behind compartment in the transaction of the commit, writes its C on the tip,
 and writes the working files through the update journal after the commit, so the next write finishes
@@ -512,9 +512,9 @@ In Gossil alone `timeline --compartment K [-r VERSION]` lists the first-parent c
 paired C (`chain_start` and `c_chain` in `reading.rs`), and each C of a timeline carries the key
 `code`. `branch list` leaves out the compartment branches.
 
-`revert -r V` writes the code of V and the paired C of V into each part, and with
-`--compartment K` and no path every working file of K (`KEPT` for a path that V lacks or whose bytes a
-purge removed from V).
+`revert -r V` writes the code of V and the paired C of V into each part. With `--compartment K` and
+no path it writes every working file of K (`KEPT` for a path that V lacks or whose bytes a purge
+removed from V).
 `--branch B` and `--compartment main` of `purge files` purge the versions of the code and keep each C.
 
 `walk_recorded_lines` of `recorded_history.rs` walks the code
@@ -1108,26 +1108,30 @@ compartment, by the branch `gossil-compartment/ID` or `gossil-compartment/ID/NAM
 purge refuses and names the parts.
 
 `--compartment NAME`, `main` for the code, may be repeated, and `--branch` refuses a compartment
-branch. A purge of a compartment takes the path from each of its branches. Slice 3 of the compartment
-branches amendment changes two rules there. The tip of a branch of a compartment may hold the path; only
+branch. A purge of a compartment takes the path from each of its branches.
+
+Slice 3 of the compartment branches amendment changes two rules there. The tip of a branch of a compartment may hold the path; only
 the tip of a branch of the code refuses. And `refuse_shown` names, for each working copy whose code is
 at a selected commit, that tracks a removed version or has a pending add in a selected part, the command
 to run there. A working copy that only shows a selected C is no reason. For a compartment that the
 take-in holds back, it gives the reason of `held_back` in `take_in.rs`.
 
 Rule 5 of the proof refuses a working copy whose head of the code holds a purged file, in
-`validate_recorded_tracking`. A working copy may show a C with a purged working file: `working_part`
-leaves it out, so the working copy holds no row of it, `ShownCompartment.purged` keeps it, `status`
+`validate_recorded_tracking`. A working copy may show a C with a purged working file. `working_part`
+leaves it out, so the working copy holds no row of it, and `ShownCompartment.purged` keeps it. `status`
 prints `PATH: purged on DATE`, and `whole` gives it back as the parent of the next C, which leaves the
 path out.
 
-The rule of a purged working file is `purge_time` in `purge.rs`. `status`, `cat`, `diff`, `revert -r
---path`, `branch_paths`, `unavailable_in` and `refuse_unshowable` call it. The version still holds the
-path, so point p counts it. `cat`, `diff` and `revert -r --path` name the purge with `purged_line`, and `revert -r` of the whole
-working copy keeps such a working file, of the code or of a compartment.
+The rule of a purged working file is `purge_time` in `purge.rs`. `status`, `cat`, `diff`, `revert -r`,
+`branch_paths`, `unavailable_in`, `capture export` and `refuse_unshowable` call it. The version still
+holds the path, so point p counts it, and its refusal names the purge. `cat`, `diff` and `revert -r
+--path` name the purge with `purged_line`, and `revert -r` of the whole working copy keeps such a
+working file, of the code or of a compartment, on a line `KEPT     PATH: purged on DATE`.
+
+`diff -r V` and `diff --from V --to W` print the line on standard output in the place of each other line of the
+path, through `purged_lines` of `file_diff.rs`, and a pending add of the path prints `ADDED`.
 `status` names it only while it prints no row of the working copy for the path. `change link` admits a
-C with one and refuses such a version of the code. `capture export` still reads `g_purged` by its own
-test. `tests/purge_compartment_cli.rs` and `tests/compartment_branches_cli.rs` hold CBR-T18, CBR-T24
+C with one and refuses such a version of the code. `tests/purge_compartment_cli.rs` and `tests/compartment_branches_cli.rs` hold CBR-T18, CBR-T24
 and the purge of a captured path in Gossil alone.
 
 `purge_files` in `src/storage/repository/purge.rs` removes the bytes of each
@@ -1482,7 +1486,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.86.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.86.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

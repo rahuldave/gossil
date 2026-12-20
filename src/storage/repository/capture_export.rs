@@ -607,14 +607,12 @@ impl LocalOwnerRepository {
             if let Some((one, two)) = folded_pair(&rels) {
                 return Err(refused(pair_refusal(&one, &two, name)));
             }
+            // By the rule of a purged working file (`purge_time` of `purge.rs`), export
+            // names each file whose bytes `gos v purge` removed, and writes none.
             let mut purged = Vec::new();
             for (rel, file) in &files {
-                if file.rid == 0 {
-                    let date = tx
-                        .purged_on(&file.hash)
-                        .await?
-                        .map_or_else(String::new, |(_, at)| format!(" on {at}"));
-                    purged.push(format!("{}{date}", shown(rel)));
+                if let Some(at) = tx.purge_time(file).await? {
+                    purged.push(format!("{} on {at}", shown(rel)));
                 }
             }
             if !purged.is_empty() {

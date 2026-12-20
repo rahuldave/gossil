@@ -381,6 +381,12 @@ impl crate::storage::WriteTransaction<'_> {
                 .iter()
                 .find(|(other, _, _)| other == owner)
                 .map_or(owner.as_str(), |(_, name, _)| name.as_str());
+            // The time of the purge when the newest C that holds the path holds no bytes
+            // of it (the rule of `purge_time` of `purge.rs`).
+            let purged_at = how
+                .starts_with("the check-in")
+                .then(|| purged.get(&(path.clone(), owner.clone())))
+                .flatten();
             let why = match will.and_then(|will| {
                 natives
                     .iter()
@@ -388,14 +394,13 @@ impl crate::storage::WriteTransaction<'_> {
                     .map(|(_, name, _)| name.clone())
             }) {
                 Some(taker) => format!(
-                    "the new list would give {path:?} to the compartment {taker}, but {how} it for the compartment {owner_name}; a path stays with the compartment that holds it"
+                    "the new list would give {path:?} to the compartment {taker}, but {how} it for the compartment {owner_name}{}; a path stays with the compartment that holds it",
+                    purged_at.map_or_else(String::new, |at| format!(
+                        ", also after gos v purge removed its bytes there on {at}"
+                    ))
                 ),
                 None => {
-                    let way = if let Some(at) = how
-                        .starts_with("the check-in")
-                        .then(|| purged.get(&(path.clone(), owner.clone())))
-                        .flatten()
-                    {
+                    let way = if let Some(at) = purged_at {
                         format!(
                             "because a path that a check-in of any branch of the compartment holds stays with it, also after gos v purge removed its bytes there on {at}"
                         )

@@ -519,10 +519,11 @@ impl WriteTransaction<'_> {
     ///
     /// A file whose bytes `gos v purge` removed has RID 0. Each command treats it by one
     /// rule. The version still holds the path, so a list of the paths of the version
-    /// counts it, as point p of `gos v compartment edit` does. A command that reads or
-    /// writes its bytes names the purge and writes no byte of it. `cat`, `diff` and
-    /// `revert -r --path` name it with [`purged_line`], and `change show --at` and
-    /// `update` name it in their own words. `status` names it only when it prints no row
+    /// counts it, as point p of `gos v compartment edit` does, and its refusal names the
+    /// purge. A command that reads or writes its bytes names the purge and writes no byte
+    /// of it. `cat`, `diff`, `revert -r --path` and the `KEPT` line of `revert -r` name it
+    /// with [`purged_line`], and `capture export`, `change show --at` and `update` name it
+    /// in their own words. `status` names it only when it prints no row
     /// of the working copy for the path. A check-in C of a compartment with such a file
     /// stays a version that a working copy may show and that a point may name. A version
     /// of the code with such a file does not (rule 5), as `refuse_unshowable` of

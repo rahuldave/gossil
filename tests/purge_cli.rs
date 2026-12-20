@@ -401,9 +401,8 @@ fn cat_prints_the_tombstone_and_list_prints_the_record() {
         let keep = ok(f.gos(&["cat", "-r", &commit, "--path", "keep.txt"]));
         assert_eq!(keep.stdout, b"keep\n");
     }
-    let diff = f.gos(&["diff", "--from", &f.checkin("v1"), "--to", &f.checkin("v2")]);
-    assert_eq!(diff.status.code(), Some(1));
-    assert!(stderr(&diff).contains("notes.md: purged on 20"));
+    let diff = ok(f.gos(&["diff", "--from", &f.checkin("v1"), "--to", &f.checkin("v2")]));
+    assert!(stdout(&diff).starts_with("notes.md: purged on 20"));
     let list = ok(f.gos(&["purge", "list"]));
     let lines: Vec<String> = stdout(&list).lines().map(str::to_owned).collect();
     assert_eq!(lines.len(), 3);
@@ -412,6 +411,78 @@ fn cat_prints_the_tombstone_and_list_prints_the_record() {
         assert!(line.starts_with(&hash[0]), "{line}");
         assert!(line.ends_with(" notes.md"), "{line}");
     }
+}
+
+#[test]
+/// `diff -r V` and `diff --from V --to W` name a working file of the code that a purge
+/// removed from a version as `PATH: purged on DATE` on standard output, in the place of
+/// each other line of the path, and exit with 0. Two purged versions of the path give one
+/// line. A path that the working copy tracks with new bytes gets the line in the place of
+/// its changes, and a pending add of the path prints `ADDED`.
+fn diff_names_a_purged_working_file_of_the_code() {
+    let (f, _, _) = purged();
+    let (v1, v2) = (f.checkin("v1"), f.checkin("v2"));
+    let line = |out: &Output| {
+        let text = stdout(out);
+        assert_eq!(text.matches("notes.md: purged on 20").count(), 1, "{text}");
+        assert_eq!(text.matches("notes.md").count(), 1, "{text}");
+        text
+    };
+    for extra in [&[][..], &["--brief"], &["-v"]] {
+        let mut args = vec!["diff", "--from", &v1, "--to", &v2];
+        args.extend_from_slice(extra);
+        line(&ok(f.gos(&args)));
+        let mut args = vec!["diff", "-r", &v1];
+        args.extend_from_slice(extra);
+        line(&ok(f.gos(&args)));
+    }
+    let last = f.checkin("v3");
+    let gone = line(&ok(f.gos(&["diff", "--from", &last, "--to", "trunk"])));
+    assert!(gone.contains("\nnotes.md: purged on 20"), "{gone}");
+    // A pending add of new bytes prints `ADDED` for the path.
+    f.write("notes.md", b"new notes\n");
+    ok(f.gos(&["add", "--path", "notes.md"]));
+    let added = stdout(&ok(f.gos(&["diff", "-r", &v1])));
+    assert!(
+        added.contains("ADDED    notes.md") && !added.contains("purged on"),
+        "{added}"
+    );
+    // A tracked path names the purge in the place of its changes, and in the place of
+    // MISSING when its working file is gone.
+    ok(f.gos(&["commit", "-m", "new notes"]));
+    line(&ok(f.gos(&["diff", "-r", &v1])));
+    std::fs::remove_file(f.root.join("notes.md")).unwrap();
+    let missing = line(&ok(f.gos(&["diff", "-r", &v1])));
+    assert!(!missing.contains("MISSING"), "{missing}");
+    f.write("notes.md", b"new notes\n");
+    f.verify();
+}
+
+#[test]
+/// `diff --from V --to W` prints nothing for a path that V and W hold with the same
+/// purged bytes, as for each path with the same bytes in both versions.
+fn diff_prints_nothing_for_the_same_purged_bytes_in_both_versions() {
+    let f = Fixture::new();
+    f.write("keep.txt", b"keep\n");
+    f.write("notes.md", &f.notes(1));
+    ok(f.gos(&["add", "--path", "keep.txt", "--path", "notes.md"]));
+    ok(f.gos(&["commit", "--branch", "agent", "-m", "v1"]));
+    f.write("keep.txt", b"keep 2\n");
+    ok(f.gos(&["commit", "-m", "v2"]));
+    f.remove_from_tip();
+    ok(f.gos(&["purge", "files", "notes.md", "--yes"]));
+    let diff = stdout(&ok(f.gos(&[
+        "diff",
+        "--from",
+        &f.checkin("v1"),
+        "--to",
+        &f.checkin("v2"),
+    ])));
+    assert!(
+        diff.contains("keep.txt") && !diff.contains("notes.md"),
+        "{diff}"
+    );
+    f.verify();
 }
 
 #[test]
