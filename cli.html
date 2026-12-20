@@ -2289,6 +2289,9 @@ spacing.</li>
 with <code>/dev/null</code> as its other name.</li>
 <li><code>--brief</code> prints <code>CHANGED  PATH</code>, or <code>CHANGED PATH</code> between two versions, for
 each changed file, and no hunk.</li>
+<li>For a file of a version whose bytes <code>gos v purge</code> removed, diff prints
+<code>PATH: purged on DATE</code> in place of each other line of the path. It exits with 0.
+The section <a href="#after-a-purge">After a purge</a> gives the rules.</li>
 </ul>
 <p>Diff shows nothing for a change of the executable bit alone, as Fossil does.</p>
 <p>Diff finds the changed files as <code>status</code> does, and reads a working file only to
@@ -3860,9 +3863,9 @@ head. The working copy may keep the compartment behind, as the section
 the note is <code>NOTE: the compartment NAME stays behind the tip of its branch, HASH:</code> with the reason.</p>
 <p>A working file of the C that <code>gos v purge</code> removed has no row. The group names it in the line
 <code>PATH: purged on DATE</code>, as
-<a href="#remove-a-path-from-the-private-commits">Remove a path from the private commits</a> says. When status
-prints a row of the working copy for the same path, as code or as a pending add, it prints that row
-and no <code>PATH: purged on DATE</code> line. Status leaves out a group with no working file, no purged working file and no note, if
+<a href="#remove-a-path-from-the-private-commits">Remove a path from the private commits</a> says. The working
+copy can track the same path in a part that status covers, as code or as a pending add. Then status
+prints the row of that working file and no <code>PATH: purged on DATE</code> line. Status leaves out a group with no working file, no purged working file and no note, if
 <code>--compartment</code> does not name it.</p>
 <p><code>diff</code> shows the code first, then each compartment with a change, after a line that names the two
 check-ins of the compartment:</p>
@@ -3932,7 +3935,8 @@ VERSION that names a C reads that C. <code>revert -r</code> writes no path that 
 part. <code>undo</code> takes it back.</p>
 <p>With no <code>--path</code>, <code>revert -r VERSION</code> takes every tracked working file of the parts that it covers. It
 prints <code>KEPT</code> for a working file that the version of its part lacks, and leaves that working file as it
-is. It does the same for a working file whose bytes <code>gos v purge</code> removed from that version.</p>
+is. It does the same for a recorded working file whose bytes <code>gos v purge</code> removed from that version,
+and its line reads <code>KEPT     PATH: purged on DATE</code>.</p>
 <p>Over a Git worktree, <code>revert -r VERSION --compartment NAME</code> exits 1. <code>-r</code> with <code>--compartment main</code>
 keeps its meaning.</p>
 <p><strong>Undo and redo.</strong> Gossil keeps one saved state, as Fossil does, and takes it back whole.
@@ -4784,8 +4788,9 @@ code branch NAME and <code>gossil-compartment/ID</code> beside Git</li>
 branch other than the branch of the working copy.</p>
 <p>The refusal names the full hash of the newest C that holds the path, and
 <code>gos v cat -r HASH --compartment NAME --path PATH</code> prints the path as that C holds it. A path whose bytes <code>gos v purge</code>
-removed from that C still counts, because the C still names it. When the new list leaves such a path
-to no compartment, the refusal says so and gives the date of the purge.</p>
+removed from that C still counts, because the C still names it. The new list may leave such a path
+to no compartment, or give it to another compartment. Then the refusal says so, and gives the date of
+the purge.</p>
 <p><code>gos v rm</code> drops a pending add, and a commit or <code>gos v checkout</code> clears the state that <code>gos v undo</code>
 keeps. After that, edit the list.</p>
 <p>An edit can leave an untracked working file of the current working copy with no pattern that claims it.
@@ -5940,9 +5945,14 @@ has no undo. Only a backup brings the bytes back.</p>
 <section id="after-a-purge" class="level3">
 <h3 class="anchored" data-anchor-id="after-a-purge">After a purge</h3>
 <p><code>gos v cat</code> of the path at a commit that the purge kept prints <code>PATH: purged on DATE</code> on stderr, and
-exits with 1. <code>gos v diff</code> of two such commits does the same. Each other path of the commit reads as
-before. <code>gos v update</code> and <code>gos v checkout</code> to a commit of the code that holds the path refuse before
-any write, and name the path and the date of the purge.</p>
+exits with 1. Each other path of the commit reads as before. <code>gos v update</code> and <code>gos v checkout</code> to a
+commit of the code that holds the path refuse before any write. The refusal names the path and the
+date of the purge.</p>
+<p><code>gos v diff -r V</code> and <code>gos v diff --from V --to W</code> print <code>PATH: purged on DATE</code> on standard output, and
+exit with 0. The line takes the place of each other line of the path, such as <code>DELETED</code> or the lines
+of its changes. With <code>--to</code>, the diff prints the line for a purge of V or of W, and one line when both
+are purged on one date. A path with the same bytes in V and W prints nothing. With <code>-r V</code>, a pending add
+of the path prints <code>ADDED</code> and no line of the purge.</p>
 <p>A check-in of a compartment whose working file the purge removed stays fit to show. So a move to old
 code goes on, also when the notes of that code held the path. <code>gos v update</code>, <code>gos v checkout</code>,
 <code>gos v open</code> and a take-in move each compartment as before, and write no working file of the purged
@@ -5955,7 +5965,7 @@ R	&quot;.claude/keep.md&quot;
 <code>gos v cat --path PATH</code> with no <code>-r</code> prints <code>PATH: purged on DATE</code>.
 <code>gos v revert -r VERSION --path PATH</code> of a tracked working file refuses with <code>PATH: purged on DATE</code> when the purge removed PATH from
 VERSION. In Gossil alone the same refusal holds for the notes of VERSION. A revert of the whole working copy
-keeps such a working file as it is.</p>
+keeps such a working file as it is, and prints <code>KEPT     PATH: purged on DATE</code> for it.</p>
 <p>A plain <code>gos v diff</code> says nothing of the path, which the working copy does not track.
 <code>gos v change link</code> takes such a check-in as a member of a point, as a commit point and <code>gos v change bind</code> do.</p>
 <p>The next commit of that compartment writes a check-in without the path. A new working file at the path
