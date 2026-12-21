@@ -1569,6 +1569,13 @@ fn actions() -> Vec<Action> {
             private: &["b16code"],
         },
         Action {
+            key: "A land of a private branch, from `gos v land`",
+            // The branch starts at the tip of trunk and changes the code alone, so its
+            // notes are those of trunk and the land goes on.
+            script: r#"echo "print('B18PUB')" >> hello.py && gv commit --user me --comment "B18PRIV work" --date-override 2026-12-02T10:00:00 --branch b18land >/dev/null && gv land --user me -m "B18PUB land" --date-override 2026-12-02T10:01:00.000 b18land >/dev/null"#,
+            private: &["B18PRIV", "b18land"],
+        },
+        Action {
             key: "A private fork from `gos v fork`, with a commit of notes in the new working copy",
             // `gv` gives `--checkout work`, which names the new working copy of a fork, so
             // the script runs `gos v fork` in the working copy itself.

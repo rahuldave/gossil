@@ -432,7 +432,11 @@ const MISSING_METADATA: &str =
 /// # Errors
 /// Refuses a file that cannot be read, a file of more than `ceiling` bytes, and a
 /// comment that is empty, holds a NUL or is not UTF-8.
-fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Arc<String>, Error> {
+pub(crate) fn message_file(
+    path: &OsStr,
+    ceiling: usize,
+    stdin: &mut dyn Read,
+) -> Result<Arc<String>, Error> {
     let shown = Path::new(path).display();
     let unreadable = |e: std::io::Error| format!("cannot read the message file {shown}: {e}");
     let too_large = || {
@@ -496,15 +500,17 @@ fn message_file(path: &OsStr, ceiling: usize, stdin: &mut dyn Read) -> Result<Ar
 /// * `name` - The hash of the check-in that the commit would record.
 /// * `changed` - The paths that the check-in would store.
 /// * `comment` - The comment.
+/// * `command` - The command that would record it, `commit` or `land`.
 /// # Returns
 /// The report, without its last newline.
 /// # Errors
 /// Refuses a comment that JSON cannot encode, which does not occur for UTF-8 text.
-fn dry_run_report(
+pub(crate) fn dry_run_report(
     public: (bool, Option<&str>, &[String]),
     name: &str,
     changed: &[String],
     comment: &str,
+    command: &str,
 ) -> Result<String, Error> {
     let (public, branch, tags) = public;
     let mut report = String::new();
@@ -527,7 +533,7 @@ fn dry_run_report(
     }
     let kind = if public { "shared" } else { "private" };
     report.push_str(&format!(
-        "Dry run, nothing recorded: the commit would record the {kind} check-in {name}"
+        "Dry run, nothing recorded: the {command} would record the {kind} check-in {name}"
     ));
     Ok(report)
 }
@@ -826,6 +832,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                                 &native_name,
                                 &changed,
                                 comment,
+                                "commit",
                             )?,
                         );
                         (lines.join("\n"), Vec::new())
@@ -1467,23 +1474,28 @@ mod tests {
         let changed = vec!["a.txt".to_owned(), "dir/b".to_owned()];
         let none: Vec<String> = Vec::new();
         assert_eq!(
-            dry_run_report((true, None, &[]), "abc", &changed, "say \"hi\"\n").unwrap(),
+            dry_run_report((true, None, &[]), "abc", &changed, "say \"hi\"\n", "commit").unwrap(),
             "PUBLISH a.txt\nPUBLISH dir/b\nPublic comment: \"say \\\"hi\\\"\\n\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
         // A commit that starts a shared branch names the branch first, then each tag in
         // byte order.
         let tags = vec!["v2".to_owned(), "v1".to_owned()];
         assert_eq!(
-            dry_run_report((true, Some("feat"), &tags), "abc", &none, "x").unwrap(),
+            dry_run_report((true, Some("feat"), &tags), "abc", &none, "x", "commit").unwrap(),
             "PUBLISH branch feat\nPUBLISH tag v1\nPUBLISH tag v2\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
         assert_eq!(
-            dry_run_report((true, Some("feat"), &[]), "abc", &none, "x").unwrap(),
+            dry_run_report((true, Some("feat"), &[]), "abc", &none, "x", "commit").unwrap(),
             "PUBLISH branch feat\nPublic comment: \"x\"\nDry run, nothing recorded: the commit would record the shared check-in abc"
         );
         assert_eq!(
-            dry_run_report((false, Some("feat"), &tags), "abc", &changed, "x").unwrap(),
+            dry_run_report((false, Some("feat"), &tags), "abc", &changed, "x", "commit").unwrap(),
             "Dry run, nothing recorded: the commit would record the private check-in abc"
+        );
+        // A land names its own command.
+        assert_eq!(
+            dry_run_report((true, None, &[]), "abc", &none, "x", "land").unwrap(),
+            "Public comment: \"x\"\nDry run, nothing recorded: the land would record the shared check-in abc"
         );
     }
 }

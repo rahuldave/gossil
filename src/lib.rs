@@ -841,6 +841,8 @@ mod vcs_fork;
 mod vcs_info;
 /// Adapt checkout-free native initialization for the product executables.
 mod vcs_init;
+/// Land the tree of a private branch on `trunk` as one public check-in.
+mod vcs_land;
 /// Lock a repository against stock Fossil with `lock`, and drop the lock with `unlock`.
 mod vcs_lock;
 /// Compose native registration and locator recovery for the product CLI.

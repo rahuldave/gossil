@@ -34,6 +34,9 @@ pub use branches::{BranchEntry, BranchInfo, BranchListRequest, BranchState};
 /// Start a branch at a version and register a new working copy of it, for `fork`.
 mod fork;
 pub use fork::{ForkOutcome, ForkRequest};
+/// Land the tree of a private branch on `trunk` as one public check-in, for `land`.
+mod land;
+pub use land::{LandOutcome, LandRequest};
 mod private_branch;
 pub use private_branch::{
     BranchMarkOutcome, BranchMarkRequest, BranchNewOutcome, BranchNewRequest,

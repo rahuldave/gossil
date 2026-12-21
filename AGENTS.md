@@ -1109,6 +1109,23 @@ checks the `CHECK` of catalog 13, and `purged_rows_are_keyed_by_the_hash_and_the
 checks its key. `the_catalog_10_of_0_56_is_refused_with_exit_78`
 applies `tests/fixtures/catalog10-from-11.sql` after it.
 
+Land: `gos v land BRANCH [-m TEXT | -M FILE] [--dry-run]`, in `src/vcs_land.rs` and
+`src/storage/repository/land.rs`, builds PR 1 of slice 5 of the compartment branches amendment, the
+land of the code. `land_branch` writes, in one transaction, one public check-in L on `trunk` with the
+tree of the tip of the private branch BRANCH, through `write_check_in` and `recording_put`, the
+writers of a public commit. L has the tip of `trunk` as its one parent, so the check-ins of BRANCH
+stay private, and each file that L adds or changes leaves the ledger. No working copy moves.
+
+It refuses `.git` at the root, the restore guard, `trunk`, a compartment branch, an unknown or closed
+branch and a purged file with exit 1, and a shared branch with 69. It refuses a branch whose first
+check-in does not follow the tip of `trunk` (`refuse_moved_trunk`), a new path that a compartment
+claims, and an empty land, with 1. When the paired C of a native compartment differs between the two
+tips, a land would need a C, and `refuse_land_notes` exits 69.
+
+`tests/land_cli.rs` holds the cases
+and CBR-T20, and its ignored oracle, which `just tutorial-fossil` runs, checks a rebuild, an open at
+L, both clone forms and a push.
+
 Purge: `gos v purge files PATH... [--branch NAME | --compartment NAME...] [--dry-run | --yes]`,
 `purge list` and `purge --finish`, in `src/vcs_purge.rs`, build slice 1 of `purge-amendment.md` of
 the specification, and its purge of a path of a compartment. A part is the code or one native
@@ -1180,7 +1197,7 @@ path of a compartment. `just purge-oracle` runs the ignored tests of both with t
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
 `docs/capacity.md`.
 
-Broader crosslinks, merge, propagating tags, hidden branches,
+Broader crosslinks, merge, propagating tags, hidden branches, the land of notes,
 sync, the other Gest commands and the rest of issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -1495,7 +1512,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.86.4. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.87.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

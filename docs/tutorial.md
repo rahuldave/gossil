@@ -1564,10 +1564,47 @@ name, so `gos v cat` reads the code of the point:
 ```text
 $ gos v cat -r point:4b6aa9d669 --path hello.py
 print("Hello, names!")
+```
+
+The [command reference](cli.md#commit-the-code-with-its-change) gives the rules.
+
+## Land a private branch on trunk
+
+A private branch stays in your SQLite file. When its work is done, `gos v land BRANCH` copies the tree of
+the tip of the branch into one new public check-in on `trunk`. The tip of `trunk` is the one parent of
+the new check-in. So a clone gets the code of the branch, and not its check-ins, their comments or its
+name.
+
+The branch `names` starts at the tip of `trunk`, so it can land. A dry run names each path whose
+bytes differ from the bytes of that path at the tip of `trunk`. It also prints the comment, and records
+nothing:
+
+```text
+$ gos v land names --comment "Greet the names" --dry-run
+PUBLISH hello.py
+Public comment: "Greet the names"
+Dry run, nothing recorded: the land would record the shared check-in 9a1c3e5b7d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c2e4b6d8f1a3c
+User: me (from USER)
+$ gos v land names --comment "Greet the names"
+Recorded shared check-in: 4e6a8c0b2d4f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e3b5d7f9a0c
+Landed the tree of the private branch names at ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b on trunk, after 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4; the check-ins of names stay private
+No working copy moved; gos v update trunk takes a working copy to the new check-in
+User: me (from USER)
 $ gos v close
 Closed checkout native; its files stay in ~/demo/native
 $ cd ~/demo/hello
 ```
+
+The land moves no working copy, and the branch `names` stays as it was. The land refuses a branch that
+does not start at the tip of `trunk`, because this build has no merge. Its refusal names
+`gos v update trunk`.
+
+This build lands the code only. The notes of the compartment `agent` stay where
+they are, and the new check-in takes the notes of the tip of `trunk`. When the notes of a compartment
+differ between the tip of the branch and the tip of `trunk`, the land refuses with status 69 and records
+nothing. The [command reference](cli.md#land-a-private-branch-on-trunk) gives each rule.
+
+## List the tasks of a branch
 
 `gos i task list --branch NAME` lists only the tasks that have a commit on the branch NAME of the code. A
 task has one when a live point of its change names the task and a check-in of the code on NAME. The task of the point above has a commit on
@@ -1581,7 +1618,7 @@ $ gos i task list --branch nosuch  # exit status 1
 gossil: no branch of the code is named nosuch; gos v branch list -a lists the branches
 ```
 
-The [command reference](cli.md#commit-the-code-with-its-change) gives the rules.
+The [command reference](cli.md#list-the-tasks-of-the-project) gives the rules of `--branch`.
 
 ## Verify the repository
 
@@ -1591,14 +1628,14 @@ replays every check-in and every task, compares each table with that replay, and
 
 ```text
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 26 check-ins, 3 issues, 15 tables compared
+verified: 27 check-ins, 3 issues, 15 tables compared
 $ gos v verify --repository ~/demo/hello.gossil --issue nsuztslk
 verified issue nsuztslknqpqyrkmrtsswqkmuzwuvrzu: ticket d6d955b73e1da09b9eadd4176531021485cf341e
 ```
 
-Of the 22 check-ins, three are on `plans`, one each on `idea`, `later` and `names`, and two on the
-branch `agent`. Three are on `trunk` and two on the shared branch `docs`. The other nine are check-ins
-of the compartment `agent`. Four of them hold the notes of `trunk`, which are the two logs and the two
+Of the 23 check-ins, three are on `plans`, one each on `idea`, `later` and `names`, and two on the
+branch `agent`. Four are on `trunk`, the land of `names` among them, and two on the shared branch `docs`. The other
+nine are check-ins of the compartment `agent`. Four of them hold the notes of `trunk`, which are the two logs and the two
 captures. The working copy over Git wrote two, which are the log of the move and the snapshot of the
 hook.
 
@@ -1702,7 +1739,7 @@ $ gos v lock --status --repository ~/demo/hello.gossil
 repository: "~/demo/hello.gossil"
 fossil-lock: locked
 $ gos v verify --repository ~/demo/hello.gossil
-verified: 26 check-ins, 3 issues, 15 tables compared
+verified: 27 check-ins, 3 issues, 15 tables compared
 $ gos v unlock --repository ~/demo/hello.gossil
 unlocked ~/demo/hello.gossil
 Stock Fossil can open this file again. Its reads show the private history, and some of
@@ -2029,8 +2066,11 @@ The features below are planned, and this build does not have them. Look for them
   refuses each other `gos i` command, such as `task update` or `task complete`, with status 69.
 - **More of the binding of a commit to a trace and a task.** Gossil binds a Git commit to a change,
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
-  Git, the change has the new commits, but no record links each old commit to its new one. It has no
-  `gos v land`, and it shares or publishes no change.
+  Git, the change has the new commits, but no record links each old commit to its new one. It
+  shares or publishes no change.
+- **The land of notes.** `gos v land` copies the code of a private branch to `trunk`. It refuses when
+  the notes of a compartment differ between the tip of the branch and the tip of `trunk`, because it
+  cannot yet land them.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.
