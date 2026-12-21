@@ -441,7 +441,8 @@ impl Selected<'_> {
 /// The index of the selected version, or the branch or tag name to look up.
 /// # Errors
 /// Refuses `prev` at the root, `next` at the tip, a hash prefix of no version or of
-/// two, and the refusals of [`version_name::parse`].
+/// two, `point:PREFIX` with the words of [`version_name::no_point`], and the refusals
+/// of [`version_name::parse`].
 pub(super) fn select<'a>(
     name: Option<&'a str>,
     line: &[LineVersion],
@@ -484,11 +485,7 @@ pub(super) fn select<'a>(
         }
         Name::Symbol { name, scope } => return Ok(Selected::Symbol { name, scope }),
         // `update`, `checkout`, `cat`, `diff` and `fork` resolve a point before they select.
-        Name::Point(_) => {
-            return Err(StorageError::state(format!(
-                "{name:?} names a point, which only update, checkout, cat, diff and fork take as a version"
-            )));
-        }
+        Name::Point(_) => return Err(version_name::no_point(name)),
         Name::Dated(name) => {
             return Ok(Selected::Unmatched {
                 name,
@@ -543,6 +540,99 @@ fn planned_name(
         (_, Some(name)) if name != "main" => taken.unwrap_or("current").to_owned(),
         _ => to.to_owned(),
     }
+}
+
+/// Build the note that a check-in C of a point differs from the notes that a working copy
+/// shows after a move to the point.
+///
+/// The note names the commands that read and write the notes of that C. Revert takes no
+/// point, so the note names `revert -r` with the hash of the C. That revert writes each
+/// working file of the compartment that the working copy tracks and the C holds, as it is
+/// in that C. A working copy that shows no check-in of the compartment tracks no working
+/// file of it, so that revert would write nothing, and the note names only `cat`.
+/// # Arguments
+/// * `address` - The address of the point.
+/// * `member` - The hash of the C that the point names.
+/// * `name` - The name of the compartment.
+/// * `shows_c` - True when the working copy shows a C of the compartment.
+/// * `fork` - True for the new working copy of a fork, false for the working copy of a
+///   move.
+/// # Returns
+/// The note.
+pub(super) fn point_note(
+    address: &str,
+    member: &str,
+    name: &str,
+    shows_c: bool,
+    fork: bool,
+) -> String {
+    let (copy, tracks, onto, there) = if fork {
+        (
+            "the new working copy",
+            "the new working copy",
+            "the new branch",
+            " in the new working copy",
+        )
+    } else {
+        (
+            "the working copy now",
+            "the working copy",
+            "the current path",
+            "",
+        )
+    };
+    let look = format!(
+        "To look at the notes of the point, run gos v cat -r {address} --compartment {name} --path PATH"
+    );
+    if shows_c {
+        format!(
+            "the point {address} names the check-in {member} of the compartment {name}, and {copy} shows another check-in of {name}. {look}; to write the bytes of that check-in into each working file of {name} that {tracks} tracks and that check-in holds, on {onto}, run gos v revert -r {member} --compartment {name}{there}"
+        )
+    } else {
+        format!(
+            "the point {address} names the check-in {member} of the compartment {name}, and {copy} shows no check-in of {name}. {look}; no revert writes them while the working copy shows no check-in of {name}"
+        )
+    }
+}
+
+/// Refuse a move to a point with no one check-in of the code, and name the commands that
+/// read and write the notes of each check-in C of the point.
+///
+/// Revert takes no point, so the refusal names `revert -r` with the hash of each C whose
+/// compartment the working copy shows a check-in of. In a compartment that the working copy
+/// shows no check-in of, it tracks no working file, so that revert would write nothing.
+/// # Arguments
+/// * `command` - The command.
+/// * `point` - The members of the point.
+/// * `shows_c` - The registry ID of each compartment of which the working copy shows a C.
+/// # Returns
+/// The refusal, of status 1.
+fn no_code_member(command: &str, point: &PointVersion, shows_c: &BTreeSet<String>) -> StorageError {
+    let address = &point.address;
+    let each: Vec<String> = point
+        .checkins
+        .iter()
+        .filter(|member| shows_c.contains(&member.compartment))
+        .map(|member| {
+            format!(
+                "gos v revert -r {} --compartment {}",
+                member.hash, member.name
+            )
+        })
+        .collect();
+    let next = if point.checkins.is_empty() {
+        ", and it names no check-in of a compartment".to_owned()
+    } else if each.is_empty() {
+        format!(". To look at its notes, run gos v cat -r {address} --compartment NAME --path PATH")
+    } else {
+        format!(
+            ". To look at its notes, run gos v cat -r {address} --compartment NAME --path PATH; to write the bytes of a check-in C of the point into each working file of its compartment that this working copy tracks and the C holds, run {}",
+            each.join(" or ")
+        )
+    };
+    StorageError::state(format!(
+        "{command} {address}: the point names no one check-in of the code, so {command} has no version of the code to move to{next}; nothing was changed"
+    ))
 }
 
 /// Choose the member of a point that `update` or `checkout` moves to.
@@ -788,10 +878,13 @@ impl LocalOwnerRepository {
                 Some(prefix) if alone => {
                     let point = tx.point_version(&version_name::point_prefix(prefix)?, &mut work).await?;
                     let [hash] = point.code.as_slice() else {
-                        return Err(StorageError::state(format!(
-                            "{command} {}: the point names no one check-in of the code, so {command} has no version of the code to move to. To look at its notes, run gos v cat -r {} --compartment NAME --path PATH; to bring them onto the current path, run gos v revert -r {} --compartment NAME; nothing was changed",
-                            point.address, point.address, point.address
-                        )));
+                        let mut shows_c = BTreeSet::new();
+                        for member in &point.checkins {
+                            if bounded_scalar(&mut tx, "SELECT count(*) FROM g_checkout_compartment WHERE checkout_id=?1 AND compartment_id=?2 AND head IS NOT NULL", vec![Value::Text(checkout.into()), Value::Text(member.compartment.clone())], &mut work).await? > 0 {
+                                shows_c.insert(member.compartment.clone());
+                            }
+                        }
+                        return Err(no_code_member(command, &point, &shows_c));
                     };
                     let members = point.checkins.iter().map(|member| (member.compartment.clone(), member.hash.clone())).collect();
                     point_members = Some((point.address.clone(), members));
@@ -962,18 +1055,6 @@ impl LocalOwnerRepository {
                 ));
             }
             from_files.sort_by(|a, b| a.path.cmp(&b.path));
-            // A point whose C differs from the paired C of its code member says so.
-            if let Some((address, members)) = &point_members {
-                for compartment in &shown {
-                    let member = members.iter().find(|(id, _)| *id == compartment.id).map(|(_, hash)| hash);
-                    if let Some(member) = member && compartment.tip.as_ref() != Some(member) {
-                        notes.push(format!(
-                            "the point {address} names the check-in {member} of the compartment {}, and its code member has other notes, which the working copy now shows. To look at the notes of the point, run gos v cat -r {address} --compartment {} --path PATH; to bring them onto the current path, run gos v revert -r {address} --compartment {}",
-                            compartment.name, compartment.name, compartment.name
-                        ));
-                    }
-                }
-            }
             let behind = match &part {
                 None => {
                     tx.behind_tips(&self.principal, &shown, limits, &mut work, &mut parse)
@@ -1033,6 +1114,20 @@ impl LocalOwnerRepository {
                 } else {
                     super::take_in::plan_take_in(&pass, compartment, tip, &owned_states, &code, command, tracking)?
                 });
+            }
+            // A point whose C differs from the C that the working copy shows after the move
+            // says so. A compartment that the move holds back keeps the C that it showed.
+            if let Some((address, members)) = &point_members {
+                for compartment in &shown {
+                    let after = match held.iter().find(|stays| stays.compartment == compartment.id) {
+                        Some(stays) => stays.from.as_ref(),
+                        None => compartment.tip.as_ref(),
+                    };
+                    let member = members.iter().find(|(id, _)| *id == compartment.id).map(|(_, hash)| hash);
+                    if let Some(member) = member && after != Some(member) {
+                        notes.push(point_note(address, member, &compartment.name, after.is_some(), false));
+                    }
+                }
             }
             // A compartment that the move leaves at no C, because the version has no paired
             // C or because its code holds a working file of the compartment, has no C to

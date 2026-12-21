@@ -203,7 +203,12 @@ Read and follow @.agents/instructions/prose.md
   `--compartment main` for a point with no check-in of the code. `point_member` in `update.rs` gives
   `update` and `checkout` the one check-in that the move takes, as `--compartment NAME HASH` does,
   `main` included. `version_name::not_a_task` refuses
-  `task:ID` as a version name in every command. `tests/change_at_cli.rs` holds the cases.
+  `task:ID` as a version name in every command. `version_name::no_point` holds the words that refuse
+  `point:PREFIX`. `revert` gives them through `takes_no_point`, before its transaction, and `select` of
+  `update.rs` for a command that reaches it with a point.
+  `point_note` in `update.rs` gives the note of `update` and `fork` when a C of the point differs from
+  the C that the working copy shows after the move, a held compartment included. It names `revert -r` with the hash of that C, and
+  no revert when the working copy shows no check-in of the compartment. `tests/change_at_cli.rs` holds the cases.
   The macro `code_of` in `change_at.rs` is the one rule of the code of a point: each check-in member
   of the code, or, when the point has none, the check-in of each native version. `point:PREFIX`,
   `checkin:HASH`, a bare prefix and `task list --branch` read it, and `git:OID` finds only a Git commit.
@@ -1490,7 +1495,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.86.3. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.86.4. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

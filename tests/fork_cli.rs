@@ -672,8 +672,8 @@ fn a_fork_of_a_point_shows_the_notes_of_its_code_member() {
     write(&f.w, "src/a.rs", "b2\n");
     write(&f.w, PLAN, "n8\n");
     let out = ok(f.w(&["v", "commit", "-m", "B2"]));
-    let (b2, _) = recorded(&out);
-    let b2 = b2.unwrap();
+    let (b2, n8) = recorded(&out);
+    let (b2, n8) = (b2.unwrap(), n8.unwrap());
     let point = point_of(&out);
     // A later commit of the plan alone at B2 moves the paired C of B2.
     write(&f.w, PLAN, "n9\n");
@@ -685,11 +685,18 @@ fn a_fork_of_a_point_shows_the_notes_of_its_code_member() {
         (read(&pt, "src/a.rs"), read(&pt, PLAN)),
         ("b2\n".into(), "n9\n".into())
     );
+    // Revert takes no point, so the note names the revert of the C of the point, which
+    // writes its notes in the new working copy.
     assert!(
         out.contains(&format!("gos v cat -r {point}"))
-            && out.contains(&format!("gos v revert -r {point} --compartment agent")),
+            && out.contains(&format!(
+                "gos v revert -r {n8} --compartment agent in the new working copy"
+            ))
+            && !out.contains(&format!("revert -r {point}")),
         "{out}"
     );
+    ok(f.run(&pt, &["v", "revert", "-r", &n8, "--compartment", "agent"]));
+    assert_eq!(read(&pt, PLAN), "n8\n");
     // A point with no check-in of the code exits 1 and writes nothing.
     let linked = ok(f.w(&[
         "v",
@@ -705,6 +712,15 @@ fn a_fork_of_a_point_shows_the_notes_of_its_code_member() {
     assert!(err.contains("names no one check-in of the code"), "{err}");
     assert_eq!(f.state(), before);
     assert!(!f.home.join("bare").exists());
+    // Update refuses it too, and names the revert of its C.
+    let err = failed(f.w(&["v", "update", &bare]), 1);
+    assert!(
+        err.contains(&format!(
+            "to write the bytes of a check-in C of the point into each working file of its compartment that this working copy tracks and the C holds, run gos v revert -r {n1} --compartment agent; nothing was changed"
+        )),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
     f.verify();
 }
 

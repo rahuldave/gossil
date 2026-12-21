@@ -267,10 +267,7 @@ impl LocalOwnerRepository {
                         .paired_c(&member.compartment, (rid, &basis), i64::MAX, &mut work)
                         .await?;
                     if paired.as_ref().map(|(_, hash)| hash) != Some(&member.hash) {
-                        notes.push(format!(
-                            "the point {} names the check-in {} of the compartment {}, and its code member has other notes, which the new working copy shows. To look at the notes of the point, run gos v cat -r {} --compartment {} --path PATH; to bring them onto the new branch, run gos v revert -r {} --compartment {} in the new working copy",
-                            point.address, member.hash, member.name, point.address, member.name, point.address, member.name
-                        ));
+                        notes.push(super::update::point_note(&point.address, &member.hash, &member.name, paired.is_some(), true));
                     }
                 }
             }
