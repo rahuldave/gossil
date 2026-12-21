@@ -1762,6 +1762,7 @@ Each refusal comes before the first write and changes nothing.
 | A path that is not tracked and holds no tracked file | 1 | `cannot revert "PATH": it is not tracked` |
 | `-r` with `.` or a directory, or with no path over a Git worktree | 1 | `directories or the entire tree can only be reverted back to current version` |
 | `-r` with a file that the version lacks, or a pending addition | 1 | Names the path |
+| `-r point:PREFIX`, with or without `--path` or `--compartment`, as the section [Write one part](#write-one-part) says | 1 | `"point:PREFIX" names a point, which only update, checkout, cat, diff and fork take as a version` |
 | An edited file larger than the room of a saved row at its path | 1 | Names the path, the size and the room. Move the file aside first |
 | A directory, a symlink or another entry where revert or undo writes a file | 1 | Names the path. Move it aside |
 | Undo with no saved revert or update, or redo with no saved undo | 1 | `nothing to undo` or `nothing to redo` |
@@ -2387,10 +2388,14 @@ does. It takes these arguments:
 
 The fork prints `New branch: HASH`, then the line `Opened checkout ...` of `open`. When the SQLite
 file holds one live Gest project, the line `The new working copy shares the Gest project ID.` follows, where ID
-is the short ID that `gos i init` prints. Then come the lines of its update, as `update` prints them. With `point:PREFIX`, a line `NOTE:` follows for each
-compartment whose check-in in the point differs from the notes that the new working copy shows. Each
-such line names the `gos v cat -r` that reads the notes of the point, and the `gos v revert -r` that
-brings them onto the new branch.
+is the short ID that `gos i init` prints. Then come the lines of its update, as `update` prints them.
+
+With `point:PREFIX`, a line `NOTE:` follows for each compartment whose check-in in the point differs
+from the notes that the new working copy shows. Each such line names the `gos v cat -r` that reads the
+notes of the point. It also names `gos v revert -r HASH --compartment NAME`, with the hash of the C of
+the point. That revert writes each working file of the compartment that the new working copy tracks and
+the C holds, as it is in that C. When the new working copy shows no check-in of the compartment, the
+note names no revert.
 
 The first check-in of NAME holds the tree of VERSION, as `branch new` writes it, and the fork writes
 no check-in of a compartment. The new working copy shows, for each compartment, the notes of the
@@ -3144,8 +3149,12 @@ compartment to the notes of that version, in one plan:
   when the move does not change it, and refuses before any write when the move would change it.
 - `update point:PREFIX` moves the code to the check-in of the code of the point, and each
   compartment to the notes of that check-in. When a C of the point differs from those notes, it says
-  so and names `gos v cat -r point:PREFIX` and `gos v revert -r point:PREFIX --compartment NAME`. A
-  point with no check-in of the code exits 1 and names the same two commands.
+  so and names `gos v cat -r point:PREFIX`. It also names `gos v revert -r HASH --compartment NAME`
+  with the hash of that C. That revert writes each working file of the compartment that the working copy
+  tracks and the C holds, as it is in that C. When the move leaves the compartment at no check-in, the
+  note names no revert, because the working copy then tracks no working file of it. A
+  point with no check-in of the code exits 1. When that point names a C, the message names `cat`. It
+  also names the revert of each C whose compartment the working copy shows a check-in of.
 
 **Several working copies.** Two working copies at one check-in of the code share its notes. When one
 of them commits notes alone there, the notes of that check-in move, and the other working copy is
@@ -3380,6 +3389,19 @@ and its line reads `KEPT     PATH: purged on DATE`.
 
 Over a Git worktree, `revert -r VERSION --compartment NAME` exits 1. `-r` with `--compartment main`
 keeps its meaning.
+
+Revert takes no point. `revert -r point:PREFIX` exits 1 before any write, with or without `--path` or
+`--compartment`, in a working copy with Git or without:
+
+```text
+"point:06cbbd6dd4" names a point, which only update, checkout, cat, diff and fork take as a version
+```
+
+In a working copy with no Git, give the hash of a check-in C of the point, which `gos v change show`
+lists. `gos v revert -r HASH --compartment NAME` then writes each working file of that compartment that
+the working copy tracks and the C holds, as it is in that C. It keeps each other tracked working file.
+It does not write a working file that the C holds and the working copy does not track. Over a Git
+worktree, `gos v update --compartment NAME point:PREFIX` moves the compartment to its C.
 
 **Undo and redo.** Gossil keeps one saved state, as Fossil does, and takes it back whole.
 `undo --compartment NAME` and `redo --compartment NAME` take it back only when it differs from the
@@ -4989,7 +5011,9 @@ plan one
 ```
 
 A point whose code holds two or more check-ins names no one version of the code. A point of two
-versions of the native history is an example. To read one of them, give `-r HASH`.
+versions of the native history is an example. To read one of them, give `-r HASH`. Without
+`--compartment`, `cat` reads the code too, so it refuses such a point also for a path of a compartment.
+With `--compartment NAME`, `cat` reads that path.
 
 `--compartment NAME` selects one compartment of the point, and `--compartment main` the code. A diff of two versions covers the
 compartments of each point. A compartment that one point does not name reads as no check-in on that

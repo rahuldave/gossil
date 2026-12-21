@@ -496,14 +496,92 @@ fn a_point_moves_the_code_and_shows_its_paired_notes() {
     ok(f.w(&["v", "update", "trunk"]));
     let out = ok(f.w(&["v", "update", &point]));
     assert_eq!(read(&f.w, PLAN), "n9\n");
+    // Revert takes no point, so the note names the revert of the C of the point.
     assert!(
         out.contains(&format!("gos v cat -r {point}"))
-            && out.contains(&format!("gos v revert -r {point} --compartment agent")),
+            && out.contains(&format!(
+                "to write the bytes of that check-in into each working file of agent that the working copy tracks and that check-in holds, on the current path, run gos v revert -r {n8} --compartment agent"
+            ))
+            && !out.contains(&format!("revert -r {point}")),
         "{out}"
     );
     assert_eq!(
         f.rows("SELECT head FROM g_checkout_compartment WHERE checkout_id='w'"),
-        [n9]
+        std::slice::from_ref(&n9)
+    );
+    // Each form of revert -r with the point refuses with status 1, and writes nothing.
+    write(&f.w, PLAN, "edit\n");
+    let state = |f: &Fixture| {
+        f.rows(
+            "SELECT group_concat(x, ';') FROM (SELECT name||'='||quote(value) AS x FROM g_vvar UNION ALL SELECT pathname||'='||quote(rid)||'='||quote(chnged)||'='||quote(mtime) FROM g_vfile UNION ALL SELECT 'undo='||count(*) FROM g_file_undo ORDER BY 1)",
+        )
+    };
+    let before = state(&f);
+    for form in [
+        vec!["v", "revert", "-r", &point],
+        vec!["v", "revert", "-r", &point, "--path", PLAN],
+        vec!["v", "revert", "-r", &point, "--compartment", "agent"],
+        vec!["v", "revert", "--compartment=main", "-r", &point],
+    ] {
+        let err = failed(f.w(&form), 1);
+        assert!(
+            err.contains(&format!(
+                "\"{point}\" names a point, which only update, checkout, cat, diff and fork take as a version"
+            )),
+            "{form:?}: {err}"
+        );
+        assert_eq!(read(&f.w, PLAN), "edit\n", "{form:?}");
+        assert_eq!(state(&f), before, "{form:?}");
+    }
+    // The revert that the note names writes the notes of the C of the point.
+    ok(f.w(&["v", "revert", "-r", &n8, "--compartment", "agent"]));
+    assert_eq!(read(&f.w, PLAN), "n8\n");
+    f.verify();
+}
+
+#[test]
+fn a_point_whose_compartment_moves_to_no_check_in_names_only_cat() {
+    // A point of a check-in of the code with no notes and a C: the move leaves the
+    // compartment at no check-in, where a revert of that compartment writes nothing.
+    let f = Fixture::new();
+    write(&f.w, "src/a.rs", "a0\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs"]));
+    let (a0, _) = f.commit(&f.w, &[]);
+    let a0 = a0.unwrap();
+    write(&f.w, "src/a.rs", "a1\n");
+    write(&f.w, PLAN, "n1\n");
+    ok(f.w(&["v", "add", "--path", PLAN]));
+    let (_, n1) = f.commit(&f.w, &[]);
+    let n1 = n1.unwrap();
+    let made = ok(f.w(&["v", "change", "new", "--title", "plan work"]));
+    let change = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap()
+        .to_owned();
+    let linked = ok(f.w(&[
+        "v",
+        "change",
+        "link",
+        &change,
+        "--checkin",
+        &format!("main:{a0}"),
+        "--checkin",
+        &format!("agent:{n1}"),
+    ]));
+    let point = linked
+        .split_whitespace()
+        .find(|word| word.starts_with("point:"))
+        .unwrap_or_else(|| panic!("{linked}"))
+        .to_owned();
+    let out = ok(f.w(&["v", "update", &point]));
+    assert!(!f.w.join(PLAN).exists());
+    assert!(
+        out.contains(&format!(
+            "the point {point} names the check-in {n1} of the compartment agent, and the working copy now shows no check-in of agent"
+        )) && out.contains(&format!("gos v cat -r {point} --compartment agent --path PATH"))
+            && !out.contains("gos v revert"),
+        "{out}"
     );
     f.verify();
 }
@@ -1428,6 +1506,91 @@ fn a_revert_in_the_held_state_writes_the_code_and_no_notes() {
     // `agent` shows no C, so no revert writes its working files.
     assert!(!f.w.join(OTHER).exists());
     assert_eq!(public_count(&f), public);
+    f.verify();
+}
+
+#[test]
+fn a_point_of_a_held_compartment_names_no_revert() {
+    // In the held state `agent` shows no C, so a revert of `agent` writes nothing. The
+    // refusal of a point with no check-in of the code names `cat` and no revert.
+    let (f, _, n, _) = held_at_x();
+    let made = ok(f.w(&["v", "change", "new", "--title", "plan work"]));
+    let change = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap()
+        .to_owned();
+    let linked = ok(f.w(&[
+        "v",
+        "change",
+        "link",
+        &change,
+        "--checkin",
+        &format!("agent:{n}"),
+    ]));
+    let point = linked
+        .split_whitespace()
+        .find(|word| word.starts_with("point:"))
+        .unwrap_or_else(|| panic!("{linked}"))
+        .to_owned();
+    let err = failed(f.w(&["v", "update", &point]), 1);
+    assert!(
+        err.contains(&format!(
+            "the point names no one check-in of the code, so update has no version of the code to move to. To look at its notes, run gos v cat -r {point} --compartment NAME --path PATH; nothing was changed"
+        )) && !err.contains("gos v revert"),
+        "{err}"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_point_of_a_compartment_that_the_move_holds_back_names_no_revert() {
+    // The move to the point holds `agent` back at no check-in, because the code of the
+    // working copy tracks `.agents`. A revert of `agent` would write nothing there, so the
+    // note of the point names `cat` and no revert.
+    let f = Fixture::new();
+    write(&f.w, "a.txt", "a\n");
+    write(&f.w, PLAN, "n0\n");
+    ok(f.w(&["v", "add", "--path", "a.txt", "--path", PLAN]));
+    let (x, c0) = f.commit(&f.w, &[]);
+    let (x, c0) = (x.unwrap(), c0.unwrap());
+    write(&f.w, PLAN, "n1\n");
+    let (_, c1) = f.commit(&f.w, &[]);
+    assert!(c1.is_some());
+    ok(f.w(&["v", "update", &f.parent(&x)]));
+    assert!(!f.w.join(".agents").exists());
+    write(&f.w, ".agents", "code\n");
+    ok(f.w(&["v", "add", "--path", ".agents"]));
+    ok(f.w(&["v", "commit", "-m", "yb", "--branch", "yb"]));
+    let made = ok(f.w(&["v", "change", "new", "--title", "plan work"]));
+    let change = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap()
+        .to_owned();
+    let linked = ok(f.w(&[
+        "v",
+        "change",
+        "link",
+        &change,
+        "--checkin",
+        &format!("main:{x}"),
+        "--checkin",
+        &format!("agent:{c0}"),
+    ]));
+    let point = linked
+        .split_whitespace()
+        .find(|word| word.starts_with("point:"))
+        .unwrap_or_else(|| panic!("{linked}"))
+        .to_owned();
+    let out = ok(f.w(&["v", "update", &point]));
+    assert!(out.contains("stays at no check-in"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "the point {point} names the check-in {c0} of the compartment agent, and the working copy now shows no check-in of agent"
+        )) && !out.contains("gos v revert"),
+        "{out}"
+    );
     f.verify();
 }
 

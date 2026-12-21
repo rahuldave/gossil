@@ -12,9 +12,11 @@
 //!    hold is refused, and the message shows both prefixed forms.
 //!
 //! `point:PREFIX` names a point of a change by a prefix of its payload hash, of at least
-//! `POINT_DIGITS` (10) hexadecimal digits. Only `update`, `checkout`, `cat` and `diff` take it,
-//! and they resolve it to the member of the point in one compartment. `task:ID` names the
-//! changes of a task, not one version. So every command refuses it as a version name, and
+//! `POINT_DIGITS` (10) hexadecimal digits. `update`, `checkout`, `cat`, `diff` and `fork` take
+//! it, and they resolve it to the members of the point. `revert` refuses it through
+//! `takes_no_point` before its transaction, and `select` of `update.rs` refuses it for a
+//! command that reaches it with a point. Both give the words of `no_point`. `task:ID` names
+//! the changes of a task, not one version. So every command refuses it as a version name, and
 //! names `gos v change show --at task:ID`.
 //!
 //! A branch or tag NAME is the tag `sym-NAME` of Fossil, and the newest check-in is the
@@ -216,6 +218,33 @@ pub(super) fn not_a_task(name: &str) -> Result<(), StorageError> {
         )));
     }
     Ok(())
+}
+
+/// Refuse `point:PREFIX` as the version of a command that takes no point.
+///
+/// `revert` refuses a point through it, with the words of [`no_point`].
+/// # Arguments
+/// * `name` - The name of the command line.
+/// # Returns
+/// Success for each name that does not start with `point:`.
+/// # Errors
+/// Refuses `point:PREFIX` with status 1, also a PREFIX that is no address of a point.
+pub(super) fn takes_no_point(name: &str) -> Result<(), StorageError> {
+    if name.starts_with(POINT) {
+        return Err(no_point(name));
+    }
+    Ok(())
+}
+
+/// Build the refusal of a point by a command that takes no point.
+/// # Arguments
+/// * `name` - The name of the command line.
+/// # Returns
+/// The refusal, of status 1.
+pub(super) fn no_point(name: &str) -> StorageError {
+    StorageError::state(format!(
+        "{name:?} names a point, which only update, checkout, cat, diff and fork take as a version"
+    ))
 }
 
 /// Check the prefix of `point:PREFIX`.
@@ -493,5 +522,23 @@ mod tests {
             check_length("").unwrap_err().to_string(),
             "a branch or tag name has 1 to 255 bytes, and this one is empty"
         );
+    }
+
+    /// A command that takes no point refuses each name that starts with `point:`, a
+    /// prefix of no address included, and takes every other name.
+    #[test]
+    fn a_command_that_takes_no_point_refuses_each_point() {
+        for name in ["point:abcdef0123", "point:ABCDEF0123", "point:zz", "point:"] {
+            let error = takes_no_point(name).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "{name:?} names a point, which only update, checkout, cat, diff and fork take as a version"
+                )
+            );
+        }
+        for name in ["trunk", "abcdef0123", "tag:point", "Point:abcdef0123"] {
+            takes_no_point(name).unwrap();
+        }
     }
 }

@@ -603,9 +603,13 @@ gives the rules of the snapshot.
 
 `gos v change show --at git:OID` leads back from a commit to each point that names it. `--at` also
 takes `checkin:HASH` and `task:ID`. The address of a point, such as `point:06cbbd6dd4`, is a version name.
+
 `gos v cat -r point:06cbbd6dd4 --path .agents/plan.md` prints a trace as it was at the commit, and
-`update` moves one compartment to the check-in of the point. The
-[command reference](cli.md#read-the-work-at-a-point) gives the rules.
+`update` moves one compartment to the check-in of the point. `revert` takes no point. In a working
+copy with no Git, give the hash of a check-in C of `agent` that the point names, as in
+`gos v revert -r HASH --compartment agent`. That revert writes each tracked working file of `agent`
+that the C holds, as it is in that C. The [command reference](cli.md#read-the-work-at-a-point) gives
+the rules.
 
 `gos v change link CHANGE --checkin NAME:HASH` writes a point by hand. Its members are check-ins of the
 code or of a compartment, versions of the change and the state of a task. `gos v change unlink

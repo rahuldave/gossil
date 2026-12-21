@@ -751,13 +751,31 @@ fn task_is_no_version_name() {
             "{args:?}: {stderr}"
         );
     }
-    // Revert and the other commands take no point.
-    let (status, stderr) = f.refused(&["v", "revert", "-r", "point:abcdef0123"]);
-    assert_eq!(status, Some(1), "{stderr}");
-    assert!(
-        stderr.contains("names a point, which only update"),
-        "{stderr}"
-    );
+    // Revert and the other commands take no point. Over a Git worktree revert refuses a
+    // real point in each form, and a prefix of no point, with the same words.
+    f.write(".agents/plan.md", "plan one\n");
+    f.gos(&["v", "add", "--path", ".agents/plan.md"]);
+    f.gos(&["v", "commit", "-m", "plan"]);
+    let (_, address) = f.bind("b.txt");
+    f.write(".agents/plan.md", "edit\n");
+    for name in [address.as_str(), "point:abcdef0123"] {
+        for form in [
+            vec!["v", "revert", "-r", name],
+            vec!["v", "revert", "-r", name, "--path", ".agents/plan.md"],
+            vec!["v", "revert", "-r", name, "--compartment", "agent"],
+            vec!["v", "revert", "-r", name, "--compartment", "main"],
+        ] {
+            let (status, stderr) = f.refused(&form);
+            assert_eq!(status, Some(1), "{form:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!(
+                    "\"{name}\" names a point, which only update, checkout, cat, diff and fork take as a version"
+                )),
+                "{form:?}: {stderr}"
+            );
+        }
+    }
+    assert_eq!(f.read(".agents/plan.md"), "edit\n");
 }
 
 /// A point with no check-in, from a bind where no working copy held the path, gives no
@@ -803,7 +821,8 @@ fn a_point_with_no_check_in_is_no_version() {
     assert_eq!(status, Some(1), "{stderr}");
     assert!(
         stderr.contains("names no one check-in of the code")
-            && stderr.contains(&format!("gos v revert -r {address} --compartment NAME")),
+            && stderr.contains("and it names no check-in of a compartment; nothing was changed")
+            && !stderr.contains("gos v revert"),
         "{stderr}"
     );
 }
@@ -1086,6 +1105,111 @@ fn point_prefix_reads_the_check_in_of_a_native_version() {
     n.gos(&["v", "fork", &point, "--root", &fork_text, "--branch", "F"]);
     assert_eq!(std::fs::read_to_string(fork.join("a.txt")).unwrap(), "a\n");
     n.f.verify();
+}
+
+/// In Gossil alone revert takes no point (owner decision of 2026-12-21). Each form of
+/// `revert -r point:PREFIX` refuses with status 1 before any write, and leaves the working
+/// files and the saved state as they are. The revert of the hash of the C of the point
+/// writes its notes.
+#[test]
+fn revert_refuses_a_real_point_in_gossil_alone() {
+    let n = Native::new();
+    std::fs::create_dir_all(n.root.join(".agents")).unwrap();
+    std::fs::write(n.root.join(".agents/n.md"), "n\n").unwrap();
+    n.gos(&["v", "add", "--path", ".agents/n.md"]);
+    n.gos(&["v", "commit", "-m", "notes"]);
+    let c = sql(
+        &n.f.repo,
+        "SELECT s.head FROM g_checkout_compartment s JOIN g_compartment c ON c.compartment_id=s.compartment_id WHERE s.checkout_id='work' AND c.name='agent'",
+    );
+    let point = n.link(&["--version", &n.a1, "--checkin", &format!("agent:{c}")]);
+    std::fs::write(n.root.join("a.txt"), "edit\n").unwrap();
+    std::fs::write(n.root.join(".agents/n.md"), "edit\n").unwrap();
+    let state = || {
+        sql(
+            &n.f.repo,
+            "SELECT group_concat(x, ';') FROM (SELECT name||'='||quote(value) AS x FROM g_vvar UNION ALL SELECT pathname||'='||quote(rid)||'='||quote(chnged)||'='||quote(mtime) FROM g_vfile UNION ALL SELECT 'undo='||count(*) FROM g_file_undo UNION ALL SELECT 'blob='||count(*) FROM blob ORDER BY 1)",
+        )
+    };
+    let before = state();
+    let upper = format!("point:{}", point["point:".len()..].to_uppercase());
+    for name in [point.as_str(), upper.as_str()] {
+        for form in [
+            vec!["v", "revert", "-r", name],
+            vec!["v", "revert", "-r", name, "--path", "a.txt"],
+            vec!["v", "revert", "-r", name, "--path", ".agents/n.md"],
+            vec!["v", "revert", "-r", name, "--compartment", "agent"],
+            vec!["v", "revert", "--compartment=main", "--revision", name],
+        ] {
+            let (status, stderr) = n.refused(&form);
+            assert_eq!(status, Some(1), "{form:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!(
+                    "\"{name}\" names a point, which only update, checkout, cat, diff and fork take as a version"
+                )),
+                "{form:?}: {stderr}"
+            );
+            assert_eq!(state(), before, "{form:?}");
+        }
+    }
+    assert_eq!(
+        std::fs::read_to_string(n.root.join("a.txt")).unwrap(),
+        "edit\n"
+    );
+    n.gos(&["v", "revert", "-r", &c, "--compartment", "agent"]);
+    assert_eq!(
+        std::fs::read_to_string(n.root.join(".agents/n.md")).unwrap(),
+        "n\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(n.root.join("a.txt")).unwrap(),
+        "edit\n"
+    );
+    n.f.verify();
+}
+
+/// A point of two native versions and a C names no one version of the code. `cat --path`
+/// of a path of the compartment refuses it with status 1, because cat with no
+/// `--compartment` reads the code too, and `--compartment NAME` reads the path (owner
+/// decision of 2026-12-21).
+#[test]
+fn cat_of_a_point_of_two_native_versions_needs_the_compartment() {
+    let n = Native::new();
+    std::fs::create_dir_all(n.root.join(".agents")).unwrap();
+    std::fs::write(n.root.join(".agents/n.md"), "n\n").unwrap();
+    n.gos(&["v", "add", "--path", ".agents/n.md"]);
+    n.gos(&["v", "commit", "-m", "notes"]);
+    let c = sql(
+        &n.f.repo,
+        "SELECT s.head FROM g_checkout_compartment s JOIN g_compartment c ON c.compartment_id=s.compartment_id WHERE s.checkout_id='work' AND c.name='agent'",
+    );
+    let two = n.link(&[
+        "--version",
+        &n.a1,
+        "--version",
+        &n.a2,
+        "--checkin",
+        &format!("agent:{c}"),
+    ]);
+    let (status, stderr) = n.refused(&["v", "cat", "-r", &two, "--path", ".agents/n.md"]);
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{two} names 2 check-ins of the code")),
+        "{stderr}"
+    );
+    assert_eq!(
+        n.gos(&[
+            "v",
+            "cat",
+            "-r",
+            &two,
+            "--compartment",
+            "agent",
+            "--path",
+            ".agents/n.md"
+        ]),
+        "n\n"
+    );
 }
 
 /// A native version that is the code of its point reads as unavailable in `show --at` when

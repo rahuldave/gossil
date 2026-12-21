@@ -351,8 +351,8 @@ impl LocalOwnerRepository {
     /// Each path with its action, and the checkout after the revert.
     /// # Errors
     /// Refuses an unfinished earlier command, a changed checkout and a path that is not
-    /// tracked. Refuses an unknown version, and a version without a named file. Refuses
-    /// a named file whose bytes `gos v purge` removed from the version, with
+    /// tracked. Refuses `point:PREFIX`, an unknown version, and a version without a named
+    /// file. Refuses a named file whose bytes `gos v purge` removed from the version, with
     /// `PATH: purged on DATE`. Refuses an entry that is not a regular file where a file
     /// goes, and an edited file larger than the room that `undo_payload` gives at its
     /// path. A path that holds bytes of
@@ -368,6 +368,11 @@ impl LocalOwnerRepository {
         // A retry after a stored plan gives that plan, which the open has finished.
         if let Some(done) = planned(request.planned) {
             return Ok(done);
+        }
+        // Revert takes no point, in Gossil alone and over a Git worktree, and refuses it
+        // before its transaction (owner decision of 2026-12-21).
+        if let Some(name) = request.revision {
+            super::version_name::takes_no_point(name)?;
         }
         for path in request.paths {
             if path != "." {
