@@ -4909,8 +4909,8 @@ twice never drops the bytes that the first one saved.</p>
 <section id="errors-37" class="level5">
 <h5 class="anchored" data-anchor-id="errors-37">Errors</h5>
 <p>Refuses an unfinished earlier command, a changed checkout and a path that is not
-tracked. Refuses an unknown version, and a version without a named file. Refuses
-a named file whose bytes <code>gos v purge</code> removed from the version, with
+tracked. Refuses <code>point:PREFIX</code>, an unknown version, and a version without a named
+file. Refuses a named file whose bytes <code>gos v purge</code> removed from the version, with
 <code>PATH: purged on DATE</code>. Refuses an entry that is not a regular file where a file
 goes, and an edited file larger than the room that <code>undo_payload</code> gives at its
 path. A path that holds bytes of
@@ -4958,7 +4958,7 @@ and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.undo_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.undo_checkout">LocalOwnerRepository::undo_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L656" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L661" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb131"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">undo_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5021,7 +5021,7 @@ during the writes stops the swap, and so do failed system calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.undo_saved" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.undo_saved">LocalOwnerRepository::undo_saved</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L940" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/undo.rs#L945" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb132"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">undo_saved</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5073,7 +5073,7 @@ while the state is saved.</p>
 </section>
 <section id="LocalOwnerRepository.update_checkout" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.update_checkout">LocalOwnerRepository::update_checkout</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L738" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L828" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb134"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">update_checkout</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5141,7 +5141,7 @@ calls and SQL.</p>
 </section>
 <section id="LocalOwnerRepository.finish_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.finish_update">LocalOwnerRepository::finish_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1237" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1332" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb135"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">finish_update</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -5193,7 +5193,7 @@ SQL. The checkout then stays <code>recovering</code> or <code>blocked</code>.</p
 </section>
 <section id="LocalOwnerRepository.unfinished_update" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unfinished_update">LocalOwnerRepository::unfinished_update</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1253" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1348" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb136"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unfinished_update</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, checkout: <span class="kw">&amp;</span><span class="dt">str</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="bu">Option</span><span class="op">&lt;</span><span class="bu">String</span><span class="op">&gt;</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Say whether the checkout holds the journal of an unfinished update.</p>
 <section id="errors-42" class="level5">
@@ -5226,7 +5226,7 @@ SQL. The checkout then stays <code>recovering</code> or <code>blocked</code>.</p
 </section>
 <section id="LocalOwnerRepository.unadmitted_arrivals" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.unadmitted_arrivals">LocalOwnerRepository::unadmitted_arrivals</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1283" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1378" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb137"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">unadmitted_arrivals</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="dt">bool</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Tell whether stock Fossil added artifacts since the last write of Gossil.</p>
 <p>The next write admits them with the full proof, as <code>verify</code> does, or refuses
@@ -5256,7 +5256,7 @@ them. A read only says so, and reads on.</p>
 </section>
 <section id="LocalOwnerRepository.published_private_head" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.published_private_head">LocalOwnerRepository::published_private_head</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1306" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/update.rs#L1401" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb138"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">published_private_head</span>(<span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>, head: <span class="kw">&amp;</span><span class="dt">str</span>) -&gt; <span class="bu">Result</span><span class="op">&lt;</span><span class="dt">bool</span>, StorageError<span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Tell whether stock Fossil made public the private check-in that a working copy is at.</p>
 <p>Open and the reads do not run the rule of the public artifacts, whose cost grows

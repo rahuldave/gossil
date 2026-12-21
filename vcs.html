@@ -470,10 +470,13 @@ makes <code>git commit</code> fail. The <a href="cli.html#install-the-post-commi
 of the install, and <a href="cli.html#bind-head-after-a-snapshot-of-the-compartments">the section on <code>--head</code></a>
 gives the rules of the snapshot.</p>
 <p><code>gos v change show --at git:OID</code> leads back from a commit to each point that names it. <code>--at</code> also
-takes <code>checkin:HASH</code> and <code>task:ID</code>. The address of a point, such as <code>point:06cbbd6dd4</code>, is a version name.
-<code>gos v cat -r point:06cbbd6dd4 --path .agents/plan.md</code> prints a trace as it was at the commit, and
-<code>update</code> moves one compartment to the check-in of the point. The
-<a href="cli.html#read-the-work-at-a-point">command reference</a> gives the rules.</p>
+takes <code>checkin:HASH</code> and <code>task:ID</code>. The address of a point, such as <code>point:06cbbd6dd4</code>, is a version name.</p>
+<p><code>gos v cat -r point:06cbbd6dd4 --path .agents/plan.md</code> prints a trace as it was at the commit, and
+<code>update</code> moves one compartment to the check-in of the point. <code>revert</code> takes no point. In a working
+copy with no Git, give the hash of a check-in C of <code>agent</code> that the point names, as in
+<code>gos v revert -r HASH --compartment agent</code>. That revert writes each tracked working file of <code>agent</code>
+that the C holds, as it is in that C. The <a href="cli.html#read-the-work-at-a-point">command reference</a> gives
+the rules.</p>
 <p><code>gos v change link CHANGE --checkin NAME:HASH</code> writes a point by hand. Its members are check-ins of the
 code or of a compartment, versions of the change and the state of a task. <code>gos v change unlink point:PREFIX</code> withdraws a point. The history keeps a withdrawn point, and <code>change show</code> lists it
 separately. <code>show --at</code> and <code>point:PREFIX</code> leave it out. The
