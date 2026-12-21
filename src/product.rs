@@ -625,6 +625,13 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "land")
+    {
+        return crate::vcs_land::run(&args[2..]).map_or_else(
+            |error| failed(&*error),
+            |()| std::process::ExitCode::SUCCESS,
+        );
+    }
     if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "tag") {
         return crate::vcs_tag::run(&args[2..]).map_or_else(
             |error| failed(&*error),

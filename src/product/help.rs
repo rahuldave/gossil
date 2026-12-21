@@ -144,6 +144,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: true,
     },
     VcsCommand {
+        names: &["land"],
+        usage: crate::vcs_land::USAGE,
+        summary: "Copy the tree of the tip of a private branch that starts at the tip of trunk into one new public check-in on trunk, and keep the check-ins of the branch private; this build lands the code only, and refuses with status 69 when the notes of a compartment differ between the two tips",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["tag"],
         usage: "Usage: gossil vcs tag add [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [--scope private|shared] [-n|--dry-run] [--] NAME VERSION [VALUE]\n       gossil vcs tag cancel [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [-n|--dry-run] [--] NAME VERSION\n       gossil vcs tag list|ls [--repository REPO] [--checkout ID] [VERSION]\n       gossil vcs tag find [--repository REPO] [--checkout ID] [-n|--limit N] [-t|--type ci] NAME",
         summary: "Add a private or shared tag to a check-in, cancel one, list the tags, and find the check-ins of a tag, as fossil tag does",

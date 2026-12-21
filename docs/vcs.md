@@ -853,6 +853,20 @@ file notes.txt does not exist in check-in shared:summer-1
 The public check-in `shared:summer-1` holds no `notes.txt`, because only private branches hold it. Gossil
 refuses to create a name with a colon, so the start of a name never reads as a prefix such as `private:`.
 
+### Land a private branch on trunk
+
+When the work of a private branch is done, `gos v land BRANCH` copies the tree of the tip of the branch
+into one new public check-in on `trunk`, whose one parent is the tip of `trunk`. So a clone gets the
+code of the branch, and not its check-ins, their comments or its name. The land moves no working copy, and
+`gos v update trunk` then takes a working copy to the new check-in. `--dry-run` prints a `PUBLISH PATH`
+line for each path whose hash differs from the hash of that path at the tip of `trunk`. A branch lands once,
+because it then no longer starts at the tip of `trunk`.
+
+The branch must start at the tip of `trunk`, because this build cannot merge. This build lands the code
+only. When the notes of a compartment differ between the tip of the branch and the tip of `trunk`, the
+land refuses with status 69. The [command reference](cli.md#land-a-private-branch-on-trunk) gives every
+refusal.
+
 ## Remove a secret from a private branch
 
 Sometimes a secret, such as an API token, gets into a commit. `gos v purge files PATH` removes the

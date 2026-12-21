@@ -148,6 +148,22 @@ const CASES: &[Case] = &[
         &["v", "fork", "--root", "{home}/forked", "--branch", "forked"],
         Kind::Write,
     ),
+    // The branch feat holds the tree of trunk, so a land records nothing and exits 1
+    // after the open.
+    Case {
+        args: &["v", "land", "-n", "-m", "dry", "feat"],
+        dir: "root",
+        kind: Kind::Dry,
+        status: 1,
+        edit: false,
+    },
+    Case {
+        args: &["v", "land", "-m", "land", "feat"],
+        dir: "root",
+        kind: Kind::Write,
+        status: 1,
+        edit: false,
+    },
     case(&["v", "tag", "add", "-n", "t1", "trunk"], Kind::Dry),
     case(&["v", "tag", "add", "t1", "trunk"], Kind::Write),
     case(&["v", "tag", "list"], Kind::Read),

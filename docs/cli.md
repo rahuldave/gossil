@@ -2125,6 +2125,10 @@ merge can publish the branch, and this build has no merge.
 already. A commit at a check-in of the branch that is not its leaf exits 1 with
 `would fork`, and names the leaf of the branch.
 
+`land` can publish the tree of the tip of a private branch that starts at the tip
+of `trunk`, as one new check-in on `trunk`. The check-ins of the branch stay
+private, as [Land a private branch on trunk](#land-a-private-branch-on-trunk) says.
+
 ```sh
 gos v commit --repository R --checkout W --user me -m "Try it" --date-override 2026-12-01T09:00:00 --branch idea
 ```
@@ -2356,6 +2360,66 @@ A second history moves one working copy from the shared branch `release-1` to a
 private branch and back, with a commit on each branch. A rebuild gives the same
 native rows, and `fossil open` at each private check-in gives the files of
 `gos v checkout`. Both forms of a stock clone, and a push, hold no private content.
+
+## Land a private branch on trunk
+
+`land BRANCH` copies the tree of the tip of the private branch BRANCH into one new
+public check-in L on `trunk`, in one transaction. L has the tip of `trunk` as its one
+parent, and names no private check-in. Its bytes are those of `fossil commit` at the
+tip of `trunk` with the tree of BRANCH. The check-ins of BRANCH, their comments and the
+name BRANCH stay private, so no clone and no push holds them. The bytes of each working
+file that L adds or changes on `trunk` become public, as in a public commit, and leave the
+private ledger.
+
+```sh
+gos v land --user me -m "Land feat" --date-override 2026-12-01T09:20:00.000 feat
+```
+
+The land finds the SQLite file and the working copy from the locator of the current
+folder, as a commit does, and takes `--repository` and `--checkout`. It takes the
+comment, the user and the date as a commit does. It needs `-m`/`--comment` or
+`-M`/`--message-file`. It takes the default user without `--user`, and the clock in the
+write transaction without `--date-override`.
+
+`--allow-future` lets a date more than one day after the clock pass. `-n`/`--dry-run`
+rolls the land back. As a commit does, it prints a `PUBLISH PATH` line for each path whose
+hash at the tip of BRANCH differs from its hash at the tip of `trunk`. Then it prints the
+comment that L would publish. A change of the mode alone gets no `PUBLISH` line.
+
+The land moves no working copy, and reads no working file, so an unsaved edit stays as
+it is. It adds 1 to the generation of the working copy where it runs, as `branch new`
+does. `update trunk` takes a working copy to L. It refuses unsaved changes, as each update
+does.
+
+BRANCH stays open, and a later commit on it stays private. BRANCH still starts at the old tip of `trunk`, so a second land of it
+refuses. Start a new branch at L for more work.
+
+This build lands the code only. L takes the notes of each compartment from the tip of
+`trunk`, through its first parent. So the land needs, for each compartment, the same
+check-in C at the tip of BRANCH and at the tip of `trunk`. When they differ, a land would
+need a check-in C of the notes, and this build refuses with status 69. A later build
+lands the notes.
+
+Each refusal comes before any write, and leaves the SQLite file as it was:
+
+| Case | Status |
+|---|---|
+| The root of the working copy holds `.git` | 1 |
+| The restore guard stands | 1 |
+| BRANCH is `trunk`, a branch of a compartment, or no branch | 1 |
+| BRANCH is a shared branch, whose check-ins are public already | 69 |
+| BRANCH has no open leaf | 1 |
+| The tree of the tip of BRANCH names a working file that `gos v purge` removed | 1 |
+| BRANCH does not start at the tip of `trunk`: the first parent of its first check-in is another check-in | 1 |
+| The notes of a compartment differ between the tip of BRANCH and the tip of `trunk` | 69 |
+| L would add a path to `trunk` that a pattern of a compartment claims | 1 |
+| The tree of the tip of BRANCH is the tree of the tip of `trunk` | 1 |
+
+The start rule follows open question c of the compartment addressing amendment. When
+`trunk` gained a check-in after BRANCH started, L would drop that change, and this build
+has no merge. So the refusal names `gos v update trunk` and a new branch there. The tip
+of `trunk` is the newest open leaf of `trunk`, as `update trunk` takes it, or the
+shared root before the first check-in of `trunk`.
 
 ## Fork a new working copy at a version
 
@@ -3533,7 +3597,7 @@ cargo run --locked --bin gos -- v test-delta FILE1 FILE2
 
 Use either executable with either group name for initialization, native open, close,
 add/rm/forget/status, commit, update, checkout/co, revert, undo, redo,
-cat, diff, info, timeline/log, verify, backup, lock, unlock, capture, the three delta diagnostics and the glob diagnostic.
+cat, diff, info, timeline/log, verify, backup, lock, unlock, capture, land, the three delta diagnostics and the glob diagnostic.
 Usage messages use fixed spellings regardless of the invocation alias.
 Add, rm, status, revert, undo, redo, cat and diff use `gos v`, and the other command usage
 messages use `gossil vcs`.

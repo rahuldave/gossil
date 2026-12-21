@@ -105,7 +105,7 @@ issue-ticket-interop:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test issue_init_cli stock_fossil_reads -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test bracket_text_cli stock_fossil_reads -- --ignored
 
-# Run every command of docs/tutorial.md and docs/vcs.md, the stock Fossil steps of their sharing sections included, prove each verdict of docs/fossil.md, and sweep stock commands over a file that gos v lock locked, check that no clone of the SQLite file holds a private compartment, the compartment agent of gos i init included, and check gos i task list --branch on stock check-ins, with the pinned Fossil reference; exit 5 means not-run.
+# Run every command of docs/tutorial.md and docs/vcs.md, the stock Fossil steps of their sharing sections included, prove each verdict of docs/fossil.md, and sweep stock commands over a file that gos v lock locked, check that no clone of the SQLite file holds a private compartment, the compartment agent of gos i init included, check gos i task list --branch on stock check-ins, and check that a land of a private branch gives a check-in that stock Fossil reads and that no clone or push holds the branch, with the pinned Fossil reference; exit 5 means not-run.
 tutorial-fossil:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -124,6 +124,7 @@ tutorial-fossil:
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test compartment_write_cli -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test compartment_branches_cli -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test fork_cli -- --ignored
+    GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test land_cli -- --ignored
     GOSSIL_FOSSIL_REFERENCE="$fossil" just test --test task_branch_cli -- --ignored
 
 # Run the demo of docs/issues.md, then read its repository with the pinned Fossil reference: test-integrity, timeline, ticket show, a refused rebuilt copy, and a push to a clone after which verify, commit and task create still pass; exit 5 means not-run.
