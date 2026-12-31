@@ -251,7 +251,7 @@ impl LocalOwnerRepository {
             let fresh = tx
                 .read_checkout_view_budgeted(&self.principal, request.checkout_id, &mut work)
                 .await?;
-            tx.advance_branch_counters(request.checkout_id, &fresh, &mut work)
+            tx.advance_branch_counters(request.checkout_id, &fresh, 1, &mut work)
                 .await?;
             let mut notes = Vec::new();
             if let Some(point) = &point {

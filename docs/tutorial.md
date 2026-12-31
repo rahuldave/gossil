@@ -1600,10 +1600,14 @@ does not start at the tip of `trunk`, because this build has no merge. Its refus
 `gos v update trunk`. The land also refuses a new top-level folder or working file, which `gos v add`
 of `.` on `trunk` would hold back. Its refusal gives the steps to share the name.
 
-This build lands the code only. The notes of the compartment `agent` stay where
-they are, and the new check-in takes the notes of the tip of `trunk`. When the notes of a compartment
-differ between the tip of the branch and the tip of `trunk`, the land refuses with status 69 and records
-nothing. The [command reference](cli.md#land-a-private-branch-on-trunk) gives each rule.
+The land also brings the notes of the branch. Here the notes of `agent` are the same at both tips, so the
+land wrote no check-in of the notes. The new check-in takes the notes of the tip of `trunk`. When the
+notes of a compartment differ, the land writes one private check-in of them, which names the new check-in
+on `trunk`. It then prints `Recorded private check-in of the compartment agent: HASH`.
+
+Sometimes the notes of `trunk` changed after the branch started, and the branch lacks that change. The
+land then refuses with status 1. Its refusal names each path and the command that copies the change to
+the branch. The [command reference](cli.md#the-notes-of-a-land) gives each rule.
 
 ## List the tasks of a branch
 
@@ -2069,9 +2073,6 @@ The features below are planned, and this build does not have them. Look for them
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It
   shares or publishes no change.
-- **The land of notes.** `gos v land` copies the code of a private branch to `trunk`. It refuses when
-  the notes of a compartment differ between the tip of the branch and the tip of `trunk`, because it
-  cannot yet land them.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

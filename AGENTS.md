@@ -209,7 +209,7 @@ Read and follow @.agents/instructions/prose.md
   `point_note` in `update.rs` gives the note of `update` and `fork` when a C of the point differs from
   the C that the working copy shows after the move, a held compartment included. It names `revert -r` with the hash of that C, and
   no revert when the working copy shows no check-in of the compartment. `tests/change_at_cli.rs` holds the cases.
-  The macro `code_of` in `change_at.rs` is the one rule of the code of a point: each check-in member
+  The macro `code_of` in `change_at.rs` is the one rule of the code of a point. It gives each check-in member
   of the code, or, when the point has none, the check-in of each native version. `point:PREFIX`,
   `checkin:HASH`, a bare prefix and `task list --branch` read it, and `git:OID` finds only a Git commit.
 - Issue reads: `src/product/issue_read.rs` parses, selects and prints the tasks of
@@ -219,7 +219,7 @@ Read and follow @.agents/instructions/prose.md
   `docs/issue-read.md`, and `just issue-read-oracle` compares the JSON with a reference `gest`.
   `task list --branch NAME` (slice 4 of the compartment branches amendment, CBR-T27) keeps the tasks
   that a live point names beside a check-in of the code on the branch NAME, as a member or as a native
-  version, through `tasks_on_branch` in `src/storage/change_at.rs`, which reads the list and the points in
+  version. `tasks_on_branch` in `src/storage/change_at.rs` does it, and reads the list and the points in
   one snapshot. `check_branch_tasks_name` checks NAME before the open. A NAME that no branch of the code
   holds exits 1. `tests/task_branch_cli.rs` holds the cases.
 - Issue demo: `tests/issue_demo.rs` runs the walk-through of the user guide
@@ -1110,8 +1110,8 @@ checks its key. `the_catalog_10_of_0_56_is_refused_with_exit_78`
 applies `tests/fixtures/catalog10-from-11.sql` after it.
 
 Land: `gos v land BRANCH [-m TEXT | -M FILE] [--dry-run]`, in `src/vcs_land.rs` and
-`src/storage/repository/land.rs`, builds PR 1 of slice 5 of the compartment branches amendment, the
-land of the code. `land_branch` writes, in one transaction, one public check-in L on `trunk` with the
+`src/storage/repository/land.rs`, builds slice 5 of the compartment branches amendment, the land of
+the code and of the notes. `land_branch` writes, in one transaction, one public check-in L on `trunk` with the
 tree of the tip of the private branch BRANCH, through `write_check_in` and `recording_put`, the
 writers of a public commit. L has the tip of `trunk` as its one parent, so the check-ins of BRANCH
 stay private, and each file that L adds or changes leaves the ledger. No working copy moves.
@@ -1119,8 +1119,16 @@ stay private, and each file that L adds or changes leaves the ledger. No working
 It refuses `.git` at the root, the restore guard, `trunk`, a compartment branch, an unknown or closed
 branch and a purged file with exit 1, and a shared branch with 69. It refuses a branch whose first
 check-in does not follow the tip of `trunk` (`refuse_moved_trunk`), a new path that a compartment
-claims, and an empty land, with 1. When the paired C of a native compartment differs between the two
-tips, a land would need a C, and `refuse_land_notes` exits 69.
+claims, and an empty land, with 1.
+
+`plan_land_notes` plans one private C for each native compartment whose paired C at the tip of BRANCH
+holds another tree than the paired C at the tip of `trunk`. The land writes it after L, in the same
+transaction, through `write_c` of `recording.rs`, the one writer of a C of a commit, a pin and a land.
+The C names L by its code card, holds the tree of the paired C of the tip of BRANCH, purged paths left
+out, follows the paired C of the tip of `trunk`, and goes on `gossil-compartment/ID/trunk`. L and each
+C count in the generation (`advance_branch_counters`). The land refuses with 1, in a dry run too, each
+path that the notes of `trunk` changed after the last C that both paired C follow (`base_c`) and that
+BRANCH does not hold (CBR-T31). The refusal names the command that copies each change.
 
 `refuse_new_tops` refuses with 1 each top-level name of the tree of BRANCH that the tip of `trunk`
 does not hold, in a dry run too. It runs `held_top` of `tracking.rs`, the one rule of the walk of
@@ -1204,7 +1212,7 @@ path of a compartment. `just purge-oracle` runs the ignored tests of both with t
 against the pinned Fossil, in the cases many-branches and branch-large-tree of
 `docs/capacity.md`.
 
-Broader crosslinks, merge, propagating tags, hidden branches, the land of notes,
+Broader crosslinks, merge, propagating tags, hidden branches,
 sync, the other Gest commands and the rest of issue-to-code binding remain planned work.
 
 The library also exposes `recorded_timeline` and `RecordedCheckin` for complete
@@ -1519,7 +1527,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.87.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.88.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
