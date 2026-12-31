@@ -1681,7 +1681,7 @@ of the dates.</p>
 </section>
 <section id="CommitOptions" class="level2">
 <h2 class="anchored" data-anchor-id="CommitOptions">struct CommitOptions</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L2153" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/recording.rs#L2224" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb44"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> CommitOptions<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The options of <code>fossil commit</code> that <a href="storage.html#LocalOwnerRepository.commit_with_options"><code>LocalOwnerRepository::commit_with_options</code></a>
 takes.</p>
@@ -2538,7 +2538,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="LandOutcome">struct LandOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L59" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L67" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>gos v land</code> wrote, or what a dry run would write.</p>
 <div class="sd-table">
@@ -2571,6 +2571,11 @@ Owner identity is bound to this new local file; it is not an authentication cred
 <td>Vec&lt;String&gt;</td>
 <td>The paths that L adds or changes on <code>trunk</code>, in path order. These are the working files whose bytes the land makes public, as the <code>PUBLISH</code> lines of a commit name them.</td>
 </tr>
+<tr>
+<td><code>compartments</code></td>
+<td>Vec&lt;CompartmentCheckIn&gt;</td>
+<td>The check-in C of each compartment whose notes the land brought to <code>trunk</code>, in the order of the registry ID. Each names L and is private.</td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -2578,7 +2583,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandRequest" class="level2">
 <h2 class="anchored" data-anchor-id="LandRequest">struct LandRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L39" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L47" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>gos v land</code>.</p>
 <div class="sd-table">
@@ -3796,7 +3801,7 @@ refusals of <code>branch new</code>. A shared fork also refuses while the restor
 </section>
 <section id="LocalOwnerRepository.land_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.land_branch">LocalOwnerRepository::land_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L368" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L791" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb101"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">land_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3812,9 +3817,11 @@ written through the writer of a commit on <code>trunk</code>, so its bytes are t
 or changes on <code>trunk</code> becomes public through the put of a commit, which refuses
 bytes that are not the version of a working file alone. The check-ins of the
 branch stay private.</p>
-<p>No working copy moves. The command adds 1 to the generation and to the pending
-version of the working copy where it runs, as <code>branch new</code> does, and keeps its
-head and its rows.</p>
+<p>In the same transaction it writes the check-in C of each compartment whose notes
+the land brings, through the writer of a C of a commit.</p>
+<p>No working copy moves. The command adds L and each C to the generation and to the
+pending version of the working copy where it runs, as <code>branch new</code> and a pin C do,
+and keeps its head and its rows.</p>
 <section id="errors-20" class="level5">
 <h5 class="anchored" data-anchor-id="errors-20">Errors</h5>
 <p>Each refusal comes before any write, in this order. It refuses a working copy over
@@ -3822,7 +3829,7 @@ a Git worktree, and the restore guard. It refuses <code>trunk</code>, a branch o
 compartment, an unknown name, a shared branch (as unsupported) and a closed branch.
 It refuses a tree with a purged working file, and a branch that does not start at
 the tip of <code>trunk</code>.</p>
-<p>It then refuses notes that would need a check-in C (as unsupported), and an added
+<p>It then refuses a land that would drop a change of the notes of <code>trunk</code>, and an added
 path that a compartment claims. It refuses a new top-level name that the tip of
 <code>trunk</code> does not hold, and a tree equal to the tree of the tip of <code>trunk</code>. It also refuses a date that does not follow every
 check-in, and gives the refusals of the put, of the write and of the proof of the
@@ -3855,7 +3862,7 @@ working copy.</p>
 <tr>
 <td>returns</td>
 <td>Result&lt;LandOutcome, StorageError&gt;</td>
-<td>L, the tip of the branch, the old tip of <code>trunk</code> and the paths that L publishes.</td>
+<td>L, the tip of the branch, the old tip of <code>trunk</code>, the paths that L publishes and each C.</td>
 </tr>
 </tbody>
 </table>
@@ -3864,7 +3871,7 @@ working copy.</p>
 </section>
 <section id="LocalOwnerRepository.new_private_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_private_branch">LocalOwnerRepository::new_private_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1220" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1223" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb102"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_private_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3918,7 +3925,7 @@ checkout.</p>
 </section>
 <section id="LocalOwnerRepository.new_shared_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.new_shared_branch">LocalOwnerRepository::new_shared_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1313" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1316" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb103"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">new_shared_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3973,7 +3980,7 @@ date that does not follow every check-in. Also gives the refusals of the proof o
 </section>
 <section id="LocalOwnerRepository.mark_branches" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.mark_branches">LocalOwnerRepository::mark_branches</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1408" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/private_branch.rs#L1411" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb104"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">mark_branches</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,

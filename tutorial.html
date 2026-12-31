@@ -1279,10 +1279,13 @@ $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="cod
 does not start at the tip of <code>trunk</code>, because this build has no merge. Its refusal names
 <code>gos v update trunk</code>. The land also refuses a new top-level folder or working file, which <code>gos v add</code>
 of <code>.</code> on <code>trunk</code> would hold back. Its refusal gives the steps to share the name.</p>
-<p>This build lands the code only. The notes of the compartment <code>agent</code> stay where
-they are, and the new check-in takes the notes of the tip of <code>trunk</code>. When the notes of a compartment
-differ between the tip of the branch and the tip of <code>trunk</code>, the land refuses with status 69 and records
-nothing. The <a href="cli.html#land-a-private-branch-on-trunk">command reference</a> gives each rule.</p>
+<p>The land also brings the notes of the branch. Here the notes of <code>agent</code> are the same at both tips, so the
+land wrote no check-in of the notes. The new check-in takes the notes of the tip of <code>trunk</code>. When the
+notes of a compartment differ, the land writes one private check-in of them, which names the new check-in
+on <code>trunk</code>. It then prints <code>Recorded private check-in of the compartment agent: HASH</code>.</p>
+<p>Sometimes the notes of <code>trunk</code> changed after the branch started, and the branch lacks that change. The
+land then refuses with status 1. Its refusal names each path and the command that copies the change to
+the branch. The <a href="cli.html#the-notes-of-a-land">command reference</a> gives each rule.</p>
 </section>
 <section id="list-the-tasks-of-a-branch" class="level2">
 <h2 class="anchored" data-anchor-id="list-the-tasks-of-a-branch">List the tasks of a branch</h2>
@@ -1880,9 +1883,6 @@ refuses each other <code>gos i</code> command, such as <code>task update</code> 
 by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
 Git, the change has the new commits, but no record links each old commit to its new one. It
 shares or publishes no change.</li>
-<li><strong>The land of notes.</strong> <code>gos v land</code> copies the code of a private branch to <code>trunk</code>. It refuses when
-the notes of a compartment differ between the tip of the branch and the tip of <code>trunk</code>, because it
-cannot yet land them.</li>
 <li><strong>A web interface and a server.</strong> The groups <code>ui</code> and <code>serve</code> are planned.</li>
 <li><strong>More commands for files.</strong> Gossil has no command <code>ls</code>, <code>annotate</code>, <code>blame</code>, <code>finfo</code>, <code>extras</code> or <code>clean</code>.
 <code>gos v status</code> lists the tracked files, and <code>gos v cat</code> prints a file of any version.</li>
