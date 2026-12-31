@@ -310,7 +310,7 @@ pub fn compartment_creation_bytes(
 /// let k = b"0123456789abcdef0123456789abcdef01234567";
 /// let bytes = compartment_paths_change_bytes(&artifact, &["notes/*".to_owned()], k,
 ///     b"actor", date, 65_536).unwrap();
-/// assert!(bytes.starts_with(b"D 2026-12-11T12:00:00.000000000\nJ gossil_kind artifact\nJ gossil_paths [\"notes/*\"]\nJ gossil_schema 1\nJ updated_at \"2026-12-11T12:00:00Z\"\nK "));
+/// assert!(bytes.starts_with(b"D 2026-12-11T12:00:00.000000000\nJ gossil_kind artifact\nJ gossil_paths [\"notes/*\"]\nJ gossil_schema 1\nJ updated_at \"2026-12-11T12:00:00+00:00\"\nK "));
 /// ```
 pub fn compartment_paths_change_bytes(
     artifact: &ArtifactValues,
@@ -392,7 +392,7 @@ pub struct DescriptionFields {
 /// let k = b"0123456789abcdef0123456789abcdef01234567";
 /// let fields = DescriptionFields { title: false, body: true };
 /// let bytes = change_description_bytes(&artifact, fields, k, b"actor", date, 65_536).unwrap();
-/// assert!(bytes.starts_with(b"D 2026-12-12T12:00:00.000000000\nJ body \"Use\\sthe\\sD\\scard.\"\nJ gossil_kind artifact\nJ gossil_schema 1\nJ updated_at \"2026-12-12T12:00:00Z\"\nK "));
+/// assert!(bytes.starts_with(b"D 2026-12-12T12:00:00.000000000\nJ body \"Use\\sthe\\sD\\scard.\"\nJ gossil_kind artifact\nJ gossil_schema 1\nJ updated_at \"2026-12-12T12:00:00+00:00\"\nK "));
 /// ```
 pub fn change_description_bytes(
     artifact: &ArtifactValues,

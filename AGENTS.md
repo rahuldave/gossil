@@ -1370,10 +1370,15 @@ rustdoc with private items and fails on each warning, such as a broken
 intra-doc link.
 `just docs-build` renders the site. Do not weaken checks to get a pass.
 
+`just typecheck` then runs `just doctests`, which runs each example of the doc
+comments with `cargo test --doc`. So `just check` runs the doctests, in its step
+`typecheck`. They are not in the step `test`, because the oracles call `just test`
+many times. The doctests add about 25 s to a cold `just check` and 4 s to a warm one.
+
 In a fix round, run `just quick`. It runs `cargo fmt --check`, `cargo clippy`,
 `cargo check` and the unit tests, with plain `cargo test` and no coverage
 build. It stops at the first failure. It skips the libSQL vendor and wrapper
-checks and `just rustdoc-check`, which run in `just typecheck` only.
+checks, `just rustdoc-check` and `just doctests`, which run in `just typecheck` only.
 
 In a fix round, also run `just integration-changed`. It runs only the test
 targets that the change to the tree may break, with no coverage. It prints each
@@ -1549,7 +1554,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.90.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.90.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

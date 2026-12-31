@@ -443,8 +443,9 @@ libsql-wrapper-metadata:
     mkdir -p target
     jlog run cargo metadata --locked --all-features --format-version 1 > target/libsql-wrapper-metadata.json
 
-# Retain the Rust profile type check after the mandatory vendor identity checks and the rustdoc check with warnings denied.
-typecheck *args: libsql-vendor-check libsql-vendor-test libsql-wrapper-check libsql-wrapper-test rustdoc-check
+# Retain the Rust profile type check after the mandatory vendor identity checks, the rustdoc check with warnings denied
+# and the doc examples. `just check` runs the doc examples here, not in `test`, because the oracles call `just test` many times.
+typecheck *args: libsql-vendor-check libsql-vendor-test libsql-wrapper-check libsql-wrapper-test rustdoc-check doctests
     just --justfile {{quote(justfile())}} rust typecheck "$@"
     jlog step typecheck
 
