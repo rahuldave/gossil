@@ -300,6 +300,9 @@ just docs-build</code></pre></div><button title="Copy to Clipboard" class="code-
 rustdoc with private items and fails on each warning. So <code>just typecheck</code>, and
 <code>just check</code> with it, fails on a broken intra-doc link. A broken intra-doc link is
 a link in a doc comment that rustdoc cannot resolve to an item.</p>
+<p><code>just typecheck</code> also runs <code>just doctests</code>. A doctest is an example in a doc
+comment, and the recipe runs each one with <code>cargo test --doc</code>. So <code>just check</code>
+runs the doctests, and <code>just quick</code> skips them.</p>
 <p><code>just test</code> first runs nine focused Python installer controls. Next it runs
 <code>scripts/check-ci-config.py</code> and the 64 tests of that checker in
 <code>scripts/test_ci_config.py</code>, and the 11 tests of the capacity summary in
