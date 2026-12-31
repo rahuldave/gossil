@@ -2538,7 +2538,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="LandOutcome">struct LandOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L55" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L59" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>gos v land</code> wrote, or what a dry run would write.</p>
 <div class="sd-table">
@@ -2578,7 +2578,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandRequest" class="level2">
 <h2 class="anchored" data-anchor-id="LandRequest">struct LandRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L35" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L39" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>gos v land</code>.</p>
 <div class="sd-table">
@@ -3796,7 +3796,7 @@ refusals of <code>branch new</code>. A shared fork also refuses while the restor
 </section>
 <section id="LocalOwnerRepository.land_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.land_branch">LocalOwnerRepository::land_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L291" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L368" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb101"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">land_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -3821,9 +3821,10 @@ head and its rows.</p>
 a Git worktree, and the restore guard. It refuses <code>trunk</code>, a branch of a
 compartment, an unknown name, a shared branch (as unsupported) and a closed branch.
 It refuses a tree with a purged working file, and a branch that does not start at
-the tip of <code>trunk</code>. It refuses notes that would need a check-in C (as
-unsupported), an added path that a compartment claims, and a tree equal to the
-tree of the tip of <code>trunk</code>. It also refuses a date that does not follow every
+the tip of <code>trunk</code>.</p>
+<p>It then refuses notes that would need a check-in C (as unsupported), and an added
+path that a compartment claims. It refuses a new top-level name that the tip of
+<code>trunk</code> does not hold, and a tree equal to the tree of the tip of <code>trunk</code>. It also refuses a date that does not follow every
 check-in, and gives the refusals of the put, of the write and of the proof of the
 working copy.</p>
 <div class="sd-table">
@@ -4538,7 +4539,7 @@ stops the read with that failure as its cause.</p>
 </section>
 <section id="LocalOwnerRepository.add_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.add_files">LocalOwnerRepository::add_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L178" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L209" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb119"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">add_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4608,7 +4609,7 @@ returns only the new view.</p>
 </section>
 <section id="LocalOwnerRepository.add_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.add_paths">LocalOwnerRepository::add_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L283" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L314" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb121"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">add_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4745,7 +4746,7 @@ when the root holds <code>.git</code>. Each refusal is atomic.</p>
 </section>
 <section id="LocalOwnerRepository.remove_files" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.remove_files">LocalOwnerRepository::remove_files</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L633" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L657" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb123"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">remove_files</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4823,7 +4824,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.removed_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.removed_paths">LocalOwnerRepository::removed_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L740" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L764" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb125"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">removed_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4878,7 +4879,7 @@ path, exhausted bounds and SQL failures atomically.</p>
 </section>
 <section id="LocalOwnerRepository.missing_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.missing_paths">LocalOwnerRepository::missing_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L793" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L817" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb127"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">missing_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4938,7 +4939,7 @@ work. A regular file in place of a directory of the path counts as missing.</p>
 </section>
 <section id="LocalOwnerRepository.tracked_paths" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.tracked_paths">LocalOwnerRepository::tracked_paths</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L850" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L874" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb129"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">tracked_paths</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4996,7 +4997,7 @@ marked, until the next commit drops them.</p>
 </section>
 <section id="LocalOwnerRepository.pending_adds" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.pending_adds">LocalOwnerRepository::pending_adds</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L894" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/tracking.rs#L918" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb131"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">pending_adds</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,

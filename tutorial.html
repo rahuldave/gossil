@@ -1277,7 +1277,8 @@ Closed checkout native; its files stay in ~/demo/native
 $ cd ~/demo/hello</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The land moves no working copy, and the branch <code>names</code> stays as it was. The land refuses a branch that
 does not start at the tip of <code>trunk</code>, because this build has no merge. Its refusal names
-<code>gos v update trunk</code>.</p>
+<code>gos v update trunk</code>. The land also refuses a new top-level folder or working file, which <code>gos v add</code>
+of <code>.</code> on <code>trunk</code> would hold back. Its refusal gives the steps to share the name.</p>
 <p>This build lands the code only. The notes of the compartment <code>agent</code> stay where
 they are, and the new check-in takes the notes of the tip of <code>trunk</code>. When the notes of a compartment
 differ between the tip of the branch and the tip of <code>trunk</code>, the land refuses with status 69 and records
