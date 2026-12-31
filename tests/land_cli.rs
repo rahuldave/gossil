@@ -384,9 +384,12 @@ fn a_date_before_the_tip_of_the_branch_is_refused() {
 
 #[test]
 fn a_branch_from_the_shared_root_lands_on_an_empty_trunk() {
+    // As add takes every new working file of a first import, a land onto an empty trunk
+    // takes each new top-level name.
     let f = Fixture::open();
     write(&f.w, "src/a.rs", "first\n");
-    ok(f.w(&["v", "add", "--path", "src/a.rs"]));
+    write(&f.w, "README", "r\n");
+    ok(f.w(&["v", "add", "--path", "src/a.rs", "--path", "README"]));
     let b1 = code(&ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"])));
     let root = f.parents(&b1);
     assert_eq!(root.len(), 1);
@@ -519,6 +522,153 @@ fn a_path_that_a_compartment_claims_does_not_land_as_code() {
         "{err}"
     );
     assert_eq!(f.state(), before);
+    f.verify();
+}
+
+/// Whether the latest version of a path is private, by the table `private`.
+fn private_path(f: &Fixture, path: &str) -> bool {
+    f.rows(&format!(
+        "SELECT CAST(count(*) AS TEXT) FROM mlink m JOIN filename n ON n.fnid=m.fnid JOIN private p ON p.rid=m.fid WHERE n.name='{path}'"
+    )) != ["0"]
+}
+
+#[test]
+fn a_new_top_level_name_is_refused_and_the_walk_in_the_refusal_shares_it() {
+    // A private branch takes each new top-level name, which add of . on trunk holds back.
+    let (f, a1) = Fixture::new();
+    write(&f.w, "src/a.rs", "a2 of feat\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    write(&f.w, "scratch/x", "private scratch\n");
+    write(&f.w, "notes.txt", "private notes\n");
+    // A new working file below a folder that trunk holds is no new name.
+    write(&f.w, "src/b.rs", "b\n");
+    ok(f.w(&["v", "add", "--path", "."]));
+    ok(f.w(&["v", "commit", "-m", "B2"]));
+    let before = f.state();
+    for dry in [true, false] {
+        let mut args = vec!["feat", "-m", "x"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let err = failed(f.land(&args), 1);
+        assert!(
+            err.contains("land refuses \"feat\": its tip holds the new top-level working file \"notes.txt\" and the new top-level folder \"scratch\", which the tip of trunk does not hold")
+                && err.contains("gos v commit -m COMMENT, which keep the working files, then gos v land 'feat' -m COMMENT, unless the name was the only change of the branch")
+                && err.contains("gos v add --path 'notes.txt' --path 'scratch'")
+                && !err.contains("src"),
+            "{err}"
+        );
+        assert_eq!(f.state(), before, "dry run {dry}");
+    }
+    assert!(private_path(&f, "scratch/x") && private_path(&f, "notes.txt"));
+    // The walk of the refusal: take the names out of the branch, which keeps the working
+    // files, and land.
+    ok(f.w(&["v", "rm", "--path", "scratch/x", "--path", "notes.txt"]));
+    ok(f.w(&["v", "commit", "-m", "B3"]));
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(f.parents(&l), [a1]);
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &l, "--path", "src/b.rs"])),
+        "b\n"
+    );
+    assert!(private_path(&f, "scratch/x") && private_path(&f, "notes.txt"));
+    // Then add them on trunk, which shares them.
+    ok(f.w(&["v", "update", "trunk"]));
+    assert_eq!(
+        std::fs::read_to_string(f.w.join("scratch/x")).unwrap(),
+        "private scratch\n"
+    );
+    ok(f.w(&["v", "add", "--path", "notes.txt", "--path", "scratch"]));
+    let a3 = code(&ok(f.w(&[
+        "v",
+        "commit",
+        "-m",
+        "Share scratch and notes.txt",
+    ])));
+    assert_eq!(f.parents(&a3), [l]);
+    assert!(!f.private(&a3));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &a3, "--path", "scratch/x"])),
+        "private scratch\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_branch_whose_only_change_is_a_new_name_skips_the_land_of_the_walk() {
+    let (f, _) = Fixture::new();
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    write(&f.w, "notes.txt", "n\n");
+    ok(f.w(&["v", "add", "--path", "notes.txt"]));
+    ok(f.w(&["v", "commit", "-m", "B1"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("unless the name was the only change of the branch"),
+        "{err}"
+    );
+    ok(f.w(&["v", "rm", "--path", "notes.txt"]));
+    ok(f.w(&["v", "commit", "-m", "B2"]));
+    // The land would record nothing, so the walk goes on at trunk.
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(err.contains("No changes"), "{err}");
+    ok(f.w(&["v", "update", "trunk"]));
+    ok(f.w(&["v", "add", "--path", "notes.txt"]));
+    let a2 = code(&ok(f.w(&["v", "commit", "-m", "Share notes.txt"])));
+    assert!(!f.private(&a2));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &a2, "--path", "notes.txt"])),
+        "n\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_top_level_name_compares_by_kind_and_by_bytes() {
+    let f = Fixture::open();
+    for (path, text) in [
+        ("src/a.rs", "a\n"),
+        ("top.txt", "t\n"),
+        ("x", "x\n"),
+        ("y/a", "y\n"),
+    ] {
+        write(&f.w, path, text);
+        ok(f.w(&["v", "add", "--path", path]));
+    }
+    let a1 = code(&ok(f.w(&["v", "commit", "-m", "A1"])));
+    // A branch that changes a top-level working file of trunk and adds below a folder of
+    // trunk lands.
+    write(&f.w, "top.txt", "t2\n");
+    write(&f.w, "src/b.rs", "b\n");
+    ok(f.w(&["v", "add", "--path", "src/b.rs"]));
+    ok(f.w(&["v", "commit", "--branch", "good", "-m", "G1"]));
+    // A folder where trunk holds a working file, a working file where trunk holds a
+    // folder, and a folder that differs from a folder of trunk only in letter case.
+    ok(f.w(&["v", "update", "trunk"]));
+    ok(f.w(&["v", "rm", "--path", "x", "--path", "y/a"]));
+    std::fs::remove_file(f.w.join("x")).unwrap();
+    std::fs::remove_dir_all(f.w.join("y")).unwrap();
+    for (path, text) in [
+        ("x/a", "xa\n"),
+        ("y", "yf\n"),
+        ("SRC/c.rs", "c\n"),
+        ("q$(x)", "q\n"),
+    ] {
+        write(&f.w, path, text);
+        ok(f.w(&["v", "add", "--path", path]));
+    }
+    ok(f.w(&["v", "commit", "--branch", "bad$(x)", "-m", "D1"]));
+    let before = f.state();
+    let err = failed(f.land(&["bad$(x)", "-m", "x"]), 1);
+    assert!(
+        err.contains("its tip holds the new top-level folder \"SRC\", the new top-level working file \"q$(x)\", the new top-level folder \"x\" and the new top-level working file \"y\", which the tip of trunk does not hold")
+            && err.contains("gos v add --path 'SRC' --path 'q$(x)' --path 'x' --path 'y' at the root")
+            && err.contains("then gos v land 'bad$(x)' -m COMMENT"),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    let l = code(&ok(f.land(&["good", "-m", "Land good"])));
+    assert_eq!(f.parents(&l), [a1]);
     f.verify();
 }
 

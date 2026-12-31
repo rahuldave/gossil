@@ -151,6 +151,37 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Give the top-level folder of a path, or `None` for a working file at the root.
+/// # Arguments
+/// * `path` - A path from the root, such as `src/a.rs`.
+/// # Returns
+/// The first part of the path, such as `src`, when the path has a folder.
+pub(super) fn top_folder(path: &str) -> Option<&str> {
+    path.split_once('/').map(|(top, _)| top)
+}
+
+/// Find the top-level name that holds back a new path on a shared branch, by the one rule
+/// that the walk of `.` of [`LocalOwnerRepository::add_paths`] and `gos v land` share.
+///
+/// A path that the branch does not track yet is held back unless it lies below a
+/// top-level folder that the branch tracks. So each new working file at the root is held
+/// back, and so is each new top-level folder. Names compare byte for byte, with no case
+/// folding. The caller makes one exception, a first import, where the head holds no
+/// working file. A first import takes every new working file.
+/// # Arguments
+/// * `path` - A path from the root that the branch does not track.
+/// * `folders` - The top-level folders that the branch tracks, by [`top_folder`].
+/// # Returns
+/// The top-level name that holds the path back, and whether it is a folder, or `None`
+/// when a tracked folder holds the path.
+pub(super) fn held_top<'p>(path: &'p str, folders: &BTreeSet<&str>) -> Option<(&'p str, bool)> {
+    match top_folder(path) {
+        Some(top) if folders.contains(top) => None,
+        Some(top) => Some((top, true)),
+        None => Some((path, false)),
+    }
+}
+
 impl LocalOwnerRepository {
     /// Persist an explicit batch without changing working bytes or creating a check-in.
     ///
@@ -397,14 +428,14 @@ impl LocalOwnerRepository {
                 let (_, _, bytes) = tx.recorded_content(&self.principal, &before.head, &mut budget).await?;
                 let manifest = super::recorded_history::parse_owned_recording_budgeted(&mut tx, bytes, &mut parse, &mut budget).await?;
                 for file in manifest.files() {
-                    if let Some((top, _)) = std::str::from_utf8(&file.name().bytes).map_err(|_| StorageError::state("tracking head path UTF-8"))?.split_once('/') {
+                    if let Some(top) = top_folder(std::str::from_utf8(&file.name().bytes).map_err(|_| StorageError::state("tracking head path UTF-8"))?) {
                         head_folders.insert(top.to_owned());
                     }
                 }
                 first = manifest.files().is_empty() && removed.is_empty();
             }
             let limited = *private == 0 && !first;
-            let mut folders: BTreeSet<&str> = existing.iter().filter_map(|entry| entry.path.split_once('/').map(|(top, _)| top)).collect();
+            let mut folders: BTreeSet<&str> = existing.iter().filter_map(|entry| top_folder(&entry.path)).collect();
             folders.extend(head_folders.iter().map(String::as_str));
             // One lookup of each named path; a failed lookup counts as a file.
             let directories: Vec<bool> = paths.iter().map(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true))).collect();
@@ -476,18 +507,11 @@ impl LocalOwnerRepository {
                         if options.compartments_only && (!owned || below_git(&path)) {
                             continue;
                         }
-                        if root_walk && limited && !owned {
-                            match path.split_once('/') {
-                                Some((top, _)) if folders.contains(top) => {}
-                                Some((top, _)) => {
-                                    held.insert(top.to_owned(), true);
-                                    continue;
-                                }
-                                None => {
-                                    held.insert(path, false);
-                                    continue;
-                                }
-                            }
+                        if root_walk && limited && !owned
+                            && let Some((top, folder)) = held_top(&path, &folders)
+                        {
+                            held.insert(top.to_owned(), folder);
+                            continue;
                         }
                         chosen.insert(path);
                     }

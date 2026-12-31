@@ -1122,6 +1122,13 @@ check-in does not follow the tip of `trunk` (`refuse_moved_trunk`), a new path t
 claims, and an empty land, with 1. When the paired C of a native compartment differs between the two
 tips, a land would need a C, and `refuse_land_notes` exits 69.
 
+`refuse_new_tops` refuses with 1 each top-level name of the tree of BRANCH that the tip of `trunk`
+does not hold, in a dry run too. It runs `held_top` of `tracking.rs`, the one rule of the walk of
+`add .` on a shared branch, over the folders of the tip of `trunk`. A tip of `trunk` with no
+working file takes every name, as the first import of add does. The refusal lists each name and the
+walk that shares it. The walk is `gos v rm` of its working files on BRANCH and a commit, the land, then
+`gos v update trunk`, `gos v add --path NAME` and a commit.
+
 `tests/land_cli.rs` holds the cases
 and CBR-T20, and its ignored oracle, which `just tutorial-fossil` runs, checks a rebuild, an open at
 L, both clone forms and a push.
@@ -1512,7 +1519,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.87.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.87.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

@@ -864,8 +864,12 @@ because it then no longer starts at the tip of `trunk`.
 
 The branch must start at the tip of `trunk`, because this build cannot merge. This build lands the code
 only. When the notes of a compartment differ between the tip of the branch and the tip of `trunk`, the
-land refuses with status 69. The [command reference](cli.md#land-a-private-branch-on-trunk) gives every
-refusal.
+land refuses with status 69.
+
+The land also refuses each top-level folder or working file that the tip of `trunk` does not hold. The rule
+follows `gos v add` of `.` on `trunk`, which holds such a name back. The refusal gives the steps to land
+the branch without the name and then add the name on `trunk`. The
+[command reference](cli.md#land-a-private-branch-on-trunk) gives every refusal.
 
 ## Remove a secret from a private branch
 

@@ -12,6 +12,10 @@
 //! the branch are not the notes at the tip of `trunk`, a land would need a check-in C of
 //! that compartment, so it refuses with status 69. No working copy moves.
 //!
+//! A land refuses each top-level name of the tree of the branch that the tip of `trunk`
+//! does not hold. The rule is that of the walk of `gos v add .` on `trunk`, so a land makes
+//! public no name that the walk holds back (owner decision of 2026-12-31).
+//!
 //! The design is the section "Land" of `compartment-branches-amendment.md` of the
 //! specification, with the calls of its section "Calls of the developer for slice 5, the
 //! land of the code".
@@ -119,6 +123,77 @@ fn land_tip<'w>(
         ))
     })
 }
+/// Refuse a land whose tree holds a new top-level name, by the rule of add on `trunk`.
+///
+/// The walk of `.` of `gos v add` on `trunk` holds back each new top-level folder and
+/// working file, by [`super::tracking::held_top`], so a land must not make such a name
+/// public. The tracked folders are those of the tip of `trunk`, because a land has no row
+/// of a working copy on `trunk`. Add takes every new working file of a first import, so a
+/// land onto a tip of `trunk` that holds no working file goes on.
+/// # Arguments
+/// * `name` - The name of the branch.
+/// * `trunk` - The working files of the tip of `trunk`.
+/// * `added` - The paths of the tree that the tip of `trunk` does not hold.
+/// * `work` - The operation ledger.
+/// # Returns
+/// Success when the tip of `trunk` holds each top-level name of the added paths.
+/// # Errors
+/// Refuses with each new top-level name, and the walk that shares it.
+fn refuse_new_tops(
+    name: &str,
+    trunk: &[RecordedFile],
+    added: &[&str],
+    work: &mut Budget,
+) -> Result<(), StorageError> {
+    if trunk.is_empty() {
+        return Ok(());
+    }
+    let folders: std::collections::BTreeSet<&str> = trunk
+        .iter()
+        .filter_map(|file| super::tracking::top_folder(&file.path))
+        .collect();
+    let mut held = std::collections::BTreeMap::new();
+    for path in added {
+        work.charge_decoded(path.len())?;
+        if let Some((top, folder)) = super::tracking::held_top(path, &folders) {
+            held.insert(top, folder);
+        }
+    }
+    if held.is_empty() {
+        return Ok(());
+    }
+    let words: Vec<String> = held
+        .iter()
+        .map(|(top, folder)| {
+            let kind = if *folder { "folder" } else { "working file" };
+            format!("the new top-level {kind} {top:?}")
+        })
+        .collect();
+    // The names go into a command that the user may paste, so each is quoted for a POSIX
+    // shell, as the held-back line of add quotes it.
+    let adds: String = held
+        .keys()
+        .map(|top| format!(" --path {}", crate::vcs_tracking::shell_quote(top)))
+        .collect();
+    Err(StorageError::state(format!(
+        "land refuses {name:?}: its tip holds {}, which the tip of trunk does not hold. The walk of gos v add on trunk holds such a name back, so a land may not make it public. To share it, land the branch without it and then add it on trunk: on the branch run gos v rm --path PATH for each working file of the name and gos v commit -m COMMENT, which keep the working files, then gos v land {} -m COMMENT, unless the name was the only change of the branch; then run gos v update trunk, gos v add{adds} at the root of the working copy, and gos v commit -m COMMENT. To keep it private, leave it out of the land in the same way; nothing was changed",
+        join_words(&words),
+        crate::vcs_tracking::shell_quote(name)
+    )))
+}
+
+/// Join phrases as a list in English: `a`, `a and b`, or `a, b and c`.
+/// # Arguments
+/// * `words` - The phrases, at least one.
+/// # Returns
+/// The list.
+fn join_words(words: &[String]) -> String {
+    match words.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => words.concat(),
+    }
+}
+
 impl WriteTransaction<'_> {
     /// Refuse a land whose tree holds a working file that `gos v purge` removed, by the
     /// rule of a purged working file, since L would name bytes that no SQLite file holds.
@@ -283,9 +358,11 @@ impl LocalOwnerRepository {
     /// a Git worktree, and the restore guard. It refuses `trunk`, a branch of a
     /// compartment, an unknown name, a shared branch (as unsupported) and a closed branch.
     /// It refuses a tree with a purged working file, and a branch that does not start at
-    /// the tip of `trunk`. It refuses notes that would need a check-in C (as
-    /// unsupported), an added path that a compartment claims, and a tree equal to the
-    /// tree of the tip of `trunk`. It also refuses a date that does not follow every
+    /// the tip of `trunk`.
+    ///
+    /// It then refuses notes that would need a check-in C (as unsupported), and an added
+    /// path that a compartment claims. It refuses a new top-level name that the tip of
+    /// `trunk` does not hold, and a tree equal to the tree of the tip of `trunk`. It also refuses a date that does not follow every
     /// check-in, and gives the refusals of the put, of the write and of the proof of the
     /// working copy.
     pub async fn land_branch(
@@ -360,6 +437,7 @@ impl LocalOwnerRepository {
                 .collect();
             tx.refuse_claimed_land(request.branch, &added, &mut work)
                 .await?;
+            refuse_new_tops(request.branch, &trunk.files, &added, &mut work)?;
             // As a commit with nothing to record, a land that changes no file of trunk
             // records nothing.
             let same = tip.files.len() == trunk.files.len()
@@ -463,5 +541,22 @@ impl LocalOwnerRepository {
             tx.commit().await?;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_words;
+
+    #[test]
+    fn a_list_of_phrases_joins_as_in_english() {
+        let words = |list: &[&str]| {
+            list.iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(join_words(&words(&["a"])), "a");
+        assert_eq!(join_words(&words(&["a", "b"])), "a and b");
+        assert_eq!(join_words(&words(&["a", "b", "c"])), "a, b and c");
     }
 }
