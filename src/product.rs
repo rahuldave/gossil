@@ -644,6 +644,10 @@ pub fn entry() -> std::process::ExitCode {
             |()| std::process::ExitCode::SUCCESS,
         );
     }
+    if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "links")
+    {
+        return crate::vcs_links::run(&args[2..]);
+    }
     if args.first().is_some_and(|arg| arg == "vcs") && args.get(1).is_some_and(|arg| arg == "diff")
     {
         return crate::vcs_diff::run(&args[2..]).map_or_else(
@@ -896,6 +900,7 @@ mod tests {
             "change",
             "cat",
             "diff",
+            "links",
             "branch",
             "tag",
             "test-delta-create",

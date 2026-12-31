@@ -130,6 +130,17 @@ const POINT_PREFIX: &str = concat!(
     " ORDER BY 1 LIMIT 2"
 );
 
+/// Find the points, but no withdrawal, whose payload hash starts with a prefix, with the
+/// change of each and whether a withdrawal names it, for a link `point:PREFIX`. It reads up
+/// to nine rows, so that a refusal can list eight and show that there are more.
+const POINT_CANDIDATES: &str = concat!(
+    "SELECT payload_hash,EXISTS(",
+    withdrawn!(),
+    "),min(change_key) FROM g_change_point p WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 AND ",
+    no_withdrawal!(),
+    " GROUP BY payload_hash ORDER BY 1 LIMIT 9"
+);
+
 /// Read the check-in members of one point that are check-ins C of a native compartment,
 /// with the name of each compartment, by name. The row `main` of `g_compartment`, which
 /// has no declaration, names the code.
@@ -464,6 +475,41 @@ impl WriteTransaction<'_> {
             checkins,
             code: texts(&code)?,
         })
+    }
+
+    /// Find the points that a link `point:PREFIX` may name (WKL-06 of the wikilinks
+    /// amendment), withdrawn points included, so that a link never moves to another point in
+    /// silence.
+    /// # Arguments
+    /// * `prefix` - The prefix, in lowercase hex, which `version_name::point_prefix` checked.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Up to nine points, each with its payload hash, whether it is withdrawn and its change.
+    /// # Errors
+    /// Refuses SQL failures.
+    pub(super) async fn point_candidates(
+        &mut self,
+        prefix: &str,
+        work: &mut Budget,
+    ) -> Result<Vec<(String, bool, String)>, StorageError> {
+        let rows = bounded_rows(
+            self,
+            POINT_CANDIDATES,
+            vec![Value::Text(prefix.into())],
+            9,
+            256,
+            work,
+        )
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    text(row.first())?,
+                    row.get(1) == Some(&Value::Integer(1)),
+                    text(row.get(2))?,
+                ))
+            })
+            .collect()
     }
 
     /// Say whether the SQLite file holds the bytes of a check-in C of a point.

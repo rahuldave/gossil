@@ -110,6 +110,11 @@ mod compartment_branch;
 /// Read the code and each compartment of a working copy, for the read commands.
 mod compartment_read;
 pub use compartment_read::{CheckoutStatus, CompartmentStatus};
+/// Resolve the wikilinks of the Markdown working files of a working copy, for `gos v links`.
+mod links;
+pub use links::{
+    LinkRefusal, LinkSource, LinkTarget, LinksReport, LinksRequest, PathKind, Privacy, ResolvedLink,
+};
 mod initialization;
 mod path_roles;
 pub use fossil_lock::FossilLock;

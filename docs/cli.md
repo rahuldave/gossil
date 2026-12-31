@@ -3802,8 +3802,8 @@ planned version, and not the name that you gave. So `update prev` or
 
 ### Read commands beside a writer
 
-`info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`, `purge list`, a purge without `--yes`,
-`task list` and `task show` write nothing. Each of them opens the repository in one read
+`info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`, `links`, `purge list`, a purge without
+`--yes`, `task list` and `task show` write nothing. Each of them opens the repository in one read
 transaction, which SQLite calls deferred, and keeps it until the command ends. So the command reads one snapshot of the
 repository. A commit of another process after the open stays unseen, so a proof
 or a page never mixes two states. Every repository of Gossil uses WAL, the
@@ -4285,7 +4285,7 @@ checkout.
 
 | Status | Case |
 | ------ | ---- |
-| 64 | A usage error. A name that is empty or blank, starts or ends with white space, starts with `-`, holds a control character, is longer than 255 bytes, or is `main` or `issues` in any letter case. A role other than `agentic`. A pattern that is empty, starts or ends with `/` or a space, starts with `#` or `!`, holds a control character or a `.` or `..` part, or is given twice. A pattern whose first part, before the first `/`, can match the name `.gossil` in any letter case, such as `.gossil/*`, `[.]gossil/*`, `?gossil/*`, `.g*` or `*`, because the folder `.gossil` holds the files of Gossil. A `--paths-from` text that is not UTF-8 or is longer than 4 MiB, or a line that starts with `!`. |
+| 64 | A usage error. A name that is empty or blank, starts or ends with white space, starts with `-`, holds a control character, is longer than 255 bytes, or is `main` or `issues` in any letter case. A name that is a kind word of a [wikilink](wikilink.md), `task`, `artifact`, `change`, `checkin`, `point` or `git`, in any letter case, because `[[task:x]]` would then name two things. A role other than `agentic`. A pattern that is empty, starts or ends with `/` or a space, starts with `#` or `!`, holds a control character or a `.` or `..` part, or is given twice. A pattern whose first part, before the first `/`, can match the name `.gossil` in any letter case, such as `.gossil/*`, `[.]gossil/*`, `?gossil/*`, `.g*` or `*`, because the folder `.gossil` holds the files of Gossil. A `--paths-from` text that is not UTF-8 or is longer than 4 MiB, or a line that starts with `!`. |
 | 74 | A `--paths-from` working file that cannot be read, or another failure to read or write. |
 | 78 | A checkout with no project, with a message to run `gos i init`. A name that a compartment or a Git entry already has, or that differs from such a name only in letter case. A pattern that another compartment holds, or a known path that two compartments would claim. |
 
@@ -5210,6 +5210,132 @@ The commands with a point refuse these with status 1, and write nothing:
 or that matches two or more Git commits or check-ins. Each option of `change` also takes the form
 `--NAME=VALUE`, such as `--commit=OID`.
 
+## List the wikilinks of the working files
+
+```sh
+gos v links [--path PATH]... [-r|--revision VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]
+```
+
+`gos v links` finds each wikilink of the Markdown working files of a working copy, and says what each one
+names in the SQLite file. A wikilink is text such as `[[agent:.agents/plan.md#Next steps|the plan]]`, as
+the [wikilink guide](wikilink.md) gives it. The command reads the working files of the code and of each
+native compartment that the working copy shows. It reads them in one read snapshot. It takes no write
+lock, and writes no row and no artifact.
+
+Each row of the output names the working file, and the line number and the column of the link in
+it. Then it gives the link as written, and what the link names:
+
+```text
+$ gos v links --path docs/design.md
+docs/design.md:1:28 [[agent:.agents/plan.md|the agent's plan]] -> agent .agents/plan.md at 8d41c07e2b (private)
+docs/design.md:2:13 [[task:lpswkmnopqrstuvwxyzklmnopqrstuvw]] -> task "Parser" open (private)
+docs/design.md:2:73 [[checkin:3f9a01c2d4e5]] -> checkin 3f9a01c2d4 main trunk (public)
+```
+
+A row names a working file of a compartment with its compartment, as `agent:.agents/plan.md`. A row gives
+the first 10 digits of a hash, and `--json` gives each hash in full. A path of the code takes the privacy of the
+check-in that the command read it at. A path of a compartment is always private (WKL-11). So `private`
+means that the check-in, the task or the other target is private, though a public check-in may hold the
+same bytes. `public` means that a clone can hold the target.
+
+### The sources
+
+- With no `--path`, the command reads each Markdown working file, whose name ends in `.md` or
+  `.markdown` in any letter case.
+- `--path PATH` names a working file or a folder, relative to the current folder. A folder names each
+  Markdown working file below it, and `.` names the current folder.
+- `--markdown` reads a named working file of any name as Markdown, and with a folder each working file
+  below it.
+- `--compartment NAME` reads only the working files of one part, the code or one native compartment.
+  `main` names the code. The option limits only the sources, and a link still resolves in every
+  part.
+
+With no `-r`, the command reads each working file on disk, with its unsaved edits. With `-r VERSION`, it
+reads the working files of that version. VERSION takes each name that `gos v cat` takes, `point:PREFIX`
+and the hash of a check-in C included. With no `-r`, a captured path and a working file that
+`gos v purge` removed are no source. At `-r VERSION`, each of them is a source. A purged working file then
+gives the row of a source that cannot be read, so the command exits 1.
+
+A source that the command cannot read gives one row, `PATH: cannot read: REASON`. Among the reasons are
+these:
+
+- a working file that is missing, is not a regular working file or cannot be opened
+- a working file that is not UTF-8 text, or is larger than the ceiling of one artifact
+- at `-r VERSION`, a working file that a purge removed from the version
+
+A `--path` that names no Markdown working file of the parts gives such a row too. So does a named
+working file that is not Markdown, with no `--markdown`. The command still reads each other source.
+
+At `-r VERSION`, the SQLite file may no longer hold the bytes of a working file of the version. Then the
+command stops with exit 1 and prints no row, as `gos v cat -r VERSION` stops. A stock `fossil
+test-content-erase` leaves such a working file.
+
+### The targets
+
+A path with no prefix starts at the root of the working copy. A path that starts with `./` or `../` is
+relative to the folder of the working file that holds the link. A path resolves when exactly one part
+holds it, the code or one compartment. `main:` names the code, and the name of a native compartment
+names that compartment. Two parts that hold one path give a refusal that lists both prefixed forms. A
+path that no part holds, and that a pattern of a compartment claims, gives a refusal that names the
+pattern.
+
+With no `-r`, a path resolves in the working copy. A pending add counts, and a path that `gos v rm`
+marked does not. Each compartment resolves at the check-in C that the working copy shows, so a working
+copy that is behind gives the C that it shows. A pending add is private, because no check-in holds it.
+A folder that holds only pending adds is private too.
+
+With `-r VERSION`, each part resolves at the version. The code resolves at the check-in of the code of
+the version. Each compartment resolves at the paired C of the version, also when the version is the
+head. So two working copies give the same answer for one version that a hash names. `-r current` gives
+the paired C of the head. But `gos v cat -r current` gives the C that the working copy shows.
+
+A path that a purge removed from the version resolves, with `purged on DATE`. A folder resolves as a
+folder. A captured path, below `.gossil/capture/`, resolves as captured.
+
+The other targets are these:
+
+- `task:ID`, a task by its ID or a prefix of it
+- `artifact:ID`, a Gest artifact, such as a change or a compartment
+- `change:KEY`, a change by its key or a prefix of it
+- `checkin:HASH`, a check-in by 10 to 64 hex digits
+- `point:PREFIX`, a live point by 10 to 64 hex digits of its address
+
+A prefix that matches two or more targets is refused, and the refusal lists up to eight of them in full. A full ID
+or hash in a stored text keeps its meaning when the SQLite file gains more targets later. A withdrawn
+point is refused. A check-in whose working file a purge removed gets `unavailable: PATH, purged on DATE`.
+A check-in whose bytes the SQLite file lacks is refused with `unavailable: the SQLite file no longer
+holds the check-in HASH`. `git:OID` is refused, because a link to a Git commit is planned for a later
+build.
+
+A kind word is one of the prefixes `task`, `artifact`, `change`, `checkin`, `point` and `git`. The
+command refuses each other prefix that is not `main` and names no native compartment. The refusal
+lists each prefix that a link may take. So `[[https://example.org]]` is refused. The command does not
+check the anchor of a link, and a row of a link with an anchor ends in `, anchor "TEXT" unchecked`.
+
+### JSON
+
+`--json` prints one JSON object on each row of output, for each link. Its fields are `source`, `part`,
+`line`, `column`, `offset`, `written`, `kind`, `target`, `label`, `anchor`, `anchor_checked`,
+`resolved` and `refusal`. `part` names the part of the source, `main` for the code, and is `null` for a
+`--path` that names no source. A pending add has no `checkin`. `resolved` is `null` for a refused link, and
+`refusal` holds its `reason` and its `candidates`. A source that the command cannot read gives one
+object with its `refusal`, and no link.
+
+### Exit status
+
+The command exits 0 when every link resolves. It exits 1 when a link is refused or a source cannot be
+read, after it prints each row. It exits 64 for a usage error and 78 for a SQLite file that admission
+refuses.
+
+It exits 69 at a working copy whose root holds `.git`, because this build reads no path link over a Git
+worktree. It also exits 69 with `--repository` and no working copy, and for a VERSION that is a
+check-in C written over a Git worktree. Such a C names no check-in of the code. This build
+refuses `--private` and the sources `task:ID`, `artifact:ID` and `change:ID` with status 69, and the next
+build of the wikilinks amendment adds them.
+
+When `gos v verify` refuses the state of the compartments of the working copy, the command reads nothing
+and exits 1, because it would answer for the code alone. It does the same with `-r VERSION`.
+
 ## Planned commands
 
 Broader version-control commands are planned. Neither `gossil` nor `gos`
@@ -5219,7 +5345,7 @@ says. This build recognises the Gest commands other than `init`, `task create`, 
 [issue section](#issue-commands) says. The short names above apply to each command of
 this build. They are initialization, the three delta diagnostics, the glob diagnostic, native open and
 close, add/rm/forget/status, commit, update, checkout/co, revert, undo, redo, cat, diff, branch, info,
-timeline/log, verify, backup, lock, unlock, source, compartment, change, purge and capture. Rename, sync,
+timeline/log, verify, backup, lock, unlock, source, compartment, change, purge, capture and links. Rename, sync,
 the post-rewrite hook and the other Gest record associations remain unsupported.
 
 ## Read recorded ancestry

@@ -647,13 +647,41 @@ impl LocalOwnerRepository {
                     scope.covers(part.map(|c| c.id.as_str()))
                         && named.as_ref().is_none_or(|parts| parts.names(*part))
                 }) {
-                    let current = part_at(&mut tx, &line, part, None, &mut read).await?;
+                    let current = part_at(
+                        &mut tx,
+                        &line,
+                        part,
+                        None,
+                        &mut read,
+                        super::compartment_read::AtHead::Shown,
+                    )
+                    .await?;
                     let old = match &from {
-                        Some(from) => part_at(&mut tx, &line, part, Some(from), &mut read).await?,
+                        Some(from) => {
+                            part_at(
+                                &mut tx,
+                                &line,
+                                part,
+                                Some(from),
+                                &mut read,
+                                super::compartment_read::AtHead::Shown,
+                            )
+                            .await?
+                        }
                         None => current.clone(),
                     };
                     let new = match &to {
-                        Some(to) => Some(part_at(&mut tx, &line, part, Some(to), &mut read).await?),
+                        Some(to) => Some(
+                            part_at(
+                                &mut tx,
+                                &line,
+                                part,
+                                Some(to),
+                                &mut read,
+                                super::compartment_read::AtHead::Shown,
+                            )
+                            .await?,
+                        ),
                         None => None,
                     };
                     let name = part.map_or("main", |c| c.name.as_str());

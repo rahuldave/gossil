@@ -1590,9 +1590,6 @@ Recorded shared check-in: 4e6a8c0b2d4f1a3c5e7b9d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c1e
 Landed the tree of the private branch names at ae39c0c06cf3e8d6c1fbf5096596c63e84881a7909b7c8339461fb0a15f2249b on trunk, after 5112e4b07521d3b624b936b420afa0be92fd32152060e3e7334a72f9f91c65b4; the check-ins of names stay private
 No working copy moved; gos v update trunk takes a working copy to the new check-in
 User: me (from USER)
-$ gos v close
-Closed checkout native; its files stay in ~/demo/native
-$ cd ~/demo/hello
 ```
 
 The land moves no working copy, and the branch `names` stays as it was. The land refuses a branch that
@@ -1608,6 +1605,51 @@ on `trunk`. It then prints `Recorded private check-in of the compartment agent: 
 Sometimes the notes of `trunk` changed after the branch started, and the branch lacks that change. The
 land then refuses with status 1. Its refusal names each path and the command that copies the change to
 the branch. The [command reference](cli.md#the-notes-of-a-land) gives each rule.
+
+## Check the links of your notes
+
+A note can name a working file, a task or a check-in with a wikilink, such as `[[hello.py]]` or
+`[[task:ID]]`. A prefix such as `agent:` names the compartment of a path. `gos v links` lists each
+wikilink of the Markdown working files, and what each one names in the SQLite file. It writes nothing,
+and it exits with status 1 when a link names nothing or a working file cannot be read. Over a Git worktree it reads no working file
+yet, so run it in the working copy `native`:
+
+```text
+$ printf 'See [[hello.py]], [[task:nsuztslk]] and [[agent:.agents/session.log]].\nNot [[hello.rs]].\n' > agent-notes/links.md
+$ gos v add --path agent-notes/links.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
+R	"README.md"
+A	"agent-notes/links.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ gos v links --path agent-notes/links.md  # exit status 1
+agent-notes/links.md:1:5 [[hello.py]] -> main hello.py at ae39c0c06c (private)
+agent-notes/links.md:1:19 [[task:nsuztslk]] -> task "Greet a list of names" open (private)
+agent-notes/links.md:1:41 [[agent:.agents/session.log]] -> agent .agents/session.log at 0d2f4b6e8a (private)
+agent-notes/links.md:2:5 [[hello.rs]] -> refused: no part holds path hello.rs in the working copy
+$ gos v rm --path agent-notes/links.md
+Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
+R	".agents/session.log"
+R	"README.md"
+R	"agent-notes/plan.md"
+R	"hello.py"
+$ rm agent-notes/links.md
+$ gos v close
+Closed checkout native; its files stay in ~/demo/native
+$ cd ~/demo/hello
+```
+
+Each row of the output names the working file, and the line number and the column of the link in
+it. Then it gives the link as written, and what the link names. The row of a path names the check-in that holds the
+path, by the first 10 digits of its hash. `(private)` means that this check-in or task is private. Here
+the command reads `hello.py` at the tip of the private branch `names`, though the land put the same bytes
+on `trunk`. Write the full ID in a note that you keep, because a short prefix such as `nsuztslk` can
+name two tasks later.
+
+The `rm` commands at the end drop the note again. `-r VERSION` reads the working files of that version,
+and `--json` prints one JSON object for each link. The [command
+reference](cli.md#list-the-wikilinks-of-the-working-files) gives each rule.
 
 ## List the tasks of a branch
 
@@ -2073,6 +2115,9 @@ The features below are planned, and this build does not have them. Look for them
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It
   shares or publishes no change.
+- **More of the wikilinks.** `gos v links` reads the Markdown working files of a working copy in Gossil
+  alone. It does not yet read the text of a task or a change. It does not yet check the links before a
+  public commit, or read a working copy over Git.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

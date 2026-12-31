@@ -843,6 +843,8 @@ mod vcs_info;
 mod vcs_init;
 /// Land the tree of a private branch on `trunk` as one public check-in.
 mod vcs_land;
+/// List the wikilinks of the Markdown working files and their targets with `links`.
+mod vcs_links;
 /// Lock a repository against stock Fossil with `lock`, and drop the lock with `unlock`.
 mod vcs_lock;
 /// Compose native registration and locator recovery for the product CLI.

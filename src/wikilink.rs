@@ -3,8 +3,9 @@
 //! A wikilink is text such as `[[agent:.agents/plan.md#Next steps|the plan]]`. This module builds
 //! slice 1 of the wikilinks amendment of the specification. It holds rule WKL-01, which says what a
 //! wikilink is, and WKL-07, the anchor and the label. It also holds the parse parts of WKL-02, the
-//! prefix and the body, and of WKL-03, the form of a path. It finds no target. A later resolver
-//! reads the SQLite file and finds the task, the check-in or the working file that a link names.
+//! prefix and the body, and of WKL-03, the form of a path. It finds no target. The resolver of
+//! `gos v links` reads the SQLite file and finds the task, the check-in or the working file that a
+//! link names.
 //!
 //! The parser is pulldown-cmark 0.13.6 with [`Options::all`], the option set of the terminal of
 //! Gest, so a link that the terminal of Gest shows is a link here. So a code span, a code block, math,
@@ -78,11 +79,21 @@ impl KindWord {
     }
 
     /// Find the kind word that a prefix spells, in lower case only.
+    ///
+    /// A resolver calls it on [`Wikilink::prefix`] to tell a kind word from `main` and from the
+    /// name of a compartment (WKL-02), also when [`Wikilink::parsed`] holds a refusal.
     /// # Arguments
     /// * `prefix` - The text before the first `:` of a target.
     /// # Returns
     /// The kind word, or `None` for each other prefix, such as `Task`, which is not in lower case.
-    fn of(prefix: &str) -> Option<KindWord> {
+    /// # Examples
+    /// ```
+    /// use gossil::wikilink::KindWord;
+    /// assert_eq!(KindWord::of("task"), Some(KindWord::Task));
+    /// assert_eq!(KindWord::of("Task"), None);
+    /// assert_eq!(KindWord::of("main"), None);
+    /// ```
+    pub fn of(prefix: &str) -> Option<KindWord> {
         KindWord::ALL
             .into_iter()
             .find(|word| word.as_str() == prefix)

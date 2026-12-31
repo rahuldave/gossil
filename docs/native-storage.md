@@ -1607,6 +1607,27 @@ under the root, the method refuses the path. Like Fossil, it gives the refusal
 
 The source [diff command](cli.md#show-the-changes-of-files) exposes this method.
 
+## Resolve the wikilinks of the working files
+
+`LocalOwnerRepository::resolve_links(checkout, request, limits, tracking)` finds each wikilink of
+the Markdown working files of a working copy, and the one target that each link names, for
+`gos v links`. A `LinksRequest` holds the version name, the paths, the value of `--compartment`
+and the flag `markdown`. The method returns a `LinksReport`. It holds one `LinkSource` for each
+working file that the method read, and one for each path of the request that names no working file.
+Each source holds its links as `ResolvedLink` values, or the reason that it cannot be read. Each link
+holds a `LinkTarget` or a `LinkRefusal`.
+
+With no version, the method reads the working files on disk. The code then resolves as the working
+copy tracks it, and each compartment at the check-in C that the working copy shows. With a version,
+the method reads the working files of that version. The code then resolves at the check-in of the code
+of the version. Each compartment resolves at the paired C of the version, also when the version is the
+head.
+
+The method runs in one read snapshot, takes no write lock and writes nothing. A source that cannot be
+read gives its reason, and the method goes on with the next source. The
+[wikilink guide](wikilink.md) gives the parser, and the source
+[links command](cli.md#list-the-wikilinks-of-the-working-files) exposes this method.
+
 ## Update journal
 
 `LocalOwnerRepository::update_checkout` moves a working copy to another version of

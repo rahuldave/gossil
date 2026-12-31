@@ -32,8 +32,21 @@ Read and follow @.agents/instructions/prose.md
   row, the column, the byte offset, the target, the label, the anchor and the
   prefix of each link. A refusal that no SQLite file can change, such as a line
   break or a leading `/`, comes in `Wikilink::parsed`. It reads no SQLite file and
-  does no I/O, and the resolver and `gos v links` come in slice 2. The cases are in
+  does no I/O. `KindWord::of` tells a kind word from a prefix. The cases are in
   `tests/support/wikilink.rs`, and its guide is `docs/wikilink.md`.
+- Links: `gos v links`, in `src/vcs_links.rs` and `src/storage/repository/links.rs`, builds the
+  first half of slice 2 of the wikilinks amendment. `resolve_links` reads, in one snapshot of
+  `open_read_only`, the Markdown working files of the code and of each native compartment that the
+  working copy shows, or of `-r VERSION`. It resolves each link to a path, a folder, a task, an
+  artifact, a change, a check-in or a point. With `-r`, each compartment resolves at the paired C
+  of the version through `AtHead::Paired` of `part_at`, also at the head (WKL-05). With no `-r`, a
+  pending add counts, an rm-marked path does not, and each compartment resolves at the C that the
+  working copy shows. `point_candidates` of `change_at.rs` lists the points of a prefix. The
+  command exits 0, 1, 64, 69 or 78. It exits 69 at a root that holds `.git`, with `--repository`
+  and no working copy, for `--private` and for a source `task:ID`, `artifact:ID` or `change:ID`,
+  which the second half adds.
+  `check_name` of `vcs_compartment.rs` refuses each kind word as the name of a new compartment.
+  `tests/links_cli.rs` holds WKL-T02 to WKL-T27, less the cases of the second half.
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
@@ -95,8 +108,8 @@ Read and follow @.agents/instructions/prose.md
   `--paths-from`, and finds two compartments that claim one pattern or one known path.
   With no `--path`, `new` takes the four `DEFAULT_PATTERNS`, less each
   pattern that another compartment holds. A name may not be blank, have white space at
-  the ends, pass 255 bytes, be `main` or `issues` in any case, or equal another name
-  ignoring case. A pattern whose first part can match `.gossil` in any case is refused. Only a shared compartment, `main` or a published Git entry,
+  the ends, pass 255 bytes, be `main`, `issues` or a kind word of a wikilink in any case,
+  or equal another name ignoring case. A pattern whose first part can match `.gossil` in any case is refused. Only a shared compartment, `main` or a published Git entry,
   has a config row `gossil-compartment:NAME` (D3, as changed on 2026-12-09), because a
   stock clone of the SQLite file keeps every config row. `check_compartment_config` in
   `change_store.rs` refuses each other row, and `refuse_equal_patterns` refuses two
@@ -299,7 +312,7 @@ tells these refusals apart by the SQLite result codes 5 and 15, not by their
 text.
 
 The read commands `info`, `status`, `timeline`, `log`, `cat`, `diff`, `verify`,
-`capture list`, `capture export`, `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
+`capture list`, `capture export`, `links`, `task list` and `task show` open through `LocalOwnerRepository::open_read_only`.
 It holds one deferred read snapshot under `PRAGMA query_only`, so in WAL mode a
 read takes no write lock and writes no row. Only a read that closes the last
 connection moves the WAL into the file, as SQLite does. `just read-lock-oracle` reads such
@@ -1536,7 +1549,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.89.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.90.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 
