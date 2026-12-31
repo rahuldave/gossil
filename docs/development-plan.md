@@ -327,6 +327,10 @@ rustdoc with private items and fails on each warning. So `just typecheck`, and
 `just check` with it, fails on a broken intra-doc link. A broken intra-doc link is
 a link in a doc comment that rustdoc cannot resolve to an item.
 
+`just typecheck` also runs `just doctests`. A doctest is an example in a doc
+comment, and the recipe runs each one with `cargo test --doc`. So `just check`
+runs the doctests, and `just quick` skips them.
+
 `just test` first runs nine focused Python installer controls. Next it runs
 `scripts/check-ci-config.py` and the 64 tests of that checker in
 `scripts/test_ci_config.py`, and the 11 tests of the capacity summary in
