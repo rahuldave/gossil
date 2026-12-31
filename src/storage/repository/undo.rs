@@ -422,11 +422,11 @@ impl LocalOwnerRepository {
                     let mut read = super::compartment_read::ReadWork { principal: &self.principal, limits, work: &mut work, parse: &mut parse };
                     let version = super::compartment_read::read_version(&mut tx, &line, name, &mut read).await?;
                     let mut map = BTreeMap::new();
-                    if scope.covers(None) && let Some(code) = super::compartment_read::part_at(&mut tx, &line, None, Some(&version), &mut read).await? {
+                    if scope.covers(None) && let Some(code) = super::compartment_read::part_at(&mut tx, &line, None, Some(&version), &mut read, super::compartment_read::AtHead::Shown).await? {
                         map.extend(files(&code).into_iter().filter(|(path, _)| !owners.contains_key(path)));
                     }
                     for part in shown.iter().filter(|part| scope.covers(Some(&part.id))) {
-                        if let Some(commit) = super::compartment_read::part_at(&mut tx, &line, Some(part), Some(&version), &mut read).await? {
+                        if let Some(commit) = super::compartment_read::part_at(&mut tx, &line, Some(part), Some(&version), &mut read, super::compartment_read::AtHead::Shown).await? {
                             whole_parts.extend(files(&commit).into_iter().filter(|(path, _)| owners.get(path) == Some(&part.id)));
                             let commit = super::compartment_branch::working_part(commit);
                             map.extend(files(&commit).into_iter().filter(|(path, _)| owners.get(path) == Some(&part.id)));

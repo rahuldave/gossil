@@ -152,8 +152,15 @@ impl LocalOwnerRepository {
                 scope.covers(part.map(|c| c.id.as_str()))
                     && named.as_ref().is_none_or(|parts| parts.names(*part))
             }) {
-                if let Some(commit) =
-                    part_at(&mut tx, &line, part, version.as_ref(), &mut read).await?
+                if let Some(commit) = part_at(
+                    &mut tx,
+                    &line,
+                    part,
+                    version.as_ref(),
+                    &mut read,
+                    super::compartment_read::AtHead::Shown,
+                )
+                .await?
                 {
                     trees.push(commit.files);
                 }

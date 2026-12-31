@@ -786,6 +786,16 @@ const COMPARTMENT_AT: &str = "SELECT CAST(b.uuid AS BLOB) FROM tagxref x JOIN ev
 /// first parents, at the date of a version. The walk stops at the first one.
 const CODE_AT: &str = "WITH RECURSIVE chain(rid,hit) AS (SELECT ?1,(SELECT e.mtime<=?2 OR (?3>0 AND b.rcvid=?3) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.objid=?1) UNION ALL SELECT p.pid,(SELECT e.mtime<=?2 OR (?3>0 AND b.rcvid=?3) FROM event e JOIN blob b ON b.rid=e.objid WHERE e.objid=p.pid) FROM plink p JOIN chain c ON p.cid=c.rid WHERE p.isprim=1 AND c.hit IS NOT 1) SELECT CAST(b.uuid AS BLOB) FROM chain JOIN blob b ON b.rid=chain.rid WHERE chain.hit=1 LIMIT 1";
 
+/// How [`part_at`] reads a compartment at a version that is the head of the working copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AtHead {
+    /// At the C that the working copy shows, as `cat -r current` reads it.
+    Shown,
+    /// At the paired C of the head, as at each other version, so that the answer is the
+    /// same in every working copy (WKL-05 of the wikilinks amendment).
+    Paired,
+}
+
 /// Give the commit of one part for a read command: the code, or one compartment.
 ///
 /// With no version, or with the version that the working copy is at, the code is at the
@@ -797,12 +807,17 @@ const CODE_AT: &str = "WITH RECURSIVE chain(rid,hit) AS (SELECT ?1,(SELECT e.mti
 ///
 /// The commit of a compartment holds its captured paths, which `cat` reads. A diff with
 /// the working files leaves them out.
+///
+/// With [`AtHead::Paired`], a version that is the head of the working copy reads each
+/// compartment at the paired C of the head, as each other version does, and not at the C that
+/// the working copy shows (WKL-05 of the wikilinks amendment).
 /// # Arguments
 /// * `tx` - The read transaction.
 /// * `line` - The versions of the code.
 /// * `part` - The compartment, or `None` for the code.
 /// * `version` - The version that the command names, if any.
 /// * `read` - The ceilings and ledgers.
+/// * `head` - How a version that is the head reads a compartment.
 /// # Returns
 /// The commit, or `None` when the part had no check-in then.
 /// # Errors
@@ -813,6 +828,7 @@ pub(super) async fn part_at(
     part: Option<&ShownCompartment>,
     version: Option<&ReadVersion>,
     read: &mut ReadWork<'_>,
+    head: AtHead,
 ) -> Result<Option<RecordedCommit>, StorageError> {
     let owner = part.map(|compartment| compartment.id.as_str());
     let Some(version) = version else {
@@ -838,6 +854,7 @@ pub(super) async fn part_at(
     // The version that the working copy is at, such as `current`, reads each compartment
     // at the C that the working copy shows, as no version does.
     if let Some(compartment) = part
+        && head == AtHead::Shown
         && version.owner.is_none()
         && line
             .versions

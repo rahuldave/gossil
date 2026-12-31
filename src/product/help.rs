@@ -132,6 +132,12 @@ const VCS_COMMANDS: &[VcsCommand] = &[
         own_help: false,
     },
     VcsCommand {
+        names: &["links"],
+        usage: "Usage: gossil vcs links [--path PATH ...] [-r|--revision VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]",
+        summary: "List the wikilinks of the Markdown working files, each with its target or the reason that it names none; with -r VERSION the code is read at one check-in and each compartment at its paired C; exits 1 when a link is refused",
+        own_help: false,
+    },
+    VcsCommand {
         names: &["branch"],
         usage: "Usage: gossil vcs branch list|ls [--repository REPO] [--checkout ID] [-a|--all] [-c|--closed] [-p] [-r] [-t] [GLOB]\n       gossil vcs branch current [--repository REPO] [--checkout ID]\n       gossil vcs branch info [--repository REPO] [--checkout ID] NAME ...\n       gossil vcs branch new [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [--private|--scope shared] [-n|--dry-run] NAME BASIS\n       gossil vcs branch close|reopen [--repository REPO] [--checkout ID] [--user USER] [--date-override DATE] [--allow-future] [-n|--dry-run] [-v|--verbose] NAME ...",
         summary: "List the branches, make a private or shared branch, close or reopen one, and show the branch of the checkout, as fossil branch does",

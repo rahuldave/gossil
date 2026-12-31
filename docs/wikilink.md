@@ -2,8 +2,9 @@
 
 The `gossil::wikilink` module finds the wikilinks of a Markdown text and splits each one into its parts.
 A wikilink is text such as `[[agent:.agents/plan.md#Next steps|the plan]]`, and an embed is the same
-text after `!`. The module reads no SQLite file and does no I/O, and no command calls it yet. A later
-resolver will read the SQLite file and find the task, the check-in or the working file that a link names.
+text after `!`. The module reads no SQLite file and does no I/O. The command `gos v links` calls it. The
+command then reads the SQLite file to find the task, the check-in or the working file that each link
+names, as the [command reference](cli.md#list-the-wikilinks-of-the-working-files) says.
 
 `gossil::wikilink` builds slice 1 of `wikilinks-amendment.md` of the specification. It holds the
 rules WKL-01 and WKL-07, and the parse parts of WKL-02 and WKL-03.
@@ -74,11 +75,28 @@ holds the link. Each other path starts at the root of the working copy.
 
 `LeadingSlash` gives a suggestion only when the target without its `/` names the same path of the same
 part. So `[[/a:b.md]]` gets no suggestion, because `[[a:b.md]]` names the compartment `a`. The text of
-each refusal is the text that a command will print.
+each refusal is the text that `gos v links` prints after `refused:`.
 
 By WKL-02, a resolver checks a prefix that is no kind word and not `main` against the names of the
 native compartments, before it reads `parsed`. So `[[https://example.org]]` is refused for its prefix `https`, and not read as a path.
 
+## Tell a kind word from a prefix
+
+`KindWord::of(text)` gives the kind word of a prefix, or `None` for each other text. It reads the
+lower case only, as the parser does:
+
+```rust
+use gossil::wikilink::KindWord;
+
+assert_eq!(KindWord::of("task"), Some(KindWord::Task));
+assert_eq!(KindWord::of("Task"), None);
+assert_eq!(KindWord::of("main"), None);
+```
+
+`gos v compartment new` refuses a kind word as the name of a compartment, in any letter case, so a
+prefix is never both. In a SQLite file of an older build that holds such a name, the resolver reads the prefix as the kind word.
+
 ## Tests
 
-The cases are in `tests/support/wikilink.rs`, keyed by the rules of the specification, such as WKL-T01.
+The cases of the parser are in `tests/support/wikilink.rs`, and the cases of `gos v links` are in
+`tests/links_cli.rs`. Both are keyed by the rules of the specification, such as WKL-T01.

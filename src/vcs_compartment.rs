@@ -139,7 +139,9 @@ const NAME_BYTES: usize = 255;
 /// A name is not blank, has no white space at either end, holds no control character,
 /// does not start with `-`, and has at most 255 bytes. It is not `main` or `issues`, the
 /// fixed names of the implicit compartments, in any letter case, since a reader of a list
-/// could not tell `Main` from `main`.
+/// could not tell `Main` from `main`. It is no kind word of a wikilink, such as `task` or
+/// `checkin`, in any letter case, since a link `[[task:x]]` would then name two things (WKL-02
+/// of the wikilinks amendment).
 /// # Arguments
 /// * `name` - The name.
 /// # Returns
@@ -162,6 +164,12 @@ fn check_name(name: &str) -> Result<(), IssueFailure> {
         .any(|fixed| fixed.eq_ignore_ascii_case(name))
     {
         "is the fixed name of an implicit compartment, main or issues, in some letter case"
+    } else if crate::wikilink::KindWord::ALL
+        .iter()
+        .any(|word| word.as_str().eq_ignore_ascii_case(name))
+    {
+        // A link `[[task:x]]` would mean two things (WKL-02 of the wikilinks amendment).
+        "is a kind word of a wikilink, task, artifact, change, checkin, point or git, in some letter case"
     } else {
         return Ok(());
     };
@@ -1213,6 +1221,13 @@ mod tests {
         );
         assert!(check_name("my agent").is_ok());
         assert!(check_name("mainline").is_ok());
+        // Each kind word of a wikilink, in any letter case, is refused (WKL-02).
+        for bad in ["task", "Point", "ARTIFACT", "change", "checkIn", "git"] {
+            let error = check_name(bad).unwrap_err();
+            assert_eq!(error.status, 64, "{bad:?}");
+            assert!(error.message.contains("kind word"), "{}", error.message);
+        }
+        assert!(check_name("tasks").is_ok());
     }
 
     /// `edit` parses its options, and refuses each other form with status 64.
