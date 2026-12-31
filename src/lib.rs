@@ -1,6 +1,6 @@
 //! Supply inherited-test tools, bounded byte primitives, Fossil glob matching, lexical
 //! filename simplification, check-in graph paths, a read-only Git reader, local storage,
-//! decoded task values and the Gest domain model.
+//! decoded task values, the Gest domain model and the parser of wikilinks.
 pub mod diff;
 mod invocation;
 pub use invocation::{InvocationId, InvocationPlan, PlanPin, PlanRow, Position};
@@ -888,3 +888,5 @@ pub mod history;
 
 /// Read Git commits, refs and settings beside Git, read-only, through pinned gix crates.
 pub mod git_reader;
+
+pub mod wikilink;

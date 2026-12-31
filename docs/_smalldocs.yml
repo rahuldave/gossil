@@ -54,6 +54,7 @@ website:
           - file-path.md
           - history.md
           - git-reader.md
+          - wikilink.md
           - artifact-parser.md
           - diff.md
           - task-ticket.md

@@ -1,6 +1,6 @@
 [package]
 name = "gossil"
-version = "0.88.0"
+version = "0.89.0"
 edition = "2024"
 
 [dependencies]
@@ -26,6 +26,8 @@ gix-ref = { version = "=0.69.1", default-features = false, features = ["sha1", "
 gix-odb = { version = "=0.87.0", default-features = false, features = ["sha1", "sha256"] }
 gix-object = { version = "=0.66.1", default-features = false, features = ["sha1", "sha256"] }
 gix-hash = { version = "=0.28.1", default-features = false, features = ["sha1", "sha256"] }
+# The parser of wikilinks (src/wikilink.rs), pinned as the lock of Gest pins it.
+pulldown-cmark = { version = "=0.13.6", default-features = false }
 
 [[bin]]
 name = "gossil-conformance"
