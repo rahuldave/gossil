@@ -1597,7 +1597,8 @@ $ cd ~/demo/hello
 
 The land moves no working copy, and the branch `names` stays as it was. The land refuses a branch that
 does not start at the tip of `trunk`, because this build has no merge. Its refusal names
-`gos v update trunk`.
+`gos v update trunk`. The land also refuses a new top-level folder or working file, which `gos v add`
+of `.` on `trunk` would hold back. Its refusal gives the steps to share the name.
 
 This build lands the code only. The notes of the compartment `agent` stay where
 they are, and the new check-in takes the notes of the tip of `trunk`. When the notes of a compartment

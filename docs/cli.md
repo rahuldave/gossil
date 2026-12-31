@@ -1356,7 +1356,8 @@ The walk holds back nothing in these cases:
   `gos v add --path README`, does not end the first import. A removal does, so when `gos v rm` marks
   every tracked working file, the walk holds back each new top-level name.
 - **A private branch.** On a private branch, `add .` adds every new working file, as `fossil add .`
-  does.
+  does. A [land](#land-a-private-branch-on-trunk) of the branch then refuses each new top-level name
+  that the tip of `trunk` does not hold, by the rule of this walk on `trunk`.
 - **A named path.** `add --path scratch` adds every new working file below `scratch`, and
   `add --path notes.txt` adds that working file. The guard of the compartments still applies. The walk
   of `.` never holds back a path that a named path or a named folder of the same command takes.
@@ -2413,6 +2414,7 @@ Each refusal comes before any write, and leaves the SQLite file as it was:
 | BRANCH does not start at the tip of `trunk`: the first parent of its first check-in is another check-in | 1 |
 | The notes of a compartment differ between the tip of BRANCH and the tip of `trunk` | 69 |
 | L would add a path to `trunk` that a pattern of a compartment claims | 1 |
+| L would add a top-level folder or working file that the tip of `trunk` does not hold | 1 |
 | The tree of the tip of BRANCH is the tree of the tip of `trunk` | 1 |
 
 The start rule follows open question c of the compartment addressing amendment. When
@@ -2420,6 +2422,36 @@ The start rule follows open question c of the compartment addressing amendment. 
 has no merge. So the refusal names `gos v update trunk` and a new branch there. The tip
 of `trunk` is the newest open leaf of `trunk`, as `update trunk` takes it, or the
 shared root before the first check-in of `trunk`.
+
+The rule of new top-level names follows `add .` on `trunk`, which holds back each new
+top-level folder and working file. `add .` on a private branch takes such a name. Without
+the rule, a land could make public a name that `add .` on `trunk` holds back. So the
+land refuses each top-level name of the tree of BRANCH that the tip of `trunk` does not
+hold, and lists each one.
+
+Names compare byte for byte, so `SRC` is a new name beside `src`. A folder is new where
+the tip of `trunk` holds a working file of the same name. A working file is new where the
+tip holds a folder of the same name. When the tip of `trunk` holds no working file, the
+land takes every name, as the first import of `add .` does.
+
+To share such a name, land the branch without it, then add it on `trunk`. In the example
+below, the new names are the folder `scratch` and the working file `notes.txt`. `gos v rm`
+takes the path of each working file, not of a folder, and keeps the working files:
+
+```sh
+gos v rm --path scratch/x --path notes.txt
+gos v commit -m "Leave scratch and notes.txt out of the land"
+gos v land feat -m "Land feat"
+gos v update trunk
+gos v add --path scratch --path notes.txt
+gos v commit -m "Share scratch and notes.txt"
+```
+
+When the new names are the only change of the branch, the land then records nothing and
+refuses with `No changes`. Skip the land, and go on with `gos v update trunk`.
+
+To keep a name private, stop after the land. The name then stays in the private
+check-ins of the branch, and its working files stay in the working copy.
 
 ## Fork a new working copy at a version
 
