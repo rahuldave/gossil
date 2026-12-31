@@ -542,19 +542,21 @@ pub(crate) fn dry_run_report(
 /// dry run would record.
 /// # Arguments
 /// * `compartments` - The check-ins, in the order of the registry ID.
-/// * `dry_run` - Whether the commit was a dry run, which recorded nothing.
+/// * `dry_run` - Whether the command was a dry run, which recorded nothing.
+/// * `command` - The command that records them, `commit` or `land`.
 /// # Returns
 /// The lines, which name the compartment and the hash of each C.
 pub(crate) fn compartment_lines(
     compartments: &[crate::storage::CompartmentCheckIn],
     dry_run: bool,
+    command: &str,
 ) -> Vec<String> {
     compartments
         .iter()
         .map(|checkin| {
             if dry_run {
                 format!(
-                    "Dry run, nothing recorded: the commit would record the private check-in {} of the compartment {}",
+                    "Dry run, nothing recorded: the {command} would record the private check-in {} of the compartment {}",
                     checkin.native_name, checkin.name
                 )
             } else {
@@ -783,7 +785,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     point,
                     ..
                 } => {
-                    let mut lines = compartment_lines(&compartments, options.dry_run);
+                    let mut lines = compartment_lines(&compartments, options.dry_run, "commit");
                     lines.extend(taken_lines(&taken, options.dry_run));
                     lines.extend(point_lines(point.as_ref(), options.dry_run));
                     (
@@ -806,7 +808,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                     unfixed_notes,
                     ..
                 } => {
-                    let mut lines = compartment_lines(&compartments, options.dry_run);
+                    let mut lines = compartment_lines(&compartments, options.dry_run, "commit");
                     lines.extend(taken_lines(&taken, options.dry_run));
                     lines.extend(point_lines(point.as_ref(), options.dry_run));
                     // Each tag of `--tag` gets the note of `tag add`, in the order given,

@@ -3,8 +3,9 @@
 //!
 //! A land writes the tree of the tip of a private branch into one public check-in L on
 //! `trunk`, whose one parent is the tip of `trunk`. The check-ins of the branch stay
-//! private, and no working copy moves. This build lands the code only. When the notes of a
-//! compartment differ between the two tips, the land exits 69. Every refusal writes nothing.
+//! private, and no working copy moves. When the notes of a compartment differ between the two
+//! tips, the land writes one private check-in C that names L. A land that would drop a change
+//! of the notes of `trunk` exits 1. Every refusal writes nothing.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -478,32 +479,724 @@ fn a_branch_that_does_not_start_at_the_tip_of_trunk_is_refused() {
     f.verify();
 }
 
+/// The registry ID of the compartment `agent`.
+fn agent(f: &Fixture) -> String {
+    f.rows("SELECT compartment_id FROM g_compartment WHERE name='agent'")[0].clone()
+}
+
+/// The hash of the line `Recorded private check-in of the compartment agent: HASH`.
+fn c_of(out: &str) -> String {
+    out.lines()
+        .find_map(|line| line.strip_prefix("Recorded private check-in of the compartment agent: "))
+        .unwrap_or_else(|| panic!("{out}"))
+        .to_owned()
+}
+
+/// The generation of `w`.
+fn generation(f: &Fixture) -> i64 {
+    f.rows("SELECT CAST(generation AS TEXT) FROM g_checkout WHERE checkout_id='w'")[0]
+        .parse()
+        .unwrap()
+}
+
 #[test]
-fn notes_that_would_need_a_check_in_c_are_refused_with_69() {
+fn a_land_brings_the_notes_of_the_branch_in_one_private_check_in_c() {
     let (f, a1) = Fixture::new();
-    // The branch changes the plan: its tip has a paired C of its own.
+    // N1, the C that A1 wrote.
+    let n1 = f.rows(&format!(
+        "SELECT b.uuid FROM g_code_card g JOIN blob b ON b.rid=g.rid WHERE g.code='{a1}'"
+    ))[0]
+        .clone();
     write(&f.w, "src/a.rs", "feat\n");
     write(&f.w, PLAN, "feat plan\n");
+    write(&f.w, ".agents/more.md", "more\n");
+    ok(f.w(&["v", "add", "--path", ".agents/more.md"]));
+    let out = ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    let b1 = code(&out);
+    let b1_c = c_of(&out);
+    // The dry run names the C that the land would write, and writes nothing.
+    let before = f.state();
+    let dry = ok(f.land(&["feat", "-m", "Land feat", "-n"]));
+    assert!(
+        dry.contains("Dry run, nothing recorded: the land would record the private check-in ")
+            && dry.contains(" of the compartment agent"),
+        "{dry}"
+    );
+    assert_eq!(f.state(), before);
+    let generation_before = generation(&f);
+    let out = ok(f.land(&["feat", "-m", "Land feat"]));
+    let l = code(&out);
+    let c = c_of(&out);
+    // L and the C count in the generation of the working copy.
+    assert_eq!(generation(&f), generation_before + 2);
+    // The C is private, with its row of the ledger, names L by its code card, follows N1
+    // on the compartment branch of trunk, and holds the tree of the C of B1.
+    assert!(f.private(&c) && !f.private(&l));
+    assert_eq!(
+        f.rows(&format!(
+            "SELECT CAST(count(*) AS TEXT) FROM g_private_ledger g JOIN blob b ON b.rid=g.rid WHERE b.uuid='{c}'"
+        )),
+        ["1"]
+    );
+    assert_eq!(
+        f.branch(&c),
+        format!("gossil-compartment/{}/trunk", agent(&f))
+    );
+    assert_eq!(f.parents(&c), [n1]);
+    assert_eq!(
+        f.rows(&format!(
+            "SELECT g.code FROM g_code_card g JOIN blob b ON b.rid=g.rid WHERE b.uuid='{c}'"
+        )),
+        std::slice::from_ref(&l)
+    );
+    for hash in [&l, &b1] {
+        assert_eq!(
+            ok(f.w(&["v", "cat", "-r", hash, "--path", PLAN])),
+            "feat plan\n"
+        );
+        assert_eq!(
+            ok(f.w(&["v", "cat", "-r", hash, "--path", ".agents/more.md"])),
+            "more\n"
+        );
+    }
+    assert_ne!(c, b1_c);
+    // A1 keeps its notes, and a working copy that moves to L takes the C in.
+    assert_eq!(ok(f.w(&["v", "cat", "-r", &a1, "--path", PLAN])), "n1\n");
+    f.verify();
+    ok(f.w(&["v", "update", "trunk"]));
+    assert_eq!(
+        std::fs::read_to_string(f.w.join(PLAN)).unwrap(),
+        "feat plan\n"
+    );
+    let status = ok(f.w(&["v", "status"]));
+    assert!(
+        status.contains(&format!("Compartment agent at check-in {c}")),
+        "{status}"
+    );
+    // A commit of notes on trunk follows the C.
+    write(&f.w, PLAN, "after the land\n");
+    let n3 = c_of(&ok(f.w(&["v", "commit", "-m", "N3"])));
+    assert_eq!(f.parents(&n3), [c]);
+    f.verify();
+}
+
+#[test]
+fn notes_of_a_branch_land_after_a_trunk_with_no_notes() {
+    // The tip of trunk has no paired C, so the C follows the root and starts the
+    // compartment branch of trunk.
+    let (f, a1) = Fixture::with(false);
+    write(&f.w, "src/a.rs", "feat\n");
+    write(&f.w, PLAN, "first plan\n");
+    ok(f.w(&["v", "add", "--path", PLAN]));
     ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
-    // CBR-T31: a branch that starts at A1, and a commit of the plan alone at A1, which
-    // first pins the first check-in of the branch.
-    ok(f.w(&["v", "branch", "new", "late", &a1]));
+    let out = ok(f.land(&["feat", "-m", "Land feat"]));
+    let (l, c) = (code(&out), c_of(&out));
+    let root = f.parents(&a1);
+    assert_eq!(f.parents(&c), root);
+    assert_eq!(
+        f.branch(&c),
+        format!("gossil-compartment/{}/trunk", agent(&f))
+    );
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &l, "--path", PLAN])),
+        "first plan\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_land_keeps_the_captured_paths_of_the_branch() {
+    let (f, _) = Fixture::new();
+    write(&f.w, "src/a.rs", "feat\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    let source = f.home.join("source");
+    write(&source, "page.html", "captured\n");
+    ok(f.w(&[
+        "v",
+        "capture",
+        "--from",
+        source.to_str().unwrap(),
+        "--as",
+        "web",
+    ]));
+    let out = ok(f.land(&["feat", "-m", "Land feat"]));
+    let l = code(&out);
+    c_of(&out);
+    assert_eq!(
+        ok(f.w(&[
+            "v",
+            "cat",
+            "-r",
+            &l,
+            "--path",
+            ".gossil/capture/web/page.html"
+        ])),
+        "captured\n"
+    );
+    assert_eq!(ok(f.w(&["v", "cat", "-r", &l, "--path", PLAN])), "n1\n");
+    f.verify();
+}
+
+#[test]
+fn a_land_that_would_drop_notes_of_trunk_is_refused_and_its_commands_copy_them() {
+    // CBR-T31: the branch starts at A1, the open leaf of trunk, and the plan is then
+    // committed alone at A1 as N1b, which first pins the first check-in of the branch.
+    let (f, a1) = Fixture::new();
+    write(&f.w, ".agents/old.md", "old\n");
+    ok(f.w(&["v", "add", "--path", ".agents/old.md"]));
+    ok(f.w(&["v", "commit", "-m", "old note"]));
+    ok(f.w(&["v", "branch", "new", "late", "trunk"]));
     ok(f.w(&["v", "update", "late"]));
     write(&f.w, "src/a.rs", "late\n");
     ok(f.w(&["v", "commit", "-m", "L1"]));
+    // A branch whose own notes changed, from the same start.
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, "src/a.rs", "feat\n");
+    write(&f.w, ".agents/mine.md", "mine\n");
+    ok(f.w(&["v", "add", "--path", ".agents/mine.md"]));
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "F1"]));
     ok(f.w(&["v", "update", "trunk"]));
     write(&f.w, PLAN, "n1b\n");
-    ok(f.w(&["v", "commit", "-m", "N1b"]));
+    write(&f.w, ".agents/new.md", "new on trunk\n");
+    ok(f.w(&["v", "add", "--path", ".agents/new.md"]));
+    ok(f.w(&["v", "rm", "--path", ".agents/old.md"]));
+    let n1b = c_of(&ok(f.w(&["v", "commit", "-m", "N1b"])));
+    let pins = f.rows(
+        "SELECT b.uuid FROM g_code_card g JOIN blob b ON b.rid=g.rid JOIN event e ON e.objid=g.rid WHERE e.comment LIKE 'Keep the notes of agent at the start of late%'",
+    );
+    assert_eq!(pins.len(), 1);
     let before = f.state();
-    for branch in ["feat", "late"] {
-        let err = failed(f.land(&[branch, "-m", "x"]), 69);
-        assert!(
-            err.contains("the notes of the compartment agent at the tip of the branch")
-                && err.contains("this build does not yet land the notes of a compartment"),
-            "{branch}: {err}"
-        );
-        assert_eq!(f.state(), before, "{branch}");
+    for branch in ["late", "feat"] {
+        for dry in [true, false] {
+            let mut args = vec![branch, "-m", "x"];
+            if dry {
+                args.push("-n");
+            }
+            let err = failed(f.land(&args), 1);
+            assert!(
+                err.contains(&format!("land refuses \"{branch}\": the notes of trunk changed after the branch took its notes"))
+                    && err.contains("for .agents/new.md, which the working copy lacks, run test ! -e '.agents/new.md' && mkdir -p '.agents' && gos v cat -r trunk --compartment 'agent' --path '.agents/new.md' > '.agents/new.md' and gos v add --path '.agents/new.md'")
+                    && err.contains("for .agents/old.md, which trunk removed, run gos v rm --path '.agents/old.md'")
+                    && err.contains("for .agents/plan.md run gos v revert -r trunk --compartment 'agent' --path '.agents/plan.md'")
+                    && err.contains(&format!("(gos v update '{branch}')"))
+                    && err.contains("The land then needs the version of trunk of each path named")
+                    && !err.contains("replaces the change of the branch")
+                    && !err.contains("mine.md"),
+                "{branch}: {err}"
+            );
+            assert_eq!(f.state(), before, "{branch} {dry}");
+        }
     }
+    // The commands of the refusal copy the notes of trunk to feat, and the land then
+    // writes a C that follows N1b with the notes of both.
+    ok(f.w(&["v", "update", "feat"]));
+    ok(f.w(&[
+        "v",
+        "revert",
+        "-r",
+        "trunk",
+        "--compartment",
+        "agent",
+        "--path",
+        PLAN,
+    ]));
+    let new = ok(f.w(&[
+        "v",
+        "cat",
+        "-r",
+        "trunk",
+        "--compartment",
+        "agent",
+        "--path",
+        ".agents/new.md",
+    ]));
+    write(&f.w, ".agents/new.md", &new);
+    ok(f.w(&["v", "add", "--path", ".agents/new.md"]));
+    ok(f.w(&["v", "rm", "--path", ".agents/old.md"]));
+    ok(f.w(&["v", "commit", "-m", "copy the notes of trunk"]));
+    let out = ok(f.land(&["feat", "-m", "Land feat"]));
+    let (l, c) = (code(&out), c_of(&out));
+    assert_eq!(f.parents(&l), [a1]);
+    assert_eq!(f.parents(&c), [n1b]);
+    for (path, text) in [
+        (PLAN, "n1b\n"),
+        (".agents/new.md", "new on trunk\n"),
+        (".agents/mine.md", "mine\n"),
+    ] {
+        assert_eq!(ok(f.w(&["v", "cat", "-r", &l, "--path", path])), text);
+    }
+    let err = failed(f.w(&["v", "cat", "-r", &l, "--path", ".agents/old.md"]), 1);
+    assert!(!err.is_empty());
+    f.verify();
+}
+
+#[test]
+fn notes_that_trunk_added_after_a_branch_with_no_notes_are_refused() {
+    // CBR-T23 with a land: the branch starts before any C, and the plan is then committed
+    // alone at A1, which first writes an empty pin C of the branch. The two C share only
+    // the root.
+    let (f, _) = Fixture::with(false);
+    write(&f.w, "src/a.rs", "feat\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, PLAN, "trunk plan\n");
+    ok(f.w(&["v", "add", "--path", PLAN]));
+    ok(f.w(&["v", "commit", "-m", "N1"]));
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("for .agents/plan.md, which the working copy lacks, run test ! -e '.agents/plan.md' && mkdir -p '.agents' && gos v cat -r trunk --compartment 'agent' --path '.agents/plan.md' > '.agents/plan.md' and gos v add --path '.agents/plan.md'"),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    f.verify();
+}
+
+#[test]
+fn a_copy_of_the_notes_of_trunk_that_leaves_the_same_tree_writes_no_c() {
+    let (f, _) = Fixture::new();
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    write(&f.w, "src/a.rs", "feat\n");
+    ok(f.w(&["v", "commit", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, PLAN, "n1b\n");
+    let n1b = c_of(&ok(f.w(&["v", "commit", "-m", "N1b"])));
+    ok(f.w(&["v", "update", "feat"]));
+    ok(f.w(&[
+        "v",
+        "revert",
+        "-r",
+        "trunk",
+        "--compartment",
+        "agent",
+        "--path",
+        PLAN,
+    ]));
+    ok(f.w(&["v", "commit", "-m", "copy"]));
+    // The notes of the branch are those of trunk, so L takes N1b through its first parent.
+    let out = ok(f.land(&["feat", "-m", "Land feat"]));
+    assert!(!out.contains("compartment agent"), "{out}");
+    let l = code(&out);
+    assert_eq!(ok(f.w(&["v", "cat", "-r", &l, "--path", PLAN])), "n1b\n");
+    ok(f.w(&["v", "update", "trunk"]));
+    let status = ok(f.w(&["v", "status"]));
+    assert!(
+        status.contains(&format!("Compartment agent at check-in {n1b}")),
+        "{status}"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_capture_of_trunk_that_the_branch_lacks_is_refused_and_its_commands_copy_it() {
+    let (f, _) = Fixture::new();
+    write(&f.w, "src/a.rs", "feat\n");
+    write(&f.w, PLAN, "feat plan\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    let source = f.home.join("source");
+    write(&source, "log.txt", "trunk log\n");
+    let captured = ok(f.w(&[
+        "v",
+        "capture",
+        "--from",
+        source.to_str().unwrap(),
+        "--as",
+        "log",
+    ]));
+    let c = captured
+        .lines()
+        .find_map(|line| line.strip_prefix("Captured log in the compartment agent: "))
+        .unwrap_or_else(|| panic!("{captured}"))
+        .to_owned();
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("for the capture log, which holds .gossil/capture/log/log.txt, with DIR a new folder outside the working copy, run mkdir DIR && gos v cat -r trunk --compartment 'agent' --path '.gossil/capture/log/log.txt' > DIR/'log.txt' && gos v capture --from DIR --as 'log' --compartment 'agent'"),
+        "{err}"
+    );
+    assert!(!c.is_empty());
+    assert_eq!(f.state(), before);
+    ok(f.w(&["v", "update", "feat"]));
+    for command in copy_commands(&err) {
+        sh(&f, &in_dir(&f, &command, "out"));
+    }
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(
+        ok(f.w(&[
+            "v",
+            "cat",
+            "-r",
+            &l,
+            "--path",
+            ".gossil/capture/log/log.txt"
+        ])),
+        "trunk log\n"
+    );
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &l, "--path", PLAN])),
+        "feat plan\n"
+    );
+    f.verify();
+}
+
+/// Put a new folder NAME under the home of the fixture in the place of `DIR` in a
+/// command of a refusal.
+fn in_dir(f: &Fixture, command: &str, name: &str) -> String {
+    command.replace("DIR", f.home.join(name).to_str().unwrap())
+}
+
+/// Capture the files of `files` as the capture `web` of the compartment `agent`, from a
+/// new folder NAME under the home of the fixture.
+fn capture_web(f: &Fixture, name: &str, files: &[(&str, &str)]) {
+    let source = f.home.join(name);
+    for (path, text) in files {
+        write(&source, path, text);
+    }
+    ok(f.w(&[
+        "v",
+        "capture",
+        "--from",
+        source.to_str().unwrap(),
+        "--as",
+        "web",
+    ]));
+}
+
+/// Read a file of the capture `web` at VERSION.
+fn web(f: &Fixture, version: &str, file: &str) -> String {
+    ok(f.w(&[
+        "v",
+        "cat",
+        "-r",
+        version,
+        "--compartment",
+        "agent",
+        "--path",
+        &format!(".gossil/capture/web/{file}"),
+    ]))
+}
+
+#[test]
+fn a_copy_of_a_capture_of_trunk_keeps_the_change_of_the_branch_to_another_file_of_it() {
+    let (f, _) = Fixture::new();
+    capture_web(&f, "s0", &[("a.html", "a1\n"), ("b.html", "b1\n")]);
+    write(&f.w, "src/a.rs", "feat\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    capture_web(&f, "s1", &[("b.html", "b2-branch\n")]);
+    ok(f.w(&["v", "update", "trunk"]));
+    capture_web(&f, "s2", &[("a.html", "a2-trunk\n")]);
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(err.contains("a.html") && !err.contains("b.html"), "{err}");
+    ok(f.w(&["v", "update", "feat"]));
+    for command in copy_commands(&err) {
+        sh(&f, &in_dir(&f, &command, "out"));
+    }
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(web(&f, &l, "a.html"), "a2-trunk\n");
+    assert_eq!(web(&f, &l, "b.html"), "b2-branch\n");
+    f.verify();
+}
+
+#[test]
+fn a_copy_of_a_capture_of_the_branch_keeps_the_change_of_trunk_to_another_file_of_it() {
+    let (f, _) = Fixture::new();
+    capture_web(&f, "s0", &[("a.html", "a1\n"), ("sub/b.sh", "b1\n")]);
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    let source = f.home.join("s1");
+    write(&source, "sub/b.sh", "b2-branch\n");
+    std::fs::set_permissions(
+        source.join("sub/b.sh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    ok(f.w(&[
+        "v",
+        "capture",
+        "--from",
+        source.to_str().unwrap(),
+        "--as",
+        "web",
+    ]));
+    ok(f.w(&["v", "update", "trunk"]));
+    capture_web(&f, "s2", &[("a.html", "a2-trunk\n")]);
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("No changes") && err.contains("sub/b.sh") && !err.contains("a.html"),
+        "{err}"
+    );
+    for command in copy_commands(&err) {
+        sh(&f, &in_dir(&f, &command, "out"));
+    }
+    assert_eq!(web(&f, "trunk", "a.html"), "a2-trunk\n");
+    assert_eq!(web(&f, "trunk", "sub/b.sh"), "b2-branch\n");
+    f.verify();
+}
+
+#[test]
+fn the_copy_of_a_capture_runs_when_the_capture_holds_a_purged_file() {
+    let (f, _) = Fixture::new();
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    capture_web(&f, "s1", &[("b.html", "b\n"), ("x.html", "secret\n")]);
+    ok(f.w(&[
+        "v",
+        "purge",
+        "files",
+        ".gossil/capture/web/x.html",
+        "--compartment",
+        "agent",
+        "--yes",
+    ]));
+    ok(f.w(&["v", "update", "trunk"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("No changes") && err.contains("b.html") && !err.contains("x.html"),
+        "{err}"
+    );
+    for command in copy_commands(&err) {
+        sh(&f, &in_dir(&f, &command, "out"));
+    }
+    assert_eq!(web(&f, "trunk", "b.html"), "b\n");
+    f.verify();
+}
+
+/// Run a line of a refusal in a POSIX shell in `w`, with `gos` on the path.
+fn sh(f: &Fixture, line: &str) -> String {
+    let dir = Path::new(GOS).parent().unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    ok(Command::new("sh")
+        .arg("-c")
+        .arg(line)
+        .env("PATH", path)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", &f.home)
+        .env("XDG_DATA_HOME", &f.home)
+        .env("GOSSIL_USER", "tester")
+        .current_dir(&f.w)
+        .output()
+        .unwrap())
+}
+
+/// Give the command of each clause of the copy in a refusal, joined by `&&`.
+fn copy_commands(err: &str) -> Vec<String> {
+    let start =
+        err.find("In the compartment agent: ").unwrap() + "In the compartment agent: ".len();
+    let rest = &err[start..];
+    let end = rest.find(". ").unwrap_or(rest.len());
+    rest[..end]
+        .split("; ")
+        .map(|clause| {
+            let run = clause.split_once(" run ").unwrap().1;
+            let run = run.split(", which replaces").next().unwrap();
+            run.replace(" and gos v add", " && gos v add")
+        })
+        .collect()
+}
+
+#[test]
+fn a_branch_whose_only_change_is_its_notes_names_the_commands_that_bring_them() {
+    let (f, _) = Fixture::new();
+    write(&f.w, ".agents/extra.md", "extra\n");
+    ok(f.w(&["v", "add", "--path", ".agents/extra.md"]));
+    ok(f.w(&["v", "commit", "-m", "extra"]));
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    write(&f.w, PLAN, "feat plan\n");
+    write(&f.w, ".agents/new.md", "new\n");
+    write(&f.w, ".agents/sub/run.sh", "run\n");
+    std::fs::set_permissions(
+        f.w.join(".agents/sub/run.sh"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    ok(f.w(&[
+        "v",
+        "add",
+        "--path",
+        ".agents/new.md",
+        "--path",
+        ".agents/sub/run.sh",
+    ]));
+    ok(f.w(&["v", "rm", "--path", ".agents/extra.md"]));
+    ok(f.w(&["v", "commit", "-m", "B1"]));
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("No changes: the tip of \"feat\" holds the tree of the tip of trunk, so the land records nothing. Its notes of the compartment agent differ from those of trunk. To bring them, run gos v update trunk, then copy them at the root of the working copy.")
+            && err.contains("for .agents/extra.md, which the branch removed, run gos v rm --path '.agents/extra.md'")
+            && err.contains("for .agents/plan.md run gos v revert -r 'feat' --compartment 'agent' --path '.agents/plan.md'")
+            && err.contains("&& chmod +x '.agents/sub/run.sh' and gos v add --path '.agents/sub/run.sh'")
+            && err.contains("Then run gos v commit -m COMMENT."),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    // The commands of the refusal bring every note of feat to trunk.
+    ok(f.w(&["v", "update", "trunk"]));
+    // The update took the working files of feat out of the working copy.
+    assert!(!f.w.join(".agents/sub").exists() && !f.w.join(".agents/new.md").exists());
+    for command in copy_commands(&err) {
+        sh(&f, &command);
+    }
+    ok(f.w(&["v", "commit", "-m", "the notes of feat"]));
+    let diff = ok(f.w(&["v", "diff", "-r", "feat", "--compartment", "agent"]));
+    assert!(diff.is_empty(), "{diff}");
+    let status = ok(f.w(&["v", "status"]));
+    assert!(!status.contains(".agents/extra.md"), "{status}");
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", "trunk", "--path", ".agents/sub/run.sh"])),
+        "run\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn notes_alone_on_both_sides_name_the_commit_on_trunk_and_keep_an_untracked_file() {
+    // The code of the branch is the code of trunk, and both changed the notes: the land
+    // records nothing, so it names the commit of the notes on trunk, not a copy to the
+    // branch.
+    let (f, _) = Fixture::new();
+    write(&f.w, PLAN, "feat plan\n");
+    write(&f.w, ".agents/new.md", "feat new\n");
+    ok(f.w(&["v", "add", "--path", ".agents/new.md"]));
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, PLAN, "trunk plan\n");
+    write(&f.w, ".agents/trunk.md", "trunk only\n");
+    ok(f.w(&["v", "add", "--path", ".agents/trunk.md"]));
+    ok(f.w(&["v", "commit", "-m", "N1b"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    // A change of trunk alone is not named, and a copy over a change of trunk says so.
+    assert!(
+        err.contains("No changes: the tip of \"feat\"")
+            && err.contains("for .agents/plan.md run gos v revert -r 'feat' --compartment 'agent' --path '.agents/plan.md', which replaces the change of trunk")
+            && !err.contains("trunk.md"),
+        "{err}"
+    );
+    assert!(!err.contains("the notes of trunk changed"), "{err}");
+    // An untracked working file at a path that the copy adds stays as it is.
+    write(&f.w, ".agents/new.md", "untracked\n");
+    let commands = copy_commands(&err);
+    let add = commands
+        .iter()
+        .find(|c| c.contains(".agents/new.md"))
+        .unwrap();
+    let dir = Path::new(GOS).parent().unwrap();
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(add)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                dir.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .env("HOME", &f.home)
+        .env("GOSSIL_USER", "tester")
+        .current_dir(&f.w)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(
+        std::fs::read_to_string(f.w.join(".agents/new.md")).unwrap(),
+        "untracked\n"
+    );
+    std::fs::remove_file(f.w.join(".agents/new.md")).unwrap();
+    for command in commands {
+        sh(&f, &command);
+    }
+    ok(f.w(&["v", "commit", "-m", "the notes of feat"]));
+    // Trunk keeps its own new note, and takes each change of feat.
+    for (path, text) in [
+        (PLAN, "feat plan\n"),
+        (".agents/new.md", "feat new\n"),
+        (".agents/trunk.md", "trunk only\n"),
+    ] {
+        assert_eq!(ok(f.w(&["v", "cat", "-r", "trunk", "--path", path])), text);
+    }
+    f.verify();
+}
+
+#[test]
+fn a_path_that_both_sides_removed_is_not_named_by_the_commands_of_no_changes() {
+    // The branch and trunk both removed a note since the base: the commands that bring
+    // the notes of the branch name no copy of it, and each of them runs.
+    let (f, _) = Fixture::new();
+    write(&f.w, ".agents/old.md", "old\n");
+    ok(f.w(&["v", "add", "--path", ".agents/old.md"]));
+    ok(f.w(&["v", "commit", "-m", "N0"]));
+    ok(f.w(&["v", "rm", "--path", ".agents/old.md"]));
+    write(&f.w, ".agents/b.md", "feat b\n");
+    ok(f.w(&["v", "add", "--path", ".agents/b.md"]));
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    ok(f.w(&["v", "rm", "--path", ".agents/old.md"]));
+    write(&f.w, PLAN, "trunk plan\n");
+    ok(f.w(&["v", "commit", "-m", "N1"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("No changes: the tip of \"feat\"")
+            && err.contains(".agents/b.md")
+            && !err.contains("old.md")
+            && !err.contains("plan.md"),
+        "{err}"
+    );
+    for command in copy_commands(&err) {
+        sh(&f, &command);
+    }
+    ok(f.w(&["v", "commit", "-m", "the notes of feat"]));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", "trunk", "--path", ".agents/b.md"])),
+        "feat b\n"
+    );
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", "trunk", "--path", PLAN])),
+        "trunk plan\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_branch_that_changed_a_path_that_trunk_changed_needs_the_version_of_trunk() {
+    let (f, _) = Fixture::new();
+    write(&f.w, "src/a.rs", "feat\n");
+    write(&f.w, PLAN, "feat plan\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, PLAN, "trunk plan\n");
+    ok(f.w(&["v", "commit", "-m", "N1b"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("for .agents/plan.md run gos v revert -r trunk --compartment 'agent' --path '.agents/plan.md', which replaces the change of the branch")
+            && err.contains("so a change of the branch to such a path waits: commit it again on trunk after the land"),
+        "{err}"
+    );
+    // A hand merge on the branch still refuses, as the refusal says.
+    ok(f.w(&["v", "update", "feat"]));
+    write(&f.w, PLAN, "trunk plan\nfeat plan\n");
+    ok(f.w(&["v", "commit", "-m", "merge by hand"]));
+    failed(f.land(&["feat", "-m", "x"]), 1);
+    // The way of the refusal: the version of trunk, the land, then the change on trunk.
+    for command in copy_commands(&err) {
+        sh(&f, &command);
+    }
+    ok(f.w(&["v", "commit", "-m", "take trunk"]));
+    ok(f.land(&["feat", "-m", "Land feat"]));
+    ok(f.w(&["v", "update", "trunk"]));
+    write(&f.w, PLAN, "trunk plan\nfeat plan\n");
+    ok(f.w(&["v", "commit", "-m", "the change of feat"]));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", "trunk", "--path", PLAN])),
+        "trunk plan\nfeat plan\n"
+    );
     f.verify();
 }
 
@@ -793,8 +1486,9 @@ fn holds(home: &Path, path: &Path, secret: &str) -> bool {
     raw || found != "0\n"
 }
 
-/// Stock Fossil reads L: a rebuild of a copy, an open at L, both clone forms and a push.
-/// No clone holds a private hash, path, branch name or comment of the branch.
+/// Stock Fossil reads L and the C of the land: a rebuild of a copy, an open at L and at
+/// the C, both clone forms and a push. No clone holds a private hash, path, branch name or
+/// comment of the branch, the C or the notes that it lands.
 #[test]
 #[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
 fn stock_fossil_reads_a_land_and_no_clone_holds_the_branch() {
@@ -819,8 +1513,12 @@ fn stock_fossil_reads_a_land_and_no_clone_holds_the_branch() {
     ok(f.w(&["v", "rm", "--path", "hidden-path.txt"]));
     std::fs::remove_file(f.w.join("hidden-path.txt")).unwrap();
     write(&f.w, "src/a.rs", "landed code\n");
+    write(&f.w, PLAN, "orchid plan secret\n");
     let b2 = code(&ok(f.w(&["v", "commit", "-m", "second orchid comment"])));
-    let l = code(&ok(f.land(&["orchid", "-m", "Land the work"])));
+    let landed = ok(f.land(&["orchid", "-m", "Land the work"]));
+    let l = code(&landed);
+    // The C of the land, which brings the plan of the branch to trunk.
+    let c = c_of(&landed);
     let secrets = [
         b1.clone(),
         b2.clone(),
@@ -830,6 +1528,10 @@ fn stock_fossil_reads_a_land_and_no_clone_holds_the_branch() {
         "first orchid comment".to_owned(),
         "second orchid comment".to_owned(),
         "n1\n".to_owned(),
+        c.clone(),
+        "orchid plan secret".to_owned(),
+        "gossil-code".to_owned(),
+        "gossil-compartment/".to_owned(),
     ];
     let url = format!("file://{}", f.repo.display());
     for (source, clone) in [(f.repo_text(), "clone-file"), (url, "clone-url")] {
@@ -886,5 +1588,19 @@ fn stock_fossil_reads_a_land_and_no_clone_holds_the_branch() {
     );
     assert!(!opened.join(PLAN).exists());
     assert!(!opened.join("hidden-path.txt").exists());
+    // An open at the C gives the notes of the land.
+    let notes = f.home.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+    fossil(&f.home, &notes, &["open", copy.to_str().unwrap(), &c]);
+    assert_eq!(
+        std::fs::read_to_string(notes.join(PLAN)).unwrap(),
+        "orchid plan secret\n"
+    );
+    let integrity = fossil(
+        &f.home,
+        &f.home,
+        &["test-integrity", "-R", copy.to_str().unwrap()],
+    );
+    assert!(integrity.contains("0 errors"), "{integrity}");
     f.verify();
 }

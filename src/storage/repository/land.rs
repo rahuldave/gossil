@@ -8,9 +8,13 @@
 //! through the put of a commit, which makes a private version of a working file public and
 //! deletes its row of the private ledger.
 //!
-//! This build lands the code only. When the notes of a native compartment at the tip of
-//! the branch are not the notes at the tip of `trunk`, a land would need a check-in C of
-//! that compartment, so it refuses with status 69. No working copy moves.
+//! The land also brings the notes. When the notes of a native compartment differ between
+//! the tip of the branch and the tip of `trunk`, it writes one private check-in C in the
+//! same transaction. The C names L by its code card, and holds the tree of the paired C of
+//! the tip of the branch. It follows the paired C of the tip of `trunk`, on the branch
+//! `gossil-compartment/ID/trunk`. A land that would drop a change of the notes of `trunk`
+//! refuses with status 1 and names the commands that copy each change to the branch. No
+//! working copy moves.
 //!
 //! A land refuses each top-level name of the tree of the branch that the tip of `trunk`
 //! does not hold. The rule is that of the walk of `gos v add .` on `trunk`, so a land makes
@@ -25,13 +29,17 @@
 //! L the one writer of a public check-in.
 use super::compartment_branch::text_cell;
 use super::recorded_history::{Parents, Reach, RecordedCommit, RecordedFile, bounded_rows};
-use super::recording::{NewCheckIn, PHASES, latest_checkin, manifest_parent};
+use super::recording::{
+    CompartmentCheckIn, NewC, NewCheckIn, PHASES, latest_checkin, manifest_parent,
+};
 use super::recording_deltas::DeltaPlan;
+use super::recording_manifest::{CardKind, CodeCard};
 use super::recording_manifest::{PrivateManifestSpec, PrivateParents};
 use super::update::ensure;
-use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, StorageError};
+use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, ParseWork, StorageError};
 use crate::storage::WriteTransaction;
 use crate::storage::content::Budget;
+use crate::storage::policy::Principal;
 use libsql::Value;
 
 /// One request of `gos v land`.
@@ -67,6 +75,9 @@ pub struct LandOutcome {
     /// files whose bytes the land makes public, as the `PUBLISH` lines of a commit name
     /// them.
     pub published: Vec<String>,
+    /// The check-in C of each compartment whose notes the land brought to `trunk`, in the
+    /// order of the registry ID. Each names L and is private.
+    pub compartments: Vec<CompartmentCheckIn>,
 }
 
 /// The refusal of a land over a Git worktree.
@@ -78,6 +89,175 @@ const START: &str = "SELECT b.uuid FROM tagxref x JOIN plink p ON p.cid=x.origid
 
 /// The ID and the name of each native compartment, in the order of the ID.
 const NATIVE: &str = "SELECT compartment_id,name FROM g_compartment WHERE backend='native' AND declaration_payload IS NOT NULL ORDER BY compartment_id";
+
+/// The one parent of a check-in, in the table `plink`.
+const PARENT: &str = "SELECT coalesce((SELECT pid FROM plink WHERE cid=?1 AND isprim=1),0)";
+
+/// The check-in C of one compartment that a land writes.
+struct LandC {
+    /// The registry ID of the compartment.
+    id: String,
+    /// The name of the compartment.
+    name: String,
+    /// The paired C of the tip of `trunk` whole, or the shared root, which the C follows.
+    parent: RecordedCommit,
+    /// When the code of the branch is the code of `trunk`, the commands that bring each
+    /// change of these notes since the base to `trunk`, or `None` when there is none.
+    bring: Option<String>,
+    /// The tree of the paired C of the tip of the branch, captured and purged paths
+    /// included. The writer of a C leaves out the purged ones.
+    tree: Vec<RecordedFile>,
+}
+
+/// Give the files of a C that hold bytes, by path, each with its hash and its mode, less
+/// each version that a purge removed.
+/// # Arguments
+/// * `files` - The files of the C.
+/// # Returns
+/// The map.
+fn kept(files: &[RecordedFile]) -> std::collections::BTreeMap<&str, (&str, i64)> {
+    files
+        .iter()
+        .filter(|file| file.rid != 0)
+        .map(|file| (file.path.as_str(), (file.hash.as_str(), file.mode)))
+        .collect()
+}
+
+/// The files of a C by path, from [`kept`].
+type Kept<'a> = std::collections::BTreeMap<&'a str, (&'a str, i64)>;
+
+/// Where a copy of notes comes from, for the commands of a refusal.
+struct CopyFrom<'a> {
+    /// The version name that `revert -r` and `cat -r` take, quoted for a shell.
+    version: &'a str,
+    /// The words that name it, such as `trunk` or `the branch`.
+    words: &'a str,
+    /// The words that name the other side, whose change a copy can replace.
+    replaced: &'a str,
+    /// Its files.
+    files: &'a Kept<'a>,
+}
+
+/// Give the commands that copy the notes of some paths of one compartment from one C to
+/// the working copy that shows another, one clause for each path.
+///
+/// A path that both hold takes `revert -r`, which writes its bytes and its mode. Revert
+/// refuses a path that the working copy does not track, so a path that only the source
+/// holds takes `cat -r` into a working file, with its folder and its mode, and `add`. A path
+/// that the source lacks takes `rm`. Revert does not write a captured path, so each
+/// captured path of one capture takes `cat -r` into a new folder, and one `capture --from`
+/// of that folder. A capture keeps each of its files that the folder lacks, so the copy
+/// changes only the paths named. A capture never removes a file, so a captured path that
+/// the source lacks gets no clause.
+/// # Arguments
+/// * `compartment` - The name of the compartment.
+/// * `from` - The source of the copy.
+/// * `to` - The files of the C that the working copy shows.
+/// * `base` - The files of the base, when the refusal says which copy replaces a change of
+///   the working copy.
+/// * `paths` - The paths, in path order.
+/// # Returns
+/// One sentence.
+fn copy_words(
+    compartment: &str,
+    from: &CopyFrom<'_>,
+    to: &Kept<'_>,
+    base: Option<&Kept<'_>>,
+    paths: &[&str],
+) -> String {
+    let quote = crate::vcs_tracking::shell_quote;
+    let option = format!("--compartment {}", quote(compartment));
+    let version = from.version;
+    let mut steps = Vec::new();
+    let mut captures: std::collections::BTreeMap<&str, Vec<(&str, i64, bool)>> =
+        std::collections::BTreeMap::new();
+    for path in paths {
+        let q = quote(path);
+        // A copy over a change of the working copy replaces that change.
+        let replaces = base.is_some_and(|base| to.get(path) != base.get(path));
+        let step = if super::compartment_branch::captured(path) {
+            if let Some((_, mode)) = from.files.get(path) {
+                let rest = &path[super::compartment_branch::CAPTURED.len()..];
+                let capture = rest.split('/').next().unwrap_or(rest);
+                captures
+                    .entry(capture)
+                    .or_default()
+                    .push((path, *mode, replaces));
+            }
+            continue;
+        } else if let Some((_, mode)) = from.files.get(path) {
+            if to.contains_key(path) {
+                format!("for {path} run gos v revert -r {version} {option} --path {q}")
+            } else {
+                let folder = path.rsplit_once('/').map_or(String::new(), |(folder, _)| {
+                    format!("mkdir -p {} && ", quote(folder))
+                });
+                let exec = if *mode == 0 {
+                    String::new()
+                } else {
+                    format!(" && chmod +x {q}")
+                };
+                // `test ! -e` keeps an untracked working file at the path.
+                format!(
+                    "for {path}, which the working copy lacks, run test ! -e {q} && {folder}gos v cat -r {version} {option} --path {q} > {q}{exec} and gos v add --path {q}"
+                )
+            }
+        } else {
+            format!(
+                "for {path}, which {} removed, run gos v rm --path {q}",
+                from.words
+            )
+        };
+        steps.push(if replaces {
+            format!("{step}, which replaces the change of {}", from.replaced)
+        } else {
+            step
+        });
+    }
+    for (capture, files) in captures {
+        let prefix = format!("{}{capture}/", super::compartment_branch::CAPTURED);
+        let mut run = vec!["mkdir DIR".to_owned()];
+        for (path, mode, _) in &files {
+            let rel = &path[prefix.len()..];
+            if let Some((folder, _)) = rel.rsplit_once('/') {
+                run.push(format!("mkdir -p DIR/{}", quote(folder)));
+            }
+            run.push(format!(
+                "gos v cat -r {version} {option} --path {} > DIR/{}",
+                quote(path),
+                quote(rel)
+            ));
+            if *mode != 0 {
+                run.push(format!("chmod +x DIR/{}", quote(rel)));
+            }
+        }
+        run.push(format!(
+            "gos v capture --from DIR --as {} {option}",
+            quote(capture)
+        ));
+        let named: Vec<&str> = files.iter().map(|(path, _, _)| *path).collect();
+        let replaced: Vec<&str> = files
+            .iter()
+            .filter(|(_, _, replaces)| *replaces)
+            .map(|(path, _, _)| *path)
+            .collect();
+        let step = format!(
+            "for the capture {capture}, which holds {}, with DIR a new folder outside the working copy, run {}",
+            named.join(" and "),
+            run.join(" && ")
+        );
+        steps.push(if replaced.is_empty() {
+            step
+        } else {
+            format!(
+                "{step}, which replaces the change of {} to {}",
+                from.replaced,
+                replaced.join(" and ")
+            )
+        });
+    }
+    format!("In the compartment {compartment}: {}.", steps.join("; "))
+}
 
 /// Find the tip of the private branch that a land takes.
 /// # Arguments
@@ -251,52 +431,291 @@ impl WriteTransaction<'_> {
         Ok(())
     }
 
-    /// Refuse a land that would need a check-in C of a compartment, which this build does
-    /// not write.
+    /// Plan the check-in C of each compartment whose notes the land brings to `trunk`, and
+    /// refuse a land that would drop notes of `trunk`.
     ///
-    /// The land needs one when, for some native compartment, the paired C of the tip of
-    /// the branch is not the paired C of the tip of `trunk` (CBR-03). When they are the
-    /// same for every compartment, L takes that C through its first parent, so no note
-    /// moves and none is lost.
+    /// For each native compartment, the C of the land holds the tree of the paired C of
+    /// the tip of the branch and follows the paired C of the tip of `trunk` (CBR-03). The
+    /// land writes it only when the two trees differ, as a commit writes a C only for a
+    /// compartment whose tree changed. Otherwise L takes the paired C of the tip of
+    /// `trunk` through its first parent, with the same notes.
+    ///
+    /// The land refuses when the notes of `trunk` changed a path after the branch took its
+    /// notes and the branch does not hold that change (CBR-T31, the section "Land"). The
+    /// base is the nearest C that the paired C of both tips descend from, or the empty
+    /// tree of the root. When the paired C of the tip of `trunk` is that base, the notes
+    /// of the branch hold every note of `trunk`. A path of the base that a purge removed
+    /// counts as absent.
     /// # Arguments
+    /// * `principal` - The authenticated owner.
     /// * `name` - The name of the branch.
     /// * `tip` - The RID and the hash of the tip of the branch.
     /// * `trunk` - The RID and the hash of the tip of `trunk`.
-    /// * `work` - The operation ledger.
+    /// * `root` - The shared root.
+    /// * `same` - Whether the tree of the tip of the branch is the tree of the tip of
+    ///   `trunk`. Such a land records nothing, so the plan then refuses no drop. Each C then
+    ///   carries in `bring` the commands that copy each path that the branch changed since
+    ///   the base, for the `No changes` refusal. It marks each copy that replaces a change
+    ///   of `trunk`.
+    /// * `limits` - The content and parser ceilings.
+    /// * `ledgers` - The operation and parser ledgers.
     /// # Returns
-    /// Success when each compartment has one paired C at both tips, or none at either.
+    /// The C to write, in the order of the registry ID.
     /// # Errors
-    /// Refuses the first compartment whose paired C differs, as unsupported, and SQL
-    /// failures.
-    async fn refuse_land_notes(
+    /// Refuses each path of the notes of `trunk` that the land would drop, with the
+    /// commands that copy it to the branch, and the refusals of the reads.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the plan takes both tips, the root and the ledgers"
+    )]
+    async fn plan_land_notes(
         &mut self,
+        principal: &Principal,
         name: &str,
         tip: (i64, &str),
         trunk: (i64, &str),
-        work: &mut Budget,
-    ) -> Result<(), StorageError> {
+        root: &RecordedCommit,
+        same: bool,
+        limits: AdmissionLimits,
+        ledgers: (&mut Budget, &mut ParseWork),
+    ) -> Result<Vec<LandC>, StorageError> {
+        let (work, parse) = ledgers;
+        let quoted = crate::vcs_tracking::shell_quote(name);
         let compartments = bounded_rows(self, NATIVE, Vec::new(), usize::MAX, 1024, work).await?;
+        let mut planned = Vec::new();
+        let mut lost = Vec::new();
         for row in &compartments {
             // Each row holds the ID and the name, as text.
             let (head, rest) = row.split_at(row.len().min(1));
-            let id = &text_cell(head)?;
+            let id = text_cell(head)?;
             let compartment = text_cell(rest)?;
-            let at_tip = self.paired_c(id, tip, i64::MAX, work).await?;
-            let at_trunk = self.paired_c(id, trunk, i64::MAX, work).await?;
-            if at_tip != at_trunk {
-                let shown = |paired: &Option<(i64, String)>| {
-                    paired
-                        .as_ref()
-                        .map_or("no check-in".to_owned(), |(_, hash)| hash.clone())
-                };
-                return Err(StorageError::unsupported(format!(
-                    "land refuses {name:?}: the notes of the compartment {compartment} at the tip of the branch, at {}, are not its notes at the tip of trunk, at {}, and this build does not yet land the notes of a compartment. It lands the code only when every compartment has the same notes at both tips; nothing was changed",
-                    shown(&at_tip),
-                    shown(&at_trunk)
-                )));
+            let at_tip = self.paired_c(&id, tip, i64::MAX, work).await?;
+            let at_trunk = self.paired_c(&id, trunk, i64::MAX, work).await?;
+            if at_tip == at_trunk {
+                continue;
             }
+            let ours = self
+                .c_or_root(principal, at_tip.as_ref(), root, limits, work, parse)
+                .await?;
+            let theirs = self
+                .c_or_root(principal, at_trunk.as_ref(), root, limits, work, parse)
+                .await?;
+            if kept(&ours.files) == kept(&theirs.files) {
+                continue;
+            }
+            let base = self
+                .base_c(at_tip.as_ref(), at_trunk.as_ref(), root, work)
+                .await?;
+            let base = if base == at_trunk.as_ref().map(|(rid, _)| *rid) {
+                theirs.clone()
+            } else {
+                match base {
+                    Some(rid) => {
+                        let hash = self.checkin_hash(rid, work).await?;
+                        self.recorded_version(principal, &hash, limits, work, parse)
+                            .await?
+                    }
+                    None => root.clone(),
+                }
+            };
+            let (kept_base, kept_ours, kept_theirs) =
+                (kept(&base.files), kept(&ours.files), kept(&theirs.files));
+            let (base_files, our_files, their_files) = (&kept_base, &kept_ours, &kept_theirs);
+            let all: std::collections::BTreeSet<&str> = their_files
+                .keys()
+                .chain(base_files.keys())
+                .chain(our_files.keys())
+                .copied()
+                .collect();
+            let bring = if same {
+                // With the code of trunk, the land records nothing, and its refusal names
+                // the commit on trunk that brings each change of the branch since the base.
+                // A change of trunk alone stays, and a copy over one says so. A path that
+                // both sides changed the same way needs no copy.
+                let paths: Vec<&str> = all
+                    .iter()
+                    .copied()
+                    .filter(|path| {
+                        our_files.get(path) != base_files.get(path)
+                            && our_files.get(path) != their_files.get(path)
+                    })
+                    .collect();
+                let from = CopyFrom {
+                    version: &quoted,
+                    words: "the branch",
+                    replaced: "trunk",
+                    files: our_files,
+                };
+                (!paths.is_empty())
+                    .then(|| copy_words(&compartment, &from, their_files, Some(base_files), &paths))
+            } else {
+                let paths: Vec<&str> = all
+                    .iter()
+                    .copied()
+                    .filter(|path| {
+                        their_files.get(path) != base_files.get(path)
+                            && our_files.get(path) != their_files.get(path)
+                    })
+                    .collect();
+                if !paths.is_empty() {
+                    let from = CopyFrom {
+                        version: "trunk",
+                        words: "trunk",
+                        replaced: "the branch",
+                        files: their_files,
+                    };
+                    lost.push(copy_words(
+                        &compartment,
+                        &from,
+                        our_files,
+                        Some(base_files),
+                        &paths,
+                    ));
+                    continue;
+                }
+                None
+            };
+            planned.push(LandC {
+                id,
+                name: compartment,
+                parent: theirs,
+                bring,
+                tree: ours.files,
+            });
         }
-        Ok(())
+        if lost.is_empty() {
+            return Ok(planned);
+        }
+        Err(StorageError::state(format!(
+            "land refuses {name:?}: the notes of trunk changed after the branch took its notes, and the branch does not hold the change, so a land would drop it. {} Copy each change to the branch at the root of a working copy at its tip (gos v update {quoted}), run gos v commit -m COMMENT, then land again. The land then needs the version of trunk of each path named, so a change of the branch to such a path waits: commit it again on trunk after the land; nothing was changed",
+            lost.join(" "),
+        )))
+    }
+
+    /// Give a C whole, or the shared root for no C.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `c` - The RID and the hash of the C, or `None`.
+    /// * `root` - The shared root.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The C with its files, captured and purged paths included, or the root.
+    /// # Errors
+    /// Gives the refusals of the read.
+    async fn c_or_root(
+        &mut self,
+        principal: &Principal,
+        c: Option<&(i64, String)>,
+        root: &RecordedCommit,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut ParseWork,
+    ) -> Result<RecordedCommit, StorageError> {
+        match c {
+            Some((_, hash)) => {
+                self.recorded_version(principal, hash, limits, work, parse)
+                    .await
+            }
+            None => Ok(root.clone()),
+        }
+    }
+
+    /// Give the nearest common ancestor of two C of one compartment, each C itself
+    /// included, by the walk of their one parent in the table `plink` (rule P3).
+    /// # Arguments
+    /// * `ours` - The paired C of the tip of the branch, or `None`.
+    /// * `theirs` - The paired C of the tip of `trunk`, or `None`.
+    /// * `root` - The shared root, where each walk ends.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RID of that C, or `None` when they share only the root.
+    /// # Errors
+    /// Refuses a walk longer than the check-ins of the SQLite file, and SQL failures.
+    async fn base_c(
+        &mut self,
+        ours: Option<&(i64, String)>,
+        theirs: Option<&(i64, String)>,
+        root: &RecordedCommit,
+        work: &mut Budget,
+    ) -> Result<Option<i64>, StorageError> {
+        let line = self
+            .c_line(ours.map(|(rid, _)| *rid), root.rid, work)
+            .await?;
+        let seen: std::collections::BTreeSet<i64> = line.iter().copied().collect();
+        Ok(self
+            .c_line(theirs.map(|(rid, _)| *rid), root.rid, work)
+            .await?
+            .into_iter()
+            .find(|rid| seen.contains(rid)))
+    }
+
+    /// Give a C and each C that it follows, nearest first, up to the root, which is left
+    /// out.
+    /// # Arguments
+    /// * `c` - The RID of the C, or `None`.
+    /// * `root` - The RID of the shared root.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The RIDs.
+    /// # Errors
+    /// Refuses a walk longer than the check-ins of the SQLite file, and SQL failures.
+    async fn c_line(
+        &mut self,
+        c: Option<i64>,
+        root: i64,
+        work: &mut Budget,
+    ) -> Result<Vec<i64>, StorageError> {
+        let bound = super::recorded_history::bounded_scalar(
+            self,
+            "SELECT count(*) FROM plink",
+            Vec::new(),
+            work,
+        )
+        .await?;
+        let mut line = Vec::new();
+        let mut next = c;
+        // A C follows the root or another C (rule P3), so the walk ends at the root. A
+        // check-in with no parent gives 0 and ends it too.
+        while let Some(rid) = next.filter(|rid| *rid != root && *rid != 0) {
+            ensure(
+                i64::try_from(line.len()).unwrap_or(i64::MAX) <= bound,
+                "the walk of the parents of a check-in C did not reach the root",
+            )?;
+            line.push(rid);
+            next = Some(
+                super::recorded_history::bounded_scalar(
+                    self,
+                    PARENT,
+                    vec![Value::Integer(rid)],
+                    work,
+                )
+                .await?,
+            );
+        }
+        Ok(line)
+    }
+
+    /// Give the hash of a check-in by its RID.
+    /// # Arguments
+    /// * `rid` - The RID.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// The full hash.
+    /// # Errors
+    /// Refuses a RID of no artifact, and SQL failures.
+    async fn checkin_hash(&mut self, rid: i64, work: &mut Budget) -> Result<String, StorageError> {
+        let rows = bounded_rows(
+            self,
+            "SELECT uuid FROM blob WHERE rid=?1",
+            vec![Value::Integer(rid)],
+            1,
+            256,
+            work,
+        )
+        .await?;
+        text_cell(rows.concat().as_slice())
     }
 
     /// Refuse a path that L adds to `trunk` and that a pattern of a compartment claims,
@@ -344,15 +763,19 @@ impl LocalOwnerRepository {
     /// bytes that are not the version of a working file alone. The check-ins of the
     /// branch stay private.
     ///
-    /// No working copy moves. The command adds 1 to the generation and to the pending
-    /// version of the working copy where it runs, as `branch new` does, and keeps its
-    /// head and its rows.
+    /// In the same transaction it writes the check-in C of each compartment whose notes
+    /// the land brings, through the writer of a C of a commit.
+    ///
+    /// No working copy moves. The command adds L and each C to the generation and to the
+    /// pending version of the working copy where it runs, as `branch new` and a pin C do,
+    /// and keeps its head and its rows.
     /// # Arguments
     /// * `checkout` - The admitted working copy.
     /// * `request` - The branch, the user, the comment, the date and the dry run.
     /// * `limits` - The ceilings of one artifact and one row.
     /// # Returns
-    /// L, the tip of the branch, the old tip of `trunk` and the paths that L publishes.
+    /// L, the tip of the branch, the old tip of `trunk`, the paths that L publishes and
+    /// each C.
     /// # Errors
     /// Each refusal comes before any write, in this order. It refuses a working copy over
     /// a Git worktree, and the restore guard. It refuses `trunk`, a branch of a
@@ -360,7 +783,7 @@ impl LocalOwnerRepository {
     /// It refuses a tree with a purged working file, and a branch that does not start at
     /// the tip of `trunk`.
     ///
-    /// It then refuses notes that would need a check-in C (as unsupported), and an added
+    /// It then refuses a land that would drop a change of the notes of `trunk`, and an added
     /// path that a compartment claims. It refuses a new top-level name that the tip of
     /// `trunk` does not hold, and a tree equal to the tree of the tip of `trunk`. It also refuses a date that does not follow every
     /// check-in, and gives the refusals of the put, of the write and of the proof of the
@@ -417,13 +840,24 @@ impl LocalOwnerRepository {
             tx.refuse_purged_land(request.branch, &tip).await?;
             tx.refuse_moved_trunk(request.branch, tip.rid, &trunk.hash, &mut work)
                 .await?;
-            tx.refuse_land_notes(
-                request.branch,
-                (tip.rid, &tip.hash),
-                (trunk.rid, &trunk.hash),
-                &mut work,
-            )
-            .await?;
+            // As a commit with nothing to record, a land that changes no file of trunk
+            // records nothing.
+            let same = tip.files.len() == trunk.files.len()
+                && tip.files.iter().zip(&trunk.files).all(|(a, b)| {
+                    a.path == b.path && a.hash == b.hash && a.mode == b.mode
+                });
+            let notes = tx
+                .plan_land_notes(
+                    &self.principal,
+                    request.branch,
+                    (tip.rid, &tip.hash),
+                    (trunk.rid, &trunk.hash),
+                    &walk.shared,
+                    same,
+                    limits,
+                    (&mut work, &mut parse),
+                )
+                .await?;
             let old: std::collections::BTreeMap<&str, &RecordedFile> = trunk
                 .files
                 .iter()
@@ -438,16 +872,22 @@ impl LocalOwnerRepository {
             tx.refuse_claimed_land(request.branch, &added, &mut work)
                 .await?;
             refuse_new_tops(request.branch, &trunk.files, &added, &mut work)?;
-            // As a commit with nothing to record, a land that changes no file of trunk
-            // records nothing.
-            let same = tip.files.len() == trunk.files.len()
-                && tip.files.iter().zip(&trunk.files).all(|(a, b)| {
-                    a.path == b.path && a.hash == b.hash && a.mode == b.mode
-                });
             if same {
+                // A public check-in with no change of the code would publish its comment,
+                // so the notes alone do not land; a commit of notes on trunk brings them.
+                let notes: Vec<String> = notes
+                    .iter()
+                    .filter_map(|c| {
+                        c.bring.as_ref().map(|words| format!(
+                            " Its notes of the compartment {} differ from those of trunk. To bring them, run gos v update trunk, then copy them at the root of the working copy. {words} Then run gos v commit -m COMMENT.",
+                            c.name
+                        ))
+                    })
+                    .collect();
                 return Err(StorageError::state(format!(
-                    "No changes: the tip of {:?} holds the tree of the tip of trunk, so the land records nothing",
-                    request.branch
+                    "No changes: the tip of {:?} holds the tree of the tip of trunk, so the land records nothing.{}",
+                    request.branch,
+                    notes.concat()
                 )));
             }
             let chosen = match request.clock {
@@ -522,7 +962,53 @@ impl LocalOwnerRepository {
                     PHASES,
                 )
                 .await?;
-            tx.advance_branch_counters(checkout, &before, &mut work)
+            // The C of each compartment names L, goes on the compartment branch of trunk,
+            // and follows the paired C of the old tip of trunk, the first parent of L.
+            // L is new, so it has no child to pin (CBR-05a).
+            let mut compartments = Vec::new();
+            for (written, c) in (1i64..).zip(&notes) {
+                let branch = super::compartment_branch::code_branch_name(&c.id, "trunk");
+                let new = NewC {
+                    id: &c.id,
+                    branch: &branch,
+                    parent: &c.parent,
+                    files: &c.tree,
+                    card: CodeCard {
+                        kind: CardKind::Code,
+                        value: &hash,
+                    },
+                    actor: request.actor,
+                    comment: request.comment,
+                    date,
+                    written,
+                    receipt,
+                };
+                let (_, native_name) = tx
+                    .write_c(&self.principal, new, &walk.shared, DeltaPlan::default(), limits, &mut work, &mut parse)
+                    .await?;
+                let (before, after) = (kept(&c.parent.files), kept(&c.tree));
+                let changed = before
+                    .keys()
+                    .chain(after.keys())
+                    .copied()
+                    .collect::<std::collections::BTreeSet<&str>>()
+                    .into_iter()
+                    .filter(|path| before.get(path) != after.get(path))
+                    .map(str::to_owned)
+                    .collect();
+                compartments.push(CompartmentCheckIn {
+                    compartment: c.id.clone(),
+                    name: c.name.clone(),
+                    native_name,
+                    changed,
+                });
+            }
+            // L and each C count in the generation of the working copy, as a pin C does.
+            let written = i64::try_from(compartments.len())
+                .ok()
+                .and_then(|count| count.checked_add(1))
+                .ok_or(StorageError::state("recording generation exhausted"))?;
+            tx.advance_branch_counters(checkout, &before, written, &mut work)
                 .await?;
             tx.check_recording_state(&self.principal, limits, &mut work)
                 .await?;
@@ -531,6 +1017,7 @@ impl LocalOwnerRepository {
                 tip: tip.hash.clone(),
                 parent: trunk.hash.clone(),
                 published: publish,
+                compartments,
             })
         }
         .await;
@@ -558,5 +1045,29 @@ mod tests {
         assert_eq!(join_words(&words(&["a"])), "a");
         assert_eq!(join_words(&words(&["a", "b"])), "a and b");
         assert_eq!(join_words(&words(&["a", "b", "c"])), "a, b and c");
+    }
+
+    #[test]
+    fn a_copy_of_a_capture_names_what_it_replaces_and_skips_a_path_that_the_source_lacks() {
+        use super::{CopyFrom, Kept, copy_words};
+        let (a, gone) = (
+            ".gossil/capture/web/a.html",
+            ".gossil/capture/web/gone.html",
+        );
+        let from: Kept<'_> = [(a, ("h1", 0))].into_iter().collect();
+        let to: Kept<'_> = [(a, ("h2", 0)), (gone, ("h3", 0))].into_iter().collect();
+        let base: Kept<'_> = [(a, ("h0", 0)), (gone, ("h3", 0))].into_iter().collect();
+        let source = CopyFrom {
+            version: "trunk",
+            words: "trunk",
+            replaced: "the branch",
+            files: &from,
+        };
+        // The working copy changed a.html since the base, so the copy replaces that change.
+        // The source lacks gone.html, and a capture never removes a file, so it gets no clause.
+        assert_eq!(
+            copy_words("agent", &source, &to, Some(&base), &[a, gone]),
+            "In the compartment agent: for the capture web, which holds .gossil/capture/web/a.html, with DIR a new folder outside the working copy, run mkdir DIR && gos v cat -r trunk --compartment 'agent' --path '.gossil/capture/web/a.html' > DIR/'a.html' && gos v capture --from DIR --as 'web' --compartment 'agent', which replaces the change of the branch to .gossil/capture/web/a.html."
+        );
     }
 }

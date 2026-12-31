@@ -862,9 +862,13 @@ code of the branch, and not its check-ins, their comments or its name. The land 
 line for each path whose hash differs from the hash of that path at the tip of `trunk`. A branch lands once,
 because it then no longer starts at the tip of `trunk`.
 
-The branch must start at the tip of `trunk`, because this build cannot merge. This build lands the code
-only. When the notes of a compartment differ between the tip of the branch and the tip of `trunk`, the
-land refuses with status 69.
+The branch must start at the tip of `trunk`, because this build cannot merge. The land also brings the
+notes. When the notes of a compartment differ between the two tips, the land writes one private check-in
+of them. That check-in names the new check-in on `trunk`, and holds the notes of the tip of the branch.
+
+Sometimes the notes of `trunk` changed after the branch started, and the branch does not hold that
+change. The land then refuses with status 1. The refusal names each path of that change, and the command
+that copies the change to the branch.
 
 The land also refuses each top-level folder or working file that the tip of `trunk` does not hold. The rule
 follows `gos v add` of `.` on `trunk`, which holds such a name back. The refusal gives the steps to land

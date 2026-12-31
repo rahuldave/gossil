@@ -508,12 +508,14 @@ impl WriteTransaction<'_> {
         })
     }
 
-    /// Add 1 to the generation and to the pending version of the checkout, for a new
-    /// branch that leaves the checkout where it is. The pending version stays at least
-    /// one above the new generation, as after a first commit.
+    /// Add the count of new check-ins to the generation and to the pending version of the
+    /// checkout, for a command that leaves the checkout where it is, such as `branch new`
+    /// with 1, or a land with L and each of its check-ins C. The pending version stays at
+    /// least one above the new generation, as after a first commit.
     /// # Arguments
     /// * `checkout` - The checkout.
     /// * `before` - Its view before the command.
+    /// * `written` - The count of check-ins that the command wrote.
     /// * `work` - The operation ledger.
     /// # Returns
     /// Success after the update of the one row.
@@ -523,6 +525,7 @@ impl WriteTransaction<'_> {
         &mut self,
         checkout: &str,
         before: &CheckoutView,
+        written: i64,
         work: &mut Budget,
     ) -> Result<(), StorageError> {
         let generation = i64::try_from(before.generation)
@@ -532,10 +535,10 @@ impl WriteTransaction<'_> {
             .ok()
             .ok_or(StorageError::state("recording pending"))?;
         let next = generation
-            .checked_add(1)
+            .checked_add(written)
             .ok_or(StorageError::state("recording generation exhausted"))?;
         let next_pending = pending
-            .checked_add(1)
+            .checked_add(written)
             .ok_or(StorageError::state("recording pending exhausted"))?
             .max(next.saturating_add(1));
         let count = self.recording_execute(
@@ -1277,7 +1280,7 @@ impl LocalOwnerRepository {
                     &mut parse,
                 )
                 .await?;
-            tx.advance_branch_counters(checkout, &before, &mut work)
+            tx.advance_branch_counters(checkout, &before, 1, &mut work)
                 .await?;
             tx.check_recording_state(&self.principal, limits, &mut work)
                 .await?;
@@ -1370,7 +1373,7 @@ impl LocalOwnerRepository {
                     &mut parse,
                 )
                 .await?;
-            tx.advance_branch_counters(checkout, &before, &mut work)
+            tx.advance_branch_counters(checkout, &before, 1, &mut work)
                 .await?;
             tx.check_recording_state(&self.principal, limits, &mut work)
                 .await?;

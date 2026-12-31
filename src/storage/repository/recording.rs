@@ -1117,34 +1117,16 @@ impl LocalOwnerRepository {
                     let pin = Pin { compartment: (&compartment.id, &compartment.name), x: (head.rid, &head.hash), paired: &first, actor: request.actor, date: request.date, receipt };
                     written += tx.write_pins(&self.principal, &pin, &shared_root, written, limits, &mut work, &mut parse).await?;
                 }
-                // The first C of a compartment branch carries the T cards of `fossil commit
-                // --private --branch` and cancels the branch of its parent.
-                let cancel = c_cancel(&mut tx, &first, &shared_root, &branch, width, &mut work).await?;
-                let cancel = cancel.as_deref();
-                let tree = &super::compartment_branch::with_captured(tree, &first.files);
-                // Each writer of a C leaves out each path that a purge removed.
-                let tree: &Vec<RecordedFile> = &tree.iter().filter(|file| file.rid != 0).cloned().collect();
-                let date = if written == 0 {
-                    String::from_utf8(request.date.to_vec()).map_err(|e| StorageError::caused("recording date UTF-8", e))?
-                } else {
-                    crate::date_option::after_newest(0, tx.latest_event_date(&mut work).await?, true).map_err(StorageError::state)?
-                };
-                let latest = latest_checkin(&mut tx, &mut work).await?;
+                // A commit records the working files and keeps each captured path of the
+                // parent C. The writer of a C leaves out each path that a purge removed.
+                let tree = super::compartment_branch::with_captured(tree, &first.files);
                 let card = match &git_head {
                     Some(oid) => CodeCard { kind: CardKind::Git, value: oid },
                     None => CodeCard { kind: CardKind::Code, value: &named.1 },
                 };
-                let spec = PrivateManifestSpec{parents:PrivateParents::Branch{first:manifest_parent(&first),start:cancel.map(|cancel| BranchStart{cancel:Some(cancel)}),close:false},files:&[],actor:request.actor,comment:request.comment,date:date.as_bytes(),branch:&branch,tags:&[],code:Some(card)};
-                let commit = NewCheckIn {
-                    spec,
-                    files: tree,
-                    parents: Parents{root:&shared_root,primary:&first,included:None,private:true,branch:Some(BranchParent{extra:&[],name:&branch,cancel,start:cancel.is_some(),origin:(0,0.0),close:false})},
-                    after: first.julian.max(latest),
-                    receipt,
-                    ready: None,
-                };
+                let c = NewC { id: &compartment.id, branch: &branch, parent: &first, files: &tree, card, actor: request.actor, comment: request.comment, date: request.date, written, receipt };
                 let plan = owned_plans.remove(&compartment.id).unwrap_or_default();
-                let (rid, name, _) = tx.write_check_in(&self.principal, commit, None, plan, limits, &mut work, &mut parse, PHASES).await?;
+                let (rid, name) = tx.write_c(&self.principal, c, &shared_root, plan, limits, &mut work, &mut parse).await?;
                 written += 1;
                 // The rows of a compartment that the commit takes in change with the take-in,
                 // below.
@@ -1342,6 +1324,135 @@ pub(super) async fn c_cancel(
     Ok((parent.as_deref() != Some(branch)).then(|| parent.unwrap_or_default()))
 }
 
+/// One check-in C that a command writes: a commit, a pin or a land.
+pub(super) struct NewC<'a> {
+    /// The registry ID of the compartment.
+    pub(super) id: &'a str,
+    /// The compartment branch of the C.
+    pub(super) branch: &'a str,
+    /// The parent C whole, or the shared root.
+    pub(super) parent: &'a RecordedCommit,
+    /// The tree of the C, in path order, before the purged paths are left out.
+    pub(super) files: &'a [RecordedFile],
+    /// The code card.
+    pub(super) card: CodeCard<'a>,
+    /// The actor of the command.
+    pub(super) actor: &'a [u8],
+    /// The comment of the C.
+    pub(super) comment: &'a [u8],
+    /// The date of the first check-in of the command.
+    pub(super) date: &'a [u8],
+    /// The count of check-ins that the command wrote before the C. With none, the C takes
+    /// `date`, and otherwise one millisecond after the newest event.
+    pub(super) written: i64,
+    /// The receipt of the command.
+    pub(super) receipt: i64,
+}
+
+impl WriteTransaction<'_> {
+    /// Write one check-in C, the one writer of a C of a commit, a pin and a land.
+    ///
+    /// The first C of a compartment branch carries the T cards of `fossil commit --private
+    /// --branch` and cancels the branch of its parent. Each writer of a C leaves out each
+    /// path that a purge removed, so no new manifest names a purged artifact. The C is
+    /// private, with its row of the private ledger and its row of `g_code_card`.
+    /// # Arguments
+    /// * `principal` - The authenticated owner.
+    /// * `c` - The C.
+    /// * `root` - The shared root.
+    /// * `plan` - The deltas of its files.
+    /// * `limits` - The content and parser ceilings.
+    /// * `work` - The operation ledger.
+    /// * `parse` - The parser ledger.
+    /// # Returns
+    /// The RID and the hash of the C.
+    /// # Errors
+    /// Gives the refusals of the reads and of the write of a check-in.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a C takes its facts, the root, its deltas and the ledgers"
+    )]
+    pub(super) async fn write_c(
+        &mut self,
+        principal: &crate::storage::policy::Principal,
+        c: NewC<'_>,
+        root: &RecordedCommit,
+        plan: DeltaPlan,
+        limits: AdmissionLimits,
+        work: &mut Budget,
+        parse: &mut super::ParseWork,
+    ) -> Result<(i64, String), StorageError> {
+        let cancel = c_cancel(
+            self,
+            c.parent,
+            root,
+            c.branch,
+            limits.parser.input_bytes,
+            work,
+        )
+        .await?;
+        let cancel = cancel.as_deref();
+        let files: Vec<RecordedFile> = c
+            .files
+            .iter()
+            .filter(|file| file.rid != 0)
+            .cloned()
+            .collect();
+        let date = if c.written == 0 {
+            String::from_utf8(c.date.to_vec())
+                .map_err(super::update::because("recording date UTF-8"))?
+        } else {
+            crate::date_option::after_newest(0, self.latest_event_date(work).await?, true)
+                .map_err(StorageError::state)?
+        };
+        let latest = latest_checkin(self, work).await?;
+        let commit = NewCheckIn {
+            spec: PrivateManifestSpec {
+                parents: PrivateParents::Branch {
+                    first: manifest_parent(c.parent),
+                    start: cancel.map(|cancel| BranchStart {
+                        cancel: Some(cancel),
+                    }),
+                    close: false,
+                },
+                files: &[],
+                actor: c.actor,
+                comment: c.comment,
+                date: date.as_bytes(),
+                branch: c.branch,
+                tags: &[],
+                code: Some(c.card),
+            },
+            files: &files,
+            parents: Parents {
+                root,
+                primary: c.parent,
+                included: None,
+                private: true,
+                branch: Some(BranchParent {
+                    extra: &[],
+                    name: c.branch,
+                    cancel,
+                    start: cancel.is_some(),
+                    origin: (0, 0.0),
+                    close: false,
+                }),
+            },
+            after: c.parent.julian.max(latest),
+            receipt: c.receipt,
+            ready: None,
+        };
+        debug_assert_eq!(
+            super::compartment_branch::compartment_id(c.branch),
+            Some(c.id)
+        );
+        let (rid, name, _) = self
+            .write_check_in(principal, commit, None, plan, limits, work, parse, PHASES)
+            .await?;
+        Ok((rid, name))
+    }
+}
+
 /// What a writer of a C that names a code check-in X needs to pin the children of X
 /// (CBR-05a).
 pub(super) struct Pin<'a> {
@@ -1429,75 +1540,35 @@ impl WriteTransaction<'_> {
                 continue;
             };
             let branch = super::compartment_branch::code_branch_name(id, &child_branch);
-            let files: Vec<RecordedFile> = if pin.paired.hash == root.hash {
-                Vec::new()
-            } else {
-                pin.paired
-                    .files
-                    .iter()
-                    .filter(|file| file.rid != 0)
-                    .cloned()
-                    .collect()
-            };
-            let cancel = c_cancel(self, pin.paired, root, &branch, width, work).await?;
-            let cancel = cancel.as_deref();
-            let date = if written + count == 0 {
-                String::from_utf8(pin.date.to_vec())
-                    .map_err(super::update::because("recording date UTF-8"))?
-            } else {
-                crate::date_option::after_newest(0, self.latest_event_date(work).await?, true)
-                    .map_err(StorageError::state)?
-            };
-            let latest = latest_checkin(self, work).await?;
             let comment = format!("Keep the notes of {name} at the start of {child_branch}");
-            let commit = NewCheckIn {
-                spec: PrivateManifestSpec {
-                    parents: PrivateParents::Branch {
-                        first: manifest_parent(pin.paired),
-                        start: cancel.map(|cancel| BranchStart {
-                            cancel: Some(cancel),
-                        }),
-                        close: false,
-                    },
-                    files: &[],
-                    actor: pin.actor,
-                    comment: comment.as_bytes(),
-                    date: date.as_bytes(),
-                    branch: &branch,
-                    tags: &[],
-                    code: Some(CodeCard {
-                        kind: CardKind::Code,
-                        value: &child_hash,
-                    }),
+            let c = NewC {
+                id,
+                branch: &branch,
+                parent: pin.paired,
+                // With no paired C of X, the pin C follows the root and holds no F card.
+                files: if pin.paired.hash == root.hash {
+                    &[]
+                } else {
+                    &pin.paired.files
                 },
-                files: &files,
-                parents: Parents {
-                    root,
-                    primary: pin.paired,
-                    included: None,
-                    private: true,
-                    branch: Some(BranchParent {
-                        extra: &[],
-                        name: &branch,
-                        cancel,
-                        start: cancel.is_some(),
-                        origin: (0, 0.0),
-                        close: false,
-                    }),
+                card: CodeCard {
+                    kind: CardKind::Code,
+                    value: &child_hash,
                 },
-                after: pin.paired.julian.max(latest),
+                actor: pin.actor,
+                comment: comment.as_bytes(),
+                date: pin.date,
+                written: written + count,
                 receipt: pin.receipt,
-                ready: None,
             };
-            self.write_check_in(
+            self.write_c(
                 principal,
-                commit,
-                None,
+                c,
+                root,
                 DeltaPlan::default(),
                 limits,
                 work,
                 parse,
-                PHASES,
             )
             .await?;
             count += 1;

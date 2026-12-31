@@ -146,7 +146,7 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     VcsCommand {
         names: &["land"],
         usage: crate::vcs_land::USAGE,
-        summary: "Copy the tree of the tip of a private branch that starts at the tip of trunk into one new public check-in on trunk, and keep the check-ins of the branch private; this build lands the code only, and refuses with status 69 when the notes of a compartment differ between the two tips",
+        summary: "Copy the tree of the tip of a private branch that starts at the tip of trunk into one new public check-in on trunk, and keep the check-ins of the branch private; it also writes one private check-in of the notes of each compartment whose notes differ between the two tips, and refuses with status 1 a land that would drop a change of the notes of trunk",
         own_help: false,
     },
     VcsCommand {

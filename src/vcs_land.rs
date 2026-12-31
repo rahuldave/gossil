@@ -11,8 +11,10 @@
 //! and the clock in the write transaction without `--date-override`. `-n`/`--dry-run` runs the land, rolls it back,
 //! and prints the `PUBLISH` line of each path whose bytes L would make public.
 //!
-//! This build lands the code only. A land whose notes would need a check-in C of a
-//! compartment exits 69 and writes nothing.
+//! The land also brings the notes of the branch to `trunk`. When the notes of a compartment
+//! differ between the tip of BRANCH and the tip of `trunk`, it writes one private check-in
+//! C that names L. It prints the line of that C as a commit does. A land that
+//! would drop a change of the notes of `trunk` exits 1 and writes nothing.
 //!
 //! ## Recommendations
 //! Run a land with `--dry-run` first, because a public check-in cannot be taken back.
@@ -242,6 +244,14 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
             } else {
                 landed_lines(&outcome, &options.branch)
             };
+            for line in crate::vcs_recording::compartment_lines(
+                &outcome.compartments,
+                options.dry_run,
+                "land",
+            ) {
+                message.push('\n');
+                message.push_str(&line);
+            }
             if !user_note.is_empty() {
                 message.push('\n');
                 message.push_str(&user_note);
@@ -356,6 +366,7 @@ mod tests {
             tip: "t".to_owned(),
             parent: "p".to_owned(),
             published: Vec::new(),
+            compartments: Vec::new(),
         };
         assert_eq!(
             landed_lines(&outcome, "feat"),

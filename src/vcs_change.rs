@@ -1838,7 +1838,7 @@ async fn snapshot(
             stopped,
             ..
         } => {
-            lines.extend(crate::vcs_recording::compartment_lines(&compartments, false));
+            lines.extend(crate::vcs_recording::compartment_lines(&compartments, false, "commit"));
             lines.extend(crate::vcs_recording::taken_lines(&taken, false));
             warnings.extend(stopped.as_deref().map(crate::vcs_recording::stopped_warning));
         }

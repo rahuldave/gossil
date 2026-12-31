@@ -2388,18 +2388,85 @@ hash at the tip of BRANCH differs from its hash at the tip of `trunk`. Then it p
 comment that L would publish. A change of the mode alone gets no `PUBLISH` line.
 
 The land moves no working copy, and reads no working file, so an unsaved edit stays as
-it is. It adds 1 to the generation of the working copy where it runs, as `branch new`
-does. `update trunk` takes a working copy to L. It refuses unsaved changes, as each update
-does.
+it is. It adds L to the generation of the working copy where it runs, as `branch new` does.
+It also adds each check-in C that it writes, as a commit adds a pin C. `update trunk`
+takes a working copy to L and to the notes of L. It refuses unsaved changes, as each
+update does.
 
-BRANCH stays open, and a later commit on it stays private. BRANCH still starts at the old tip of `trunk`, so a second land of it
-refuses. Start a new branch at L for more work.
+BRANCH stays open, and a later commit on it stays private. BRANCH still starts at the
+old tip of `trunk`, so a second land of it refuses. Start a new branch at L for more
+work.
 
-This build lands the code only. L takes the notes of each compartment from the tip of
-`trunk`, through its first parent. So the land needs, for each compartment, the same
-check-in C at the tip of BRANCH and at the tip of `trunk`. When they differ, a land would
-need a check-in C of the notes, and this build refuses with status 69. A later build
-lands the notes.
+### The notes of a land
+
+The land also brings the notes of BRANCH to `trunk`. It compares the notes of each
+compartment at the tip of BRANCH and at the tip of `trunk`. When they differ, it writes one
+private check-in C in the same transaction.
+
+The C names L by its code card, and holds the working files and the captured paths of
+the notes at the tip of BRANCH. It follows the C of the notes at the tip of `trunk`, or
+the shared root when `trunk` has no notes, on the branch `gossil-compartment/ID/trunk`.
+It leaves out each working file that `gos v purge` removed. No clone and no push holds a
+C. The land prints one line of output for each C, as a commit does:
+
+```text
+Recorded private check-in of the compartment agent: HASH
+```
+
+A dry run prints `Dry run, nothing recorded: the land would record the private check-in
+HASH of the compartment NAME` in place of that line.
+
+When the notes are the same at both tips, the land writes no C. L then takes the notes
+of the tip of `trunk` through its first parent.
+
+A land must not drop a change of the notes of `trunk`. A commit of notes alone writes no
+check-in of the code. So a user can commit notes at the tip of `trunk` after BRANCH started
+there. The land then compares three sets of notes for each compartment:
+
+- the notes at the tip of BRANCH
+- the notes at the tip of `trunk`
+- the base, the last C that both of them follow, or no notes when they share none
+
+The notes of a path at the tip of `trunk` can differ both from the base and from the notes at
+the tip of BRANCH. A land would then drop that change of `trunk`. So it refuses with status 1, and
+names each such path with the command that copies the change to BRANCH. For example, the user
+committed `.agents/plan.md` alone on `trunk` after `feat` started:
+
+```text
+land refuses "feat": the notes of trunk changed after the branch took its notes, and the branch does not hold the change, so a land would drop it. In the compartment agent: for .agents/plan.md run gos v revert -r trunk --compartment 'agent' --path '.agents/plan.md'. Copy each change to the branch at the root of a working copy at its tip (gos v update 'feat'), run gos v commit -m COMMENT, then land again. The land then needs the version of trunk of each path named, so a change of the branch to such a path waits: commit it again on trunk after the land; nothing was changed
+```
+
+Run each command at the root of the working copy, because each path starts there. The
+command depends on the change:
+
+| Change on `trunk` | Command on BRANCH |
+|---|---|
+| A path that both tips hold | `gos v revert -r trunk --compartment NAME --path PATH` |
+| A path that only `trunk` holds | `test ! -e PATH && mkdir -p FOLDER && gos v cat -r trunk --compartment NAME --path PATH > PATH`, with `chmod +x PATH` for an executable working file, then `gos v add --path PATH`. The test keeps an untracked working file at PATH |
+| A path that `trunk` removed | `gos v rm --path PATH` |
+| A captured path | `mkdir DIR`, with DIR a new folder outside the working copy, then for each captured path of the capture `gos v cat -r trunk --compartment NAME --path PATH > DIR/REL`, with `mkdir -p DIR/FOLDER` first for a REL in a subfolder and `chmod +x DIR/REL` for an executable captured path, then `gos v capture --from DIR --as CAPTURE --compartment NAME`. A capture keeps each of its paths that DIR lacks, so the copy changes only the paths named |
+
+After the copy and a commit on BRANCH, a second land passes. Its C follows the notes of
+`trunk`, and holds the notes of BRANCH.
+
+This build has no merge of notes. So when BRANCH changed a path that `trunk` changed
+too, the refusal says that the copy replaces the change of the branch. The land then
+needs the version of `trunk` of that path, and it still refuses after a merge by hand on
+BRANCH. Land with the version of `trunk`, then run `gos v update trunk`, make the change
+of the branch again, and commit it. The check-ins of BRANCH keep its own version.
+
+Sometimes the code of BRANCH is the code of `trunk`, and only the notes differ. L would
+then be a public check-in with no change of the code, so the land refuses with
+`No changes`. The refusal first names `gos v update trunk`. Then, for each path that BRANCH
+changed since the base, it names a command of the table above, with BRANCH in place of
+`trunk`. Last it names `gos v commit`. Those commands bring the changes of the notes of
+BRANCH to `trunk` without a land.
+
+Those commands keep each change of `trunk` to a path that BRANCH did not change. When
+`trunk` changed a path in the same way as BRANCH, the refusal does not name it, because
+`trunk` holds that change already. For example, the refusal does not name a path that
+both removed. When `trunk` changed the path in another way, the refusal says that the
+copy replaces the change of `trunk`.
 
 Each refusal comes before any write, and leaves the SQLite file as it was:
 
@@ -2412,7 +2479,7 @@ Each refusal comes before any write, and leaves the SQLite file as it was:
 | BRANCH has no open leaf | 1 |
 | The tree of the tip of BRANCH names a working file that `gos v purge` removed | 1 |
 | BRANCH does not start at the tip of `trunk`: the first parent of its first check-in is another check-in | 1 |
-| The notes of a compartment differ between the tip of BRANCH and the tip of `trunk` | 69 |
+| The land would drop a change of the notes of `trunk` | 1 |
 | L would add a path to `trunk` that a pattern of a compartment claims | 1 |
 | L would add a top-level folder or working file that the tip of `trunk` does not hold | 1 |
 | The tree of the tip of BRANCH is the tree of the tip of `trunk` | 1 |
