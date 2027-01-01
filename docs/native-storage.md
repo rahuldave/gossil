@@ -1610,10 +1610,20 @@ The source [diff command](cli.md#show-the-changes-of-files) exposes this method.
 ## Resolve the wikilinks of the working files
 
 `LocalOwnerRepository::resolve_links(checkout, request, limits, tracking)` finds each wikilink of
-the Markdown working files of a working copy, and the one target that each link names, for
-`gos v links`. A `LinksRequest` holds the version name, the paths, the value of `--compartment`
-and the flag `markdown`. The method returns a `LinksReport`. It holds one `LinkSource` for each
-working file that the method read, and one for each path of the request that names no working file.
+the Markdown working files of a working copy, or of the text of a task, an artifact or a change. It
+also finds the one target that each link names, for `gos v links`. `checkout` is `None` for a SQLite
+file with no working copy.
+
+A `LinksRequest` holds the version name, the paths, the value of `--compartment` and the flag
+`markdown`. It also holds the sources `entities`, such as `task:ID`, and the flag `private` of the
+check.
+
+The method returns a `LinksReport`, which holds one `LinkSource` for each of these:
+
+- a working file that the method read
+- a source in `entities`
+- a path of the request that names no working file
+
 Each source holds its links as `ResolvedLink` values, or the reason that it cannot be read. Each link
 holds a `LinkTarget` or a `LinkRefusal`.
 
@@ -1622,6 +1632,15 @@ copy tracks it, and each compartment at the check-in C that the working copy sho
 the method reads the working files of that version. The code then resolves at the check-in of the code
 of the version. Each compartment resolves at the paired C of the version, also when the version is the
 head.
+
+For a task in `entities`, the method reads its title and its description. For an artifact or a change,
+it reads the title and the body. The path links of such a source resolve in the working copy. With
+no working copy, or over a Git worktree, the method refuses each of them by name.
+
+With `private`, the report keeps only the links of the check. They are each refused link, each link to
+a private target, and each link whose body is shorter than the full ID or hash of its target.
+`ResolvedLink.short` gives the length of such a body. The report does not keep a path of the code that
+resolves, because the tree of the check holds it.
 
 The method runs in one read snapshot, takes no write lock and writes nothing. A source that cannot be
 read gives its reason, and the method goes on with the next source. The

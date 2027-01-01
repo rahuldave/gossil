@@ -1,11 +1,11 @@
-//! Check `gos v links`, the resolver of wikilinks for the working files of a working copy,
-//! through fresh processes (slice 2 of the wikilinks amendment, its first half).
+//! Check `gos v links`, the resolver of wikilinks for the working files of a working copy and
+//! the text of a task, an artifact or a change, and its check `--private`, through fresh
+//! processes (slice 2 of the wikilinks amendment).
 //!
-//! Each test names the cases WKL-T02 to WKL-T27 that it checks, less the sources of a task,
-//! an artifact and a change, the check `--private` and the oracle of stock Fossil, which the
-//! second half builds. Each read checks that no row changed, by a dump of every table and
-//! `PRAGMA schema_version` before and after the read (WKL-10), and most cases end with
-//! `gos v verify`.
+//! Each test names the cases WKL-T02 to WKL-T29 that it checks. The ignored oracle of WKL-T18
+//! and WKL-T19, which `just tutorial-fossil` runs, checks the clones with stock Fossil. Each
+//! read checks that no row changed, by a dump of every table and `PRAGMA schema_version`
+//! before and after the read (WKL-10), and most cases end with `gos v verify`.
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -894,13 +894,12 @@ fn wkl_t12_t14_exit_statuses_and_json() {
         let (status, _, err) = f.links(args);
         assert_eq!(status, 64, "{args:?}: {err}");
     }
-    for args in [&["--private"][..], &["task:lpsw"]] {
-        let (status, _, err) = f.links(args);
-        assert_eq!(status, 69, "{args:?}: {err}");
-        assert!(
-            err.contains("next build of the wikilinks amendment"),
-            "{err}"
-        );
+    for args in [
+        &["--private", "--compartment", "agent"][..],
+        &["task:lpsw", "--private"],
+    ] {
+        let (status, out, err) = f.links(args);
+        assert_eq!((status, out.as_str()), (64, ""), "{args:?}: {err}");
     }
     // WKL-T12: a path form with `--repository` and no working copy exits 69.
     let (status, _, err) = f.links_in(&f.home, &["--repository", &f.repo_text(), "--path", "x.md"]);
@@ -1903,4 +1902,854 @@ fn wkl_t09_a_check_in_with_a_long_branch_name_resolves() {
         out.contains("[[docs/design.md]] -> main docs/design.md"),
         "{out}"
     );
+}
+
+/// Make a task with a description, and give its full ID.
+fn task_with(f: &Fixture, title: &str, description: &str) -> String {
+    let short = ok(f.w(&["i", "task", "create", "-q", "-d", description, title]));
+    full(f, short.trim())
+}
+
+/// Give the full ID of a task from the short ID that `task create -q` prints.
+fn full(f: &Fixture, short: &str) -> String {
+    let ids = f.rows(&format!(
+        "SELECT id FROM g_gest_tasks WHERE id GLOB '{short}*'"
+    ));
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    ids[0].clone()
+}
+
+/// Make a change with no task and a description, and give its key.
+fn change_with(f: &Fixture, title: &str, description: &str) -> String {
+    let made = ok(f.w(&["v", "change", "new", "--title", title]));
+    let key = made
+        .lines()
+        .find_map(|line| line.strip_prefix("current change: "))
+        .unwrap_or_else(|| panic!("{made}"))
+        .to_owned();
+    ok(f.w(&["v", "change", "describe", &key, "-m", description]));
+    key
+}
+
+/// Give the row of an output that holds a written link.
+fn row_of<'a>(out: &'a str, written: &str) -> &'a str {
+    out.lines()
+        .find(|line| line.contains(&format!(" {written} -> ")))
+        .unwrap_or_else(|| panic!("no row of {written} in {out}"))
+}
+
+#[test]
+fn kyoknqnk_rows_of_text_escape_the_control_characters_of_a_source() {
+    let f = Fixture::new();
+    let task = task_with(&f, "Red \u{1b}[31mtitle\u{7}", "body");
+    write(
+        &f.w,
+        "a.md",
+        &format!("[[x\u{1b}]0;owned\u{7}.md|la\u{1b}[2Jbel]] [[task:{task}]] [[ab\u{202e}c.md]]\n"),
+    );
+    ok(f.w(&["v", "add", "--path", "a.md"]));
+    let (status, out, err) = f.links(&[]);
+    assert_eq!(status, 1, "{err}");
+    assert!(
+        !out.chars().any(|c| c.is_control() && c != '\n') && !out.contains('\u{202e}'),
+        "{out:?}"
+    );
+    assert!(
+        out.contains("a.md:1:1 [[x\\u{1b}]0;owned\\u{7}.md|la\\u{1b}[2Jbel]] -> refused: no part holds path x\\u{1b}]0;owned\\u{7}.md"),
+        "{out}"
+    );
+    assert!(out.contains("[[ab\\u{202e}c.md]]"), "{out}");
+    assert!(
+        row_of(&out, &format!("[[task:{task}]]"))
+            .ends_with("-> task \"Red \\u{1b}[31mtitle\\u{7}\" open (private)"),
+        "{out}"
+    );
+    // The text of a task as a source is escaped too.
+    let (_, out, _) = f.links(&[&format!("task:{task}")]);
+    assert!(out.is_empty(), "{out}");
+    let other = task_with(&f, "Plain", &format!("[[task:{task}]] [[\u{1b}c]]"));
+    let (status, out, _) = f.links(&[&format!("task:{other}")]);
+    assert_eq!(status, 1);
+    assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+    assert!(out.contains("[[\\u{1b}c]] -> refused"), "{out}");
+    // JSON gives the exact text, escaped as JSON escapes it.
+    let (_, out, _) = f.links(&["--json"]);
+    assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+    let first: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        first["written"],
+        "[[x\u{1b}]0;owned\u{7}.md|la\u{1b}[2Jbel]]"
+    );
+    assert_eq!(first["label"], "la\u{1b}[2Jbel");
+    f.verify();
+}
+
+#[test]
+fn wkl_t09_t10_t12_a_task_and_a_change_as_sources() {
+    let e = Example::new();
+    let f = &e.f;
+    let agent = f.rows("SELECT compartment_id FROM g_compartment WHERE name='agent'")[0].clone();
+    let parser = full(f, &f.task("Parser", &[]));
+    let key = change_with(f, "native", "native");
+    // The description of a change is a source of its own.
+    let described = change_with(f, "described", &format!("Starts at [[checkin:{}]].", e.a1));
+    let task = task_with(
+        f,
+        &format!("Plan of [[checkin:{}]]", e.a2),
+        &format!(
+            "Follow [[agent:{PLAN}]].\n\
+             [[task:{parser}]] [[change:{key}]] [[artifact:{agent}]]\n\
+             [[change:{agent}]] [[change:task:{parser}]] [[git:abc123]] [[./x.md]]\n"
+        ),
+    );
+    let (status, out, err) = f.links(&[&format!("task:{}", &task[..10])]);
+    assert_eq!(status, 1, "{err}");
+    let source = format!("task:{task}");
+    // The title is row 1, and the description starts on row 2.
+    assert!(
+        out.starts_with(&format!(
+            "{source}:1:9 [[checkin:{}]] -> checkin {} main trunk (public)\n{source}:2:8 [[agent:{PLAN}]] -> agent {PLAN} at {} (private)\n",
+            e.a2,
+            short(&e.a2),
+            short(&e.n3)
+        )),
+        "{out}"
+    );
+    assert!(
+        row_of(&out, &format!("[[task:{parser}]]")).ends_with("-> task \"Parser\" open (private)")
+    );
+    assert!(
+        row_of(&out, &format!("[[change:{key}]]")).ends_with("-> change \"native\" open (private)")
+    );
+    assert!(
+        row_of(&out, &format!("[[artifact:{agent}]]"))
+            .ends_with("-> artifact compartment \"agent\" (private)")
+    );
+    assert!(row_of(&out, &format!("[[change:{agent}]]")).contains("names no change"));
+    assert!(
+        row_of(&out, &format!("[[change:task:{parser}]]"))
+            .contains("a task can have several changes")
+    );
+    // WKL-T10.
+    assert!(row_of(&out, "[[git:abc123]]").contains("Git commits come in a later amendment"));
+    assert!(row_of(&out, "[[./x.md]]").contains("a task, an artifact or a change has none"));
+    // WKL-T12: the path link resolves in the working copy where the command runs, at B1 in
+    // `w` and at A2 in a working copy at the tip of `trunk`.
+    let v = f.open("v");
+    let (_, out, _) = f.links_in(&v, &[&source]);
+    assert!(
+        row_of(&out, &format!("[[agent:{PLAN}]]"))
+            .ends_with(&format!("-> agent {PLAN} at {} (private)", short(&e.n2))),
+        "{out}"
+    );
+    let (_, out, _) = f.links(&[&source, "-r", &e.a1]);
+    assert!(
+        row_of(&out, &format!("[[agent:{PLAN}]]")).contains(short(&e.n1)),
+        "{out}"
+    );
+    // With --repository and no working copy, the path link is refused by name, also with -r,
+    // and each other link resolves.
+    let repo = f.repo_text();
+    for extra in [&[][..], &["-r", e.a1.as_str()]] {
+        let mut args = vec!["--repository", repo.as_str(), source.as_str()];
+        args.extend_from_slice(extra);
+        let (status, out, err) = f.links_in(&f.home, &args);
+        assert_eq!(status, 1, "{err}");
+        assert!(
+            row_of(&out, &format!("[[agent:{PLAN}]]")).contains(
+                "refused: the link names a path, and no working copy holds the current folder"
+            ),
+            "{out}"
+        );
+        assert!(row_of(&out, &format!("[[task:{parser}]]")).ends_with("open (private)"));
+        assert!(row_of(&out, &format!("[[checkin:{}]]", e.a2)).ends_with("(public)"));
+    }
+    // A change as a source reads its description, by a prefix of its key.
+    let (status, out, err) = f.links(&[&format!("change:{}", &described[..8])]);
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(
+        out,
+        format!(
+            "change:{described}:2:11 [[checkin:{}]] -> checkin {} main trunk (public)\n",
+            e.a1,
+            short(&e.a1)
+        )
+    );
+    // An artifact as a source, and the sources in the order given, in JSON.
+    let (status, out, _) = f.links(&[&format!("artifact:{described}"), &source, "--json"]);
+    assert_eq!(status, 1);
+    let first: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(first["source"], format!("artifact:{described}"));
+    assert_eq!(first["part"], serde_json::Value::Null);
+    assert_eq!(first["offset"], 20);
+    // A source that names nothing, or two, cannot be read, and the command reads the next.
+    let other = full(f, &f.task("Other", &[]));
+    let common = parser
+        .chars()
+        .zip(other.chars())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (status, out, _) = f.links(&["task:zzzz", &format!("task:{}", &parser[..common]), &source]);
+    assert_eq!(status, 1);
+    let mut rows = out.lines();
+    assert_eq!(
+        rows.next().unwrap(),
+        "task:zzzz: cannot read: the SQLite file holds no task whose ID starts with zzzz"
+    );
+    if common > 0 {
+        let two = rows.next().unwrap();
+        assert!(
+            two.contains("names two or more") && two.contains(&other),
+            "{two}"
+        );
+    }
+    assert!(out.contains(&format!("{source}:1:9 ")), "{out}");
+    f.verify();
+}
+
+#[test]
+fn wkl_t16_a_task_source_over_a_git_worktree() {
+    let f = Fixture::new();
+    write(&f.w, "a.md", "a\n");
+    ok(f.w(&["v", "add", "--path", "a.md"]));
+    let (code, _) = f.commit(&f.w, &[]);
+    let code = code.unwrap();
+    let web = f.home.join("web");
+    std::fs::create_dir(&web).unwrap();
+    git(&f.home, &web, &["init", "-q", "-b", "main"]);
+    std::fs::write(web.join("x.md"), "x\n").unwrap();
+    git(&f.home, &web, &["add", "x.md"]);
+    git(&f.home, &web, &["commit", "-q", "-m", "one"]);
+    ok(f.run(
+        &f.home,
+        &[
+            "v",
+            "open",
+            "--repository",
+            &f.repo_text(),
+            "--checkout",
+            "web",
+            "--root",
+            web.to_str().unwrap(),
+        ],
+    ));
+    let key = change_with(&f, "native", "native");
+    let task = task_with(
+        &f,
+        "Web",
+        &format!("[[change:{key}]] [[checkin:{code}]] [[agent:{PLAN}]] [[a.md]]"),
+    );
+    let (status, out, err) = f.links_in(&web, &[&format!("task:{task}")]);
+    assert_eq!(status, 1, "{err}");
+    assert!(
+        row_of(&out, &format!("[[change:{key}]]")).ends_with("open (private)"),
+        "{out}"
+    );
+    assert!(row_of(&out, &format!("[[checkin:{code}]]")).ends_with("main trunk (public)"));
+    for path in [format!("[[agent:{PLAN}]]"), "[[a.md]]".to_owned()] {
+        assert!(
+            row_of(&out, &path)
+                .contains("gos v links reads no path over a Git worktree in this build")
+                && row_of(&out, &path).contains("WKL-13"),
+            "{out}"
+        );
+    }
+    // The path forms and the check exit 69 there and read nothing.
+    for args in [&["--private"][..], &["--path", "x.md"]] {
+        let (status, out, err) = f.links_in(&web, args);
+        assert_eq!((status, out.as_str()), (69, ""), "{err}");
+        assert!(err.contains("WKL-13"), "{err}");
+    }
+    f.verify();
+}
+
+/// Write `docs/design.md` in `w`.
+fn design(e: &Example, text: &str) {
+    write(&e.f.w, "docs/design.md", text);
+}
+
+#[test]
+fn wkl_t20_the_check_lists_each_private_refused_or_short_link() {
+    let e = Example::new();
+    let f = &e.f;
+    let task = full(f, &f.task("Parser", &[]));
+    write(&f.w, "new.md", "new\n");
+    ok(f.w(&["v", "add", "--path", "new.md"]));
+    design(
+        &e,
+        &format!(
+            "The plan is [[agent:{PLAN}|the agent's plan]].\n\
+             The work is [[task:{task}]], which started at [[checkin:{}]].\n\
+             Public: [[checkin:{}]] [[src/a.rs]] [[new.md]] [[docs]] [[main:docs/design.md]].\n\
+             Private: [[checkin:{}]]. Missing: [[gone.md]].\n",
+            &e.a1[..12],
+            e.a2,
+            e.b1
+        ),
+    );
+    let (status, out, err) = f.links(&["--private"]);
+    assert_eq!(status, 1, "{err}");
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows.len(), 5, "{out}");
+    assert!(
+        rows[0].starts_with(&format!(
+            "docs/design.md:1:13 [[agent:{PLAN}|the agent's plan]] -> agent {PLAN} at {} (private)",
+            short(&e.n3)
+        )),
+        "{out}"
+    );
+    assert!(
+        rows[1].ends_with("-> task \"Parser\" open (private)"),
+        "{out}"
+    );
+    assert_eq!(
+        rows[2],
+        format!(
+            "docs/design.md:2:73 [[checkin:{}]] -> checkin {} main trunk (public), a prefix of 12 digits",
+            &e.a1[..12],
+            short(&e.a1)
+        )
+    );
+    assert!(
+        rows[3].contains(&format!(
+            "[[checkin:{}]] -> checkin {} main B (private)",
+            e.b1,
+            short(&e.b1)
+        )),
+        "{out}"
+    );
+    assert!(
+        rows[4].contains("[[gone.md]] -> refused: no part holds path gone.md"),
+        "{out}"
+    );
+    // At a version the check reads the tree of the version, where the pending add is missing.
+    let (status, out, _) = f.links(&["--private", "-r", &e.a1]);
+    assert_eq!(status, 1);
+    assert_eq!(
+        out,
+        format!(
+            "docs/design.md:1:13 [[agent:{PLAN}|the agent's plan]] -> agent {PLAN} at {} (private)\n",
+            short(&e.n1)
+        )
+    );
+    let (_, out, _) = f.links(&["--private", "-r", &e.b1, "--json"]);
+    let object: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    for field in [
+        "source", "part", "line", "written", "short", "resolved", "refusal",
+    ] {
+        assert!(object.get(field).is_some(), "{field}: {object}");
+    }
+    // Plain text names the same things with no link, and the check lists nothing.
+    design(
+        &e,
+        &format!("The plan is in {PLAN} of agent. The work is task {task}.\n[[src/a.rs]]\n"),
+    );
+    let (status, out, err) = f.links(&["--private"]);
+    assert_eq!((status, out.as_str()), (0, ""), "{err}");
+    // A Markdown working file of the code that is not UTF-8 is listed by name.
+    std::fs::write(f.w.join("new.md"), [0xff, 0xfe]).unwrap();
+    let (status, out, _) = f.links(&["--private"]);
+    assert_eq!(status, 1);
+    assert_eq!(
+        out,
+        "new.md: cannot read: the working file is not UTF-8 text\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn wkl_t28_the_check_lists_a_path_of_a_private_branch_and_an_unknown_prefix_alone() {
+    let e = Example::new();
+    let f = &e.f;
+    // Only the private branch B holds src/x.rs.
+    write(&f.w, "src/x.rs", "x\n");
+    ok(f.w(&["v", "add", "--path", "src/x.rs"]));
+    f.commit(&f.w, &[]);
+    ok(f.w(&["v", "update", "trunk"]));
+    design(
+        &e,
+        "[[main:src/x.rs]] [[notes:a.md]] `[[task:lpsw]]`\n\n<!-- [[change:mnop]] -->\n",
+    );
+    write(&f.w, "notes.txt", "[[notes:a.md]]\n");
+    ok(f.w(&["v", "add", "--path", "notes.txt"]));
+    let comment = format!("see [[task:lpsw]] and [[agent:{PLAN}]]");
+    ok(f.w(&["v", "commit", "-m", &comment]));
+    let (status, out, err) = f.links(&["--private"]);
+    assert_eq!(status, 1, "{err}");
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(rows.len(), 2, "{out}");
+    assert!(
+        rows[0].starts_with(
+            "docs/design.md:1:1 [[main:src/x.rs]] -> refused: the code holds no path src/x.rs"
+        ),
+        "{out}"
+    );
+    assert!(
+        rows[1].starts_with("docs/design.md:1:19 [[notes:a.md]] -> refused: the prefix \"notes\""),
+        "{out}"
+    );
+    let (status, out, _) = f.links(&["--private", "--path", "notes.txt", "--markdown"]);
+    assert_eq!(status, 1);
+    assert!(
+        out.starts_with("notes.txt:1:1 [[notes:a.md]] -> refused"),
+        "{out}"
+    );
+    f.verify();
+}
+
+#[test]
+fn wkl_t29_the_check_refuses_a_compartment_and_a_task_and_reads_the_code_alone() {
+    let f = Fixture::new();
+    let task = f.task("Parser", &[]);
+    // A commit and a land read no link text, and print what they print with no link.
+    write(&f.w, "a.md", &format!("[[task:{task}]]\n"));
+    ok(f.w(&["v", "add", "--path", "a.md"]));
+    let committed = ok(f.w(&["v", "commit", "--branch", "feat", "-m", "links"]));
+    assert!(
+        !committed.contains("[[") && !committed.to_lowercase().contains("link"),
+        "{committed}"
+    );
+    let landed = ok(f.w(&["v", "land", "feat", "-m", "land"]));
+    assert!(
+        !landed.contains("[[") && !landed.to_lowercase().contains("link"),
+        "{landed}"
+    );
+    write(&f.w, PLAN, &format!("[[task:{task}]]\n"));
+    ok(f.w(&["v", "add", "--path", PLAN]));
+    for args in [
+        &["--private", "--compartment", "agent"][..],
+        &["--private", &format!("task:{task}")],
+        &["--private", "--path", PLAN],
+    ] {
+        let (status, out, err) = f.links(args);
+        assert_eq!((status, out.as_str()), (64, ""), "{args:?}: {err}");
+    }
+    let (_, _, err) = f.links(&["--private", "--path", PLAN]);
+    assert!(
+        err.contains(".agents/plan.md is a working file of the compartment agent"),
+        "{err}"
+    );
+    // A path that no part holds is no working file of a compartment, and is listed as a
+    // source that cannot be read.
+    let (status, out, err) = f.links(&["--private", "--path", "gone.md"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(out.starts_with("gone.md: cannot read: "), "{out}");
+    // A folder takes only the working files of the code below it.
+    let (status, out, _) = f.links(&["--private", "--path", "."]);
+    assert_eq!(status, 1);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.starts_with("a.md:1:1 "), "{out}");
+    f.verify();
+}
+
+/// Run the pinned Fossil in a folder, and give its output.
+fn fossil(home: &Path, cwd: &Path, args: &[&str]) -> String {
+    let output = Command::new("jlog")
+        .arg("run")
+        .arg(std::env::var_os("GOSSIL_FOSSIL_REFERENCE").expect("explicit reference executable"))
+        .args(args)
+        .current_dir(cwd)
+        .env("HOME", home)
+        .env("FOSSIL_HOME", home)
+        .env("USER", "tester")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "fossil {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Tell whether a SQLite file holds some text, in its raw bytes or in an artifact.
+fn holds(home: &Path, path: &Path, secret: &str) -> bool {
+    let raw = std::fs::read(path)
+        .unwrap()
+        .windows(secret.len())
+        .any(|window| window == secret.as_bytes());
+    let found = fossil(
+        home,
+        home,
+        &[
+            "sql",
+            "-R",
+            path.to_str().unwrap(),
+            &format!(
+                "SELECT count(*) FROM blob WHERE size>=0 AND instr(CAST(content(uuid) AS BLOB),CAST('{secret}' AS BLOB))>0"
+            ),
+        ],
+    );
+    raw || found != "0\n"
+}
+
+/// WKL-T18 and WKL-T19: a public working file with links to private things, then a rebuild of
+/// a copy, both clone forms, a push, `fossil clone --private` and a ticket configuration
+/// import. No clone and no push holds anything because of a link, and stock Fossil writes no
+/// `backlink` row for a wikilink in the text of a task.
+#[test]
+#[ignore = "needs the pinned Fossil reference in GOSSIL_FOSSIL_REFERENCE; run just tutorial-fossil"]
+fn wkl_t18_t19_stock_fossil_and_the_links_of_a_public_working_file() {
+    let e = Example::new();
+    let f = &e.f;
+    let pushed = f.home.join("pushed");
+    fossil(
+        &f.home,
+        &f.home,
+        &["clone", &f.repo_text(), pushed.to_str().unwrap()],
+    );
+    ok(f.w(&["v", "update", "trunk"]));
+    let task = task_with(
+        f,
+        "Secret task title",
+        &format!(
+            "Secret task text [[checkin:{}]] [[agent:x.md]] [{}]",
+            e.b1,
+            &e.a1[..10]
+        ),
+    );
+    let (key, point) = e.point(&task, &["--checkin", &e.b1]);
+    let point = point.trim_start_matches("point:").to_owned();
+    let text = format!(
+        "Plan [[agent:{PLAN}]], task [[task:{task}]], check-in [[checkin:{}]], point [[point:{point}]].\n",
+        e.b1
+    );
+    design(&e, &text);
+    let (public, _) = f.commit(&f.w, &[]);
+    let public = public.unwrap();
+    let (status, out, _) = f.links(&["--private"]);
+    assert_eq!(status, 1);
+    assert_eq!(out.lines().count(), 4, "{out}");
+    // The text of the working file names B1, the task and the point, and the clones hold that
+    // text. They hold no artifact of B1 and no C, task, change or point.
+    let secrets = [
+        e.n2.clone(),
+        e.n3.clone(),
+        key.clone(),
+        "n2 [[src/a.rs]]".to_owned(),
+        "Secret task title".to_owned(),
+        "Secret task text".to_owned(),
+        "n3 [[src/a.rs]]".to_owned(),
+        "gossil-compartment/".to_owned(),
+    ];
+    let url = format!("file://{}", f.repo.display());
+    let backlinks = |path: &Path| {
+        fossil(
+            &f.home,
+            &f.home,
+            &[
+                "sql",
+                "-R",
+                path.to_str().unwrap(),
+                "SELECT target||' '||srctype FROM backlink ORDER BY 1",
+            ],
+        )
+    };
+    for (source, clone) in [(f.repo_text(), "clone-file"), (url, "clone-url")] {
+        let clone = f.home.join(clone);
+        fossil(
+            &f.home,
+            &f.home,
+            &["clone", &source, clone.to_str().unwrap()],
+        );
+        for secret in &secrets {
+            assert!(
+                !holds(&f.home, &clone, secret),
+                "{} holds {secret}",
+                clone.display()
+            );
+        }
+        assert!(
+            holds(&f.home, &clone, &public),
+            "{} lacks the commit",
+            clone.display()
+        );
+        assert!(holds(&f.home, &clone, &text));
+        assert_eq!(backlinks(&clone), "");
+        let held = fossil(
+            &f.home,
+            &f.home,
+            &[
+                "sql",
+                "-R",
+                clone.to_str().unwrap(),
+                &format!("SELECT count(*) FROM blob WHERE uuid='{}'", e.b1),
+            ],
+        );
+        assert_eq!(held, "0\n", "{} holds B1", clone.display());
+        let tickets = fossil(
+            &f.home,
+            &f.home,
+            &[
+                "sql",
+                "-R",
+                clone.to_str().unwrap(),
+                "SELECT count(*) FROM ticket",
+            ],
+        );
+        assert_eq!(tickets, "0\n");
+    }
+    fossil(
+        &f.home,
+        &f.home,
+        &["push", pushed.to_str().unwrap(), "-R", &f.repo_text()],
+    );
+    for secret in &secrets {
+        assert!(!holds(&f.home, &pushed, secret), "the push holds {secret}");
+    }
+    assert!(holds(&f.home, &pushed, &text));
+    assert_eq!(backlinks(&pushed), "");
+    assert_eq!(backlinks(&f.repo), "");
+    // A rebuild of a copy fills `backlink` only from Fossil's hash links, and never from a
+    // wikilink of a working file or of a task.
+    let copy = f.home.join("copy.gossil");
+    std::fs::copy(&f.repo, &copy).unwrap();
+    fossil(&f.home, &f.home, &["rebuild", copy.to_str().unwrap()]);
+    let rebuilt = backlinks(&copy);
+    assert!(!rebuilt.contains(&e.b1[..10]), "{rebuilt}");
+    // WKL-T19: a clone with the private artifacts and a ticket configuration import read the
+    // `[HASH]` link of the task, and no wikilink.
+    let private = f.home.join("private.fossil");
+    fossil(
+        &f.home,
+        &f.home,
+        &[
+            "clone",
+            "--no-open",
+            "--private",
+            &f.repo_text(),
+            private.to_str().unwrap(),
+        ],
+    );
+    let found = backlinks(&private);
+    assert!(found.contains(&format!("{} 1", &e.a1[..10])), "{found}");
+    assert!(!found.contains(&e.b1[..10]), "{found}");
+    let imported = f.home.join("imported.gossil");
+    std::fs::copy(&f.repo, &imported).unwrap();
+    let settings = f.home.join("ticket.cfg");
+    fossil(
+        &f.home,
+        &f.home,
+        &[
+            "configuration",
+            "export",
+            "ticket",
+            settings.to_str().unwrap(),
+            "-R",
+            imported.to_str().unwrap(),
+        ],
+    );
+    fossil(
+        &f.home,
+        &f.home,
+        &[
+            "configuration",
+            "import",
+            settings.to_str().unwrap(),
+            "-R",
+            imported.to_str().unwrap(),
+        ],
+    );
+    let found = backlinks(&imported);
+    assert_eq!(found, format!("{} 1\n", &e.a1[..10]));
+    f.verify();
+}
+
+#[test]
+fn wkl_t20_before_a_land_the_check_reads_the_tip_of_the_branch() {
+    let f = Fixture::new();
+    write(&f.w, PLAN, "plan\n");
+    write(&f.w, "docs/c.md", &format!("Plan: [[agent:{PLAN}]]\n"));
+    ok(f.w(&["v", "add", "--path", PLAN, "--path", "docs/c.md"]));
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "feat"]));
+    // An unsaved edit drops the link on disk, and the tip of the branch still holds it.
+    write(&f.w, "docs/c.md", "Plan: see the agent\n");
+    let (status, out, err) = f.links(&["--private"]);
+    assert_eq!((status, out.as_str()), (0, ""), "{err}");
+    let (status, out, err) = f.links(&["--private", "-r", "feat"]);
+    assert_eq!(status, 1, "{err}");
+    assert!(
+        out.starts_with(&format!(
+            "docs/c.md:1:7 [[agent:{PLAN}]] -> agent {PLAN} at "
+        )),
+        "{out}"
+    );
+    f.verify();
+}
+
+/// Give finite admission ceilings that every fixture fits, for a call of the library.
+fn library_limits() -> gossil::storage::AdmissionLimits {
+    gossil::storage::AdmissionLimits {
+        content: gossil::storage::Limits {
+            max_stored_bytes: 1 << 20,
+            max_output_bytes: 1 << 20,
+            max_total_stored_bytes: 64 << 20,
+            max_total_decoded_bytes: 256 << 20,
+        },
+        parser: gossil::artifact::ParseLimits {
+            input_bytes: 4 << 20,
+            cards: 65536,
+            owned_bytes: 16 << 20,
+            entries: 8192,
+        },
+    }
+}
+
+/// Give the tracking ceilings of a call of the library, with a largest text of `retained`
+/// bytes.
+fn library_tracking(retained: u64) -> gossil::storage::TrackingLimits {
+    gossil::storage::TrackingLimits {
+        paths: 128,
+        path_bytes: 4096,
+        components: 32,
+        retained_bytes: retained,
+        io_buffer_bytes: 1024,
+    }
+}
+
+/// The library refuses by itself each form that the command line refuses first, reads a
+/// task source over a Git worktree, and lists a text over the ceiling of one artifact by its
+/// reason (WKL-08, WKL-12, WKL-13 and WKL-14). A prefix that names two tasks lists both, and
+/// the path forms with `--repository` and no working copy exit 69.
+#[test]
+fn the_library_refuses_each_form_and_lists_a_source_over_the_ceiling() {
+    let f = Fixture::new();
+    let web = f.home.join("web");
+    std::fs::create_dir(&web).unwrap();
+    git(&f.home, &web, &["init", "-q", "-b", "main"]);
+    ok(f.run(
+        &f.home,
+        &[
+            "v",
+            "open",
+            "--repository",
+            &f.repo_text(),
+            "--checkout",
+            "web",
+            "--root",
+            web.to_str().unwrap(),
+        ],
+    ));
+    let task = task_with(
+        &f,
+        "Long",
+        "[[a.md]] and a description of more than four bytes",
+    );
+    let source = [format!("task:{task}")];
+    let other = ["checkin:abcd".to_owned()];
+    let paths = ["a.md".to_owned()];
+    let none: [String; 0] = [];
+    let before = f.dump();
+    let request = |entities, paths, compartment, private| gossil::storage::LinksRequest {
+        version: None,
+        paths,
+        compartment,
+        markdown: false,
+        entities,
+        private,
+    };
+    let refusals = [
+        (
+            Some("w"),
+            request(&source[..], &paths[..], None, false),
+            "with no --path",
+        ),
+        (
+            Some("w"),
+            request(&none[..], &none[..], Some("agent"), true),
+            "takes no --compartment",
+        ),
+        (
+            None,
+            request(&none[..], &none[..], None, false),
+            "no working copy holds the current folder",
+        ),
+        (
+            Some("w"),
+            request(&other[..], &none[..], None, false),
+            "links takes a source",
+        ),
+        (
+            Some("web"),
+            request(&none[..], &none[..], None, false),
+            "over a Git worktree",
+        ),
+    ];
+    let repo = f.repo.clone();
+    let report = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut owner =
+                gossil::storage::LocalOwnerRepository::open_read_only(&repo, library_limits())
+                    .await
+                    .unwrap();
+            for (checkout, request, words) in refusals {
+                let error = owner
+                    .resolve_links(
+                        checkout,
+                        request,
+                        library_limits(),
+                        library_tracking(1 << 20),
+                    )
+                    .await
+                    .unwrap_err();
+                let cause = std::error::Error::source(&error).unwrap().to_string();
+                assert!(cause.contains(words), "{cause}");
+                assert_eq!(cause, error.to_string());
+            }
+            // Over a Git worktree a task source is read, and a text over the ceiling of one
+            // artifact is listed by its reason.
+            owner
+                .resolve_links(
+                    Some("web"),
+                    request(&source[..], &none[..], None, false),
+                    library_limits(),
+                    library_tracking(4),
+                )
+                .await
+                .unwrap()
+        });
+    assert_eq!(f.dump(), before, "a call of the library changed a row");
+    assert_eq!(report.sources.len(), 1);
+    assert_eq!(report.sources[0].path, format!("task:{task}"));
+    assert_eq!(
+        report.sources[0].links.as_ref().unwrap_err(),
+        "the text is larger than the ceiling of one artifact, 4 bytes"
+    );
+    // A prefix of a source that names two tasks lists both as candidates.
+    let first = &task[..1];
+    let mut twin = None;
+    for index in 0..400 {
+        let id = full(
+            &f,
+            ok(f.w(&["i", "task", "create", "-q", "-d", "x", &format!("T{index}")])).trim(),
+        );
+        if id[..1] == *first {
+            twin = Some(id);
+            break;
+        }
+    }
+    let twin = twin.expect("a task that shares the first letter");
+    let (status, out, err) = f.links(&[&format!("task:{first}")]);
+    assert_eq!(status, 1, "{err}");
+    assert!(
+        out.starts_with(&format!("task:{first}: cannot read: "))
+            && out.contains("; candidates: ")
+            && out.contains(&task[..8])
+            && out.contains(&twin[..8]),
+        "{out}"
+    );
+    // With `--repository` and no working copy, a path form exits 69 and reads nothing.
+    for args in [&[][..], &["--private"]] {
+        let mut all = vec!["--repository", f.repo.to_str().unwrap()];
+        all.extend_from_slice(args);
+        let (status, out, err) = f.links_in(&f.home, &all);
+        assert_eq!((status, out.as_str()), (69, ""), "{err}");
+        assert!(
+            err.contains("no working copy holds the current folder") && err.contains("WKL-14"),
+            "{err}"
+        );
+    }
+    f.verify();
 }

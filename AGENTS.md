@@ -34,19 +34,28 @@ Read and follow @.agents/instructions/prose.md
   break or a leading `/`, comes in `Wikilink::parsed`. It reads no SQLite file and
   does no I/O. `KindWord::of` tells a kind word from a prefix. The cases are in
   `tests/support/wikilink.rs`, and its guide is `docs/wikilink.md`.
-- Links: `gos v links`, in `src/vcs_links.rs` and `src/storage/repository/links.rs`, builds the
-  first half of slice 2 of the wikilinks amendment. `resolve_links` reads, in one snapshot of
+- Links: `gos v links`, in `src/vcs_links.rs` and `src/storage/repository/links.rs`, builds
+  slice 2 of the wikilinks amendment. `resolve_links` reads, in one snapshot of
   `open_read_only`, the Markdown working files of the code and of each native compartment that the
   working copy shows, or of `-r VERSION`. It resolves each link to a path, a folder, a task, an
   artifact, a change, a check-in or a point. With `-r`, each compartment resolves at the paired C
   of the version through `AtHead::Paired` of `part_at`, also at the head (WKL-05). With no `-r`, a
   pending add counts, an rm-marked path does not, and each compartment resolves at the C that the
-  working copy shows. `point_candidates` of `change_at.rs` lists the points of a prefix. The
-  command exits 0, 1, 64, 69 or 78. It exits 69 at a root that holds `.git`, with `--repository`
-  and no working copy, for `--private` and for a source `task:ID`, `artifact:ID` or `change:ID`,
-  which the second half adds.
+  working copy shows. `point_candidates` of `change_at.rs` lists the points of a prefix.
+  `LinksRequest.entities` reads the title and the description of a task, or the title and the body
+  of an artifact or a change (`entity_sources`), as `gos v links task:ID|artifact:ID|change:ID`.
+  Their path links resolve in the working copy where the command runs, and are refused by name
+  with `--repository` and no working copy and over a Git worktree (WKL-08, WKL-13).
+  `LinksRequest.private` is the check `gos v links --private` (WKL-12): `listed` keeps a refused
+  link, a private target and a short body (`ResolvedLink.short`), and no path of the code that the
+  tree of the check holds. `visible` of `vcs_links.rs` escapes the control characters and the
+  bidirectional controls of each row of text. The command exits 0, 1, 64, 69 or 78. It exits 69
+  for a path form at a root that holds `.git` and with `--repository` and no working copy, and 64
+  for `--private` with `--compartment`, a source of the second form or a `--path` of a working
+  file of a compartment (`StorageError::usage`).
   `check_name` of `vcs_compartment.rs` refuses each kind word as the name of a new compartment.
-  `tests/links_cli.rs` holds WKL-T02 to WKL-T27, less the cases of the second half.
+  `tests/links_cli.rs` holds WKL-T02 to WKL-T29, and its ignored oracle of WKL-T18 and WKL-T19,
+  which `just tutorial-fossil` runs, checks the clones and the backlinks with stock Fossil.
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
   tickets and the artifact and project kinds. `src/task_ticket.rs` holds the
   task kind. `src/storage/issue_ticket.rs` stores one private task or project
@@ -1554,7 +1563,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.90.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.91.0. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

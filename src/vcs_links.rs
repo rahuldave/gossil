@@ -1,15 +1,22 @@
 //! Adapt `links`, which lists the wikilinks of the Markdown working files of a working copy,
-//! each with its target or the reason that it names none.
+//! or of the text of a task, an artifact or a change, each with its target or the reason that
+//! it names none.
 //!
 //! `links` reads the repository and the checkout from the locator of the current folder, as
 //! the other `vcs` commands do, and each `--path PATH` relative to the current folder. It
-//! builds `gos v links` of WKL-08 and WKL-14 of the wikilinks amendment for the working files
-//! of the code and of the native compartments. The read runs in one read snapshot, takes no
-//! write lock and changes nothing.
+//! builds `gos v links` of WKL-08, WKL-12 and WKL-14 of the wikilinks amendment. So it reads
+//! the working files of the code and of the native compartments, and the sources `task:ID`,
+//! `artifact:ID` and `change:ID`, and it runs the check `--private`. The read runs in one read
+//! snapshot, takes no write lock and changes nothing.
 //!
 //! The command exits 0 when every link resolves, and 1 when a link is refused or a source
-//! cannot be read. It exits 64 for a usage error, 69 over a Git worktree and for a form that
-//! this build lacks, and 78 for a SQLite file that admission refuses.
+//! cannot be read. With `--private` it exits 1 when it lists a link or a source. It exits 64
+//! for a usage error, 69 for a path form over a Git worktree or with `--repository` and no
+//! working copy, and 78 for a SQLite file that admission refuses.
+//!
+//! Each row of text escapes the control characters and the bidirectional controls of what it
+//! prints, by `visible`, so a working file or a ticket cannot send an escape sequence to the
+//! terminal. `--json` escapes them as JSON does.
 //!
 //! ## Recommendations
 //! Keep the output one row for each link, so that a script can read it with `--json`.
@@ -21,16 +28,21 @@ use std::{ffi::OsString, io::Write, path::PathBuf, process::ExitCode};
 type Error = Box<dyn std::error::Error>;
 
 /// The grammar of the command.
-const USAGE: &str = "Usage: gos v links [--path PATH ...] [-r VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]";
+const USAGE: &str = "Usage: gos v links [--path PATH ...] [-r VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]
+       gos v links --private [--path PATH ...] [-r VERSION] [--markdown] [--json]
+       gos v links task:ID|artifact:ID|change:ID ... [-r VERSION] [--json] [--repository REPO]";
 
-/// The words of a form of the second half of slice 2, which this build lacks.
-const LATER: &str = "this build reads the links of working files only; the sources task:ID, artifact:ID and change:ID and the check --private come in the next build of the wikilinks amendment";
+/// The bidirectional controls of Unicode, which reorder the text that a terminal shows.
+const BIDI: [char; 12] = [
+    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
 
 /// The words of the path forms over a Git worktree (WKL-13).
 const GIT: &str = "gos v links reads no working file over a Git worktree in this build, because no code card pairs a check-in C with a Git commit yet; WKL-13 of the wikilinks amendment says so; nothing was read";
 
-/// The words of `--repository` with no working copy, before the entity sources are built.
-const NO_WORKING_COPY: &str = "gossil: gos v links reads the working files of a working copy, and no working copy holds the current folder; with --repository and no working copy, this build reads no link, because the sources task:ID, artifact:ID and change:ID come in its next build";
+/// The words of a path form with `--repository` and no working copy (WKL-14).
+const NO_WORKING_COPY: &str = "gossil: gos v links reads the working files of a working copy, and no working copy holds the current folder; with --repository and no working copy it reads only a source task:ID, artifact:ID or change:ID (WKL-14 of the wikilinks amendment)";
 
 /// The parsed command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,12 +59,16 @@ struct Options {
     markdown: bool,
     /// Print one JSON object for each row.
     json: bool,
+    /// List only the links of the check of WKL-12.
+    private: bool,
+    /// The sources of the second form, such as `task:lpsw`, in the order given.
+    entities: Vec<String>,
 }
 
 /// A refusal of the command line, with its exit status.
 #[derive(Debug, PartialEq, Eq)]
 struct Refused {
-    /// 64 for a usage error, 69 for a form that this build lacks.
+    /// 64 for a usage error.
     status: u8,
     /// The words.
     words: String,
@@ -76,9 +92,10 @@ fn usage(words: impl std::fmt::Display) -> Refused {
 /// # Returns
 /// The options.
 /// # Errors
-/// Refuses `--private` and a source of a task, an artifact or a change with status 69, and
-/// each other unknown or repeated option, a positional word, a missing value and a value
-/// that is not UTF-8 with status 64.
+/// Refuses with status 64 each unknown or repeated option, a positional word other than a
+/// source `task:ID`, `artifact:ID` or `change:ID`, a missing value, a value that is not
+/// UTF-8, a source of the second form beside `--path`, `--compartment`, `--markdown` or
+/// `--private`, and `--private` with `--compartment`.
 fn options(args: &[OsString]) -> Result<Options, Refused> {
     let mut parsed = Options {
         repository: None,
@@ -87,6 +104,8 @@ fn options(args: &[OsString]) -> Result<Options, Refused> {
         compartment: None,
         markdown: false,
         json: false,
+        private: false,
+        entities: Vec::new(),
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -119,30 +138,80 @@ fn options(args: &[OsString]) -> Result<Options, Refused> {
             }
             "--markdown" if !parsed.markdown => parsed.markdown = true,
             "--json" if !parsed.json => parsed.json = true,
-            "--private" => {
-                return Err(Refused {
-                    status: 69,
-                    words: format!("gossil: links --private is not built yet: {LATER}"),
-                });
-            }
+            "--private" if !parsed.private => parsed.private = true,
             _ if ["task:", "artifact:", "change:"]
                 .iter()
                 .any(|kind| text.starts_with(kind)) =>
             {
-                return Err(Refused {
-                    status: 69,
-                    words: format!("gossil: links {text} is not built yet: {LATER}"),
-                });
+                parsed.entities.push(text.to_owned());
             }
             _ if !text.starts_with('-') => {
                 return Err(usage(format!(
-                    "links names each working file with --path PATH, not {text:?}"
+                    "links names each working file with --path PATH, and a source as task:ID, artifact:ID or change:ID, not {:?}",
+                    visible(text)
                 )));
             }
-            _ => return Err(usage(format!("unknown or duplicate links option {text}"))),
+            _ => {
+                return Err(usage(format!(
+                    "unknown or duplicate links option {}",
+                    visible(text)
+                )));
+            }
         }
     }
+    if !parsed.entities.is_empty()
+        && (!parsed.paths.is_empty()
+            || parsed.compartment.is_some()
+            || parsed.markdown
+            || parsed.private)
+    {
+        return Err(usage(
+            "a source task:ID, artifact:ID or change:ID takes no --path, --compartment, --markdown or --private: --private checks the working files of the code, and no task is public",
+        ));
+    }
+    if parsed.private && parsed.compartment.is_some() {
+        return Err(usage(
+            "links --private reads the working files of the code alone, and takes no --compartment, because no compartment is public",
+        ));
+    }
     Ok(parsed)
+}
+
+/// Escape what a row of text prints, so that a working file or a ticket cannot send an
+/// escape sequence to the terminal or reorder the row.
+///
+/// A line feed, a carriage return and a tab print as `\n`, `\r` and `\t`. Each other control
+/// character, U+0000 to U+001F and U+007F to U+009F, and each bidirectional control, U+061C,
+/// U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069, prints as `\u{HEX}`, as Rust writes
+/// it. Each other character, a backslash included, prints as it is, so `--json` is the exact
+/// form of a text that holds `\u{`.
+/// # Arguments
+/// * `text` - The text.
+/// # Returns
+/// The text with each such character escaped.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() || BIDI.contains(&c) => {
+                out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape a message of standard error by the rule of [`visible`], and keep its line feeds.
+/// # Arguments
+/// * `text` - The message.
+/// # Returns
+/// The message, each of its rows escaped.
+fn visible_lines(text: &str) -> String {
+    text.split('\n').map(visible).collect::<Vec<_>>().join("\n")
 }
 
 /// Give the short form of a hash.
@@ -327,9 +396,10 @@ fn target_json(target: &LinkTarget) -> serde_json::Value {
 /// * `source` - The source of the link.
 /// * `link` - The link.
 /// * `json` - Whether to give a JSON object.
+/// * `private` - Whether the row is one of the check `--private`, which names a short body.
 /// # Returns
-/// The row, with no newline.
-fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool) -> String {
+/// The row, with no newline. A row of text is not yet escaped by [`visible`].
+fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool, private: bool) -> String {
     if json {
         let (resolved, refusal) = match &link.result {
             Ok(target) => (target_json(target), serde_json::Value::Null),
@@ -343,7 +413,8 @@ fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool) -> String {
             "column": link.column, "offset": link.offset, "written": link.written,
             "kind": if link.kind == LinkKind::Embed { "embed" } else { "link" },
             "target": link.target, "label": link.label, "anchor": link.anchor,
-            "anchor_checked": false, "resolved": resolved, "refusal": refusal,
+            "anchor_checked": false, "short": link.short, "resolved": resolved,
+            "refusal": refusal,
         })
         .to_string();
     }
@@ -352,7 +423,7 @@ fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool) -> String {
         source_name(source),
         link.line,
         link.column,
-        link.written.replace(['\n', '\r'], " ")
+        link.written
     );
     match &link.result {
         Ok(target) => row.push_str(&describe(target)),
@@ -362,6 +433,13 @@ fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool) -> String {
                 row.push_str(&format!("; candidates: {}", refusal.candidates.join(", ")));
             }
         }
+    }
+    if let (true, Some(length), Ok(target)) = (private, link.short, &link.result) {
+        let unit = match target {
+            LinkTarget::Checkin { .. } | LinkTarget::Point { .. } => "digits",
+            _ => "letters",
+        };
+        row.push_str(&format!(", a prefix of {length} {unit}"));
     }
     if let Some(anchor) = &link.anchor {
         row.push_str(&format!(", anchor {anchor:?} unchecked"));
@@ -373,19 +451,32 @@ fn link_row(source: &LinkSource, link: &ResolvedLink, json: bool) -> String {
 /// # Arguments
 /// * `report` - The report.
 /// * `json` - Whether to print JSON objects.
+/// * `private` - Whether the report is the check `--private`, which lists only the links that
+///   it finds, so that each listed link makes the command fail.
 /// * `out` - Standard output.
 /// # Returns
-/// True when every link resolved and every source was read.
+/// True when every link resolved and every source was read, and with `private` when the
+/// report lists no link and no source.
 /// # Errors
 /// Refuses a failed write.
-fn print(report: &LinksReport, json: bool, out: &mut dyn Write) -> std::io::Result<bool> {
+fn print(
+    report: &LinksReport,
+    json: bool,
+    private: bool,
+    out: &mut dyn Write,
+) -> std::io::Result<bool> {
     let mut clean = true;
     for source in &report.sources {
         match &source.links {
             Ok(links) => {
                 for link in links {
-                    clean &= link.result.is_ok();
-                    writeln!(out, "{}", link_row(source, link, json))?;
+                    clean &= link.result.is_ok() && !private;
+                    let row = link_row(source, link, json, private);
+                    if json {
+                        writeln!(out, "{row}")?;
+                    } else {
+                        writeln!(out, "{}", visible(&row))?;
+                    }
                 }
             }
             Err(reason) => {
@@ -396,7 +487,8 @@ fn print(report: &LinksReport, json: bool, out: &mut dyn Write) -> std::io::Resu
                     });
                     writeln!(out, "{row}")?;
                 } else {
-                    writeln!(out, "{}: cannot read: {reason}", source_name(source))?;
+                    let row = visible(&format!("{}: cannot read: {reason}", source_name(source)));
+                    writeln!(out, "{row}")?;
                 }
             }
         }
@@ -404,50 +496,61 @@ fn print(report: &LinksReport, json: bool, out: &mut dyn Write) -> std::io::Resu
     Ok(clean)
 }
 
-/// Choose the exit status of a failure, as the product entry does.
+/// Choose the exit status of a failure, as the product entry does, and print the failure
+/// with each row escaped by [`visible`].
 /// # Arguments
 /// * `error` - The failure.
 /// # Returns
-/// 78 for a SQLite file that admission refuses, 69 for a request that this build lacks, and
-/// 1 for each other failure.
+/// 78 for a SQLite file that admission refuses, 69 for a request that this build lacks, 64
+/// for a request whose form the command does not take, and 1 for each other failure.
 fn failed(error: &(dyn std::error::Error + 'static)) -> ExitCode {
-    eprintln!("{error}");
+    eprintln!("{}", visible_lines(&error.to_string()));
     if crate::storage::unusable(error) {
         ExitCode::from(78)
     } else if crate::storage::unsupported(error) {
         ExitCode::from(69)
+    } else if crate::storage::usage_refused(error) {
+        ExitCode::from(64)
     } else {
         ExitCode::FAILURE
     }
 }
 
-/// Find the working copy of the current folder, and refuse a Git worktree and a SQLite
-/// file with no working copy.
+/// Find the working copy of the current folder, and refuse a path form over a Git worktree
+/// or with a SQLite file and no working copy.
 /// # Arguments
 /// * `repository` - The value of `--repository`, if any.
+/// * `entities` - Whether the command reads sources of the second form, which need no
+///   working copy and read over a Git worktree.
 /// # Returns
-/// The repository and the checkout.
+/// The repository, and the checkout or `None` for `--repository` with no working copy.
 /// # Errors
-/// Refuses `.git` at the root and `--repository` with no working copy with status 69, and
-/// the refusals of [`crate::vcs_open::infer_selection`].
-fn selection(repository: Option<PathBuf>) -> Result<(PathBuf, String), Error> {
+/// Refuses a path form at a root that holds `.git`, and with `--repository` and no working
+/// copy, with status 69, and the refusals of [`crate::vcs_open::infer_selection`].
+fn selection(
+    repository: Option<PathBuf>,
+    entities: bool,
+) -> Result<(PathBuf, Option<String>), Error> {
     let here = std::fs::canonicalize(std::env::current_dir()?)?;
-    match crate::vcs_open::marker(&here)? {
-        Some((root, Some(_))) => {
-            if std::fs::symlink_metadata(root.join(".git")).is_ok() {
+    match (crate::vcs_open::marker(&here)?, repository) {
+        (None, Some(repository)) if entities => Ok((repository, None)),
+        (None, Some(_)) => Err(Box::new(crate::storage::Unsupported(
+            NO_WORKING_COPY.to_owned(),
+        ))),
+        // With no marker and no `--repository`, `infer_selection` gives its refusal.
+        (marker, repository) => {
+            if let Some((root, Some(_))) = &marker
+                && !entities
+                && std::fs::symlink_metadata(root.join(".git")).is_ok()
+            {
                 return Err(Box::new(crate::storage::Unsupported(format!(
                     "gossil: {GIT}"
                 ))));
             }
+            let (repository, checkout) = crate::vcs_open::infer_selection(repository, None)?;
+            Ok((repository, Some(checkout)))
         }
-        None if repository.is_some() => {
-            return Err(Box::new(crate::storage::Unsupported(
-                NO_WORKING_COPY.to_owned(),
-            )));
-        }
-        _ => {}
     }
-    crate::vcs_open::infer_selection(repository, None)
 }
 
 /// Run `links`.
@@ -465,10 +568,11 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::from(refused.status);
         }
     };
-    let (repository, checkout) = match selection(options.repository.clone()) {
-        Ok(found) => found,
-        Err(error) => return failed(&*error),
-    };
+    let (repository, checkout) =
+        match selection(options.repository.clone(), !options.entities.is_empty()) {
+            Ok(found) => found,
+            Err(error) => return failed(&*error),
+        };
     let paths = match crate::vcs_open::tree_paths(options.paths.clone()) {
         Ok(paths) => paths,
         Err(error) => return failed(&*error),
@@ -482,16 +586,33 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
             options.clone(),
         );
         async move {
-            let (mut owner, view) =
-                crate::vcs_open::admit_existing_read(repository, checkout).await?;
+            let (mut owner, checkout) = match checkout {
+                Some(checkout) => {
+                    let (owner, view) =
+                        crate::vcs_open::admit_existing_read(repository, checkout).await?;
+                    (owner, Some(view.checkout_id))
+                }
+                // A source of the second form reads a SQLite file with no working copy.
+                None => (
+                    crate::vcs_open::open_owner(
+                        &repository,
+                        crate::vcs_open::limits(),
+                        crate::vcs_open::Access::Read,
+                    )
+                    .await?,
+                    None,
+                ),
+            };
             let report = owner
                 .resolve_links(
-                    &view.checkout_id,
+                    checkout.as_deref(),
                     LinksRequest {
                         version: options.version.as_deref(),
                         paths: &paths,
                         compartment: options.compartment.as_deref(),
                         markdown: options.markdown,
+                        entities: &options.entities,
+                        private: options.private,
                     },
                     crate::vcs_open::limits(),
                     tracking,
@@ -512,7 +633,7 @@ pub(crate) fn run(args: &[OsString]) -> ExitCode {
         Err(error) => return failed(&*error),
     };
     let mut stdout = std::io::stdout().lock();
-    match print(&report, options.json, &mut stdout).and_then(|clean| {
+    match print(&report, options.json, options.private, &mut stdout).and_then(|clean| {
         stdout.flush()?;
         Ok(clean)
     }) {
@@ -557,11 +678,29 @@ mod tests {
         assert!(parsed.markdown && parsed.json);
         assert_eq!(parsed.repository, Some(PathBuf::from("r")));
         assert_eq!(options(&[]).unwrap().paths, Vec::<String>::new());
+        let parsed = options(&args(&["task:lpsw", "change:kq", "-r", "v", "--json"])).unwrap();
+        assert_eq!(parsed.entities, ["task:lpsw", "change:kq"]);
+        assert!(
+            options(&args(&["--private", "--path", "d"]))
+                .unwrap()
+                .private
+        );
         for (extra, status, words) in [
-            (&["--private"][..], 69, "--private is not built yet"),
-            (&["task:lpsw"], 69, "task:lpsw is not built yet"),
-            (&["change:kq"], 69, "not built yet"),
-            (&["artifact:kq"], 69, "not built yet"),
+            (&["--private", "--private"][..], 64, "duplicate"),
+            (&["task:lpsw", "--path", "a"], 64, "takes no --path"),
+            (&["task:lpsw", "--private"], 64, "no task is public"),
+            (&["artifact:kq", "--markdown"], 64, "takes no --path"),
+            (
+                &["change:kq", "--compartment", "agent"],
+                64,
+                "takes no --path",
+            ),
+            (
+                &["--private", "--compartment", "agent"],
+                64,
+                "no compartment is public",
+            ),
+            (&["Task:kq"], 64, "not \"Task:kq\""),
             (&["x.md"], 64, "not \"x.md\""),
             (&["--frob"], 64, "unknown or duplicate links option --frob"),
             (&["--json", "--json"], 64, "duplicate"),
@@ -591,6 +730,7 @@ mod tests {
             target: "a.md".into(),
             label: None,
             anchor: Some("Top".into()),
+            short: None,
             result,
         };
         let source = LinkSource {
@@ -609,7 +749,7 @@ mod tests {
             privacy: Privacy::Public,
         };
         assert_eq!(
-            link_row(&source, &link(Ok(path.clone())), false),
+            link_row(&source, &link(Ok(path.clone())), false, false),
             "agent:n.md:2:5 [[a.md]] -> main a.md at 0123456789, purged on 2026-12-31 (public), anchor \"Top\" unchecked"
         );
         let refusal = LinkRefusal {
@@ -617,11 +757,11 @@ mod tests {
             candidates: vec!["[[main:A.md]]".into()],
         };
         assert_eq!(
-            link_row(&source, &link(Err(refusal)), false),
+            link_row(&source, &link(Err(refusal)), false, false),
             "agent:n.md:2:5 [[a.md]] -> refused: no; candidates: [[main:A.md]], anchor \"Top\" unchecked"
         );
         let json: serde_json::Value =
-            serde_json::from_str(&link_row(&source, &link(Ok(path)), true)).unwrap();
+            serde_json::from_str(&link_row(&source, &link(Ok(path)), true, false)).unwrap();
         assert_eq!(json["resolved"]["type"], "path");
         assert_eq!(json["anchor_checked"], false);
         assert_eq!(json["refusal"], serde_json::Value::Null);
@@ -631,7 +771,7 @@ mod tests {
             candidates: vec!["[[main:A.md]]".into()],
         };
         let json: serde_json::Value =
-            serde_json::from_str(&link_row(&source, &link(Err(refusal)), true)).unwrap();
+            serde_json::from_str(&link_row(&source, &link(Err(refusal)), true, false)).unwrap();
         assert_eq!(json["resolved"], serde_json::Value::Null);
         assert_eq!(json["refusal"]["reason"], "no");
         assert_eq!(
@@ -650,6 +790,124 @@ mod tests {
             privacy: Privacy::Private,
         };
         assert_eq!(describe(&none), "main d (folder) at no check-in (private)");
+    }
+
+    /// A row of text escapes each control character and each bidirectional control, and
+    /// keeps each other character, a backslash and a quote included.
+    #[test]
+    fn rows_of_text_escape_control_characters() {
+        assert_eq!(
+            visible("a\u{1b}[31mred\u{7}\u{9b}\u{0}\n\r\t\u{202e}x\\u{1b} it's \"q\" é"),
+            "a\\u{1b}[31mred\\u{7}\\u{9b}\\u{0}\\n\\r\\t\\u{202e}x\\u{1b} it's \"q\" é"
+        );
+        assert_eq!(visible_lines("a\u{1b}\nb"), "a\\u{1b}\nb");
+        let link = ResolvedLink {
+            line: 1,
+            column: 1,
+            offset: 0,
+            written: "[[x\u{1b}]2;t\u{7}|l\nm]]".into(),
+            kind: LinkKind::Link,
+            target: "x\u{1b}]2;t\u{7}".into(),
+            label: Some("l\nm".into()),
+            anchor: None,
+            short: None,
+            result: Err(LinkRefusal {
+                reason: "no part holds path x\u{1b}]2;t\u{7}".into(),
+                candidates: vec!["[[main:\u{1b}c]]".into()],
+            }),
+        };
+        let source = LinkSource {
+            part: None,
+            path: "task:kkkk".into(),
+            links: Ok(vec![link]),
+        };
+        let unreadable = LinkSource {
+            part: Some("main".into()),
+            path: "d\u{1b}.md".into(),
+            links: Err("bad \u{1b}[2J".into()),
+        };
+        let report = LinksReport {
+            sources: vec![source, unreadable],
+        };
+        let mut text = Vec::new();
+        assert!(!print(&report, false, false, &mut text).unwrap());
+        let text = String::from_utf8(text).unwrap();
+        assert!(
+            !text.chars().any(|c| c.is_control() && c != '\n'),
+            "{text:?}"
+        );
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(text.starts_with("task:kkkk:1:1 [[x\\u{1b}]2;t\\u{7}|l\\nm]] -> refused"));
+        assert!(
+            text.contains("d\\u{1b}.md: cannot read: bad \\u{1b}[2J"),
+            "{text}"
+        );
+        // JSON keeps the exact text, escaped as JSON escapes it.
+        let mut json = Vec::new();
+        print(&report, true, false, &mut json).unwrap();
+        let json = String::from_utf8(json).unwrap();
+        assert!(
+            !json.chars().any(|c| c.is_control() && c != '\n'),
+            "{json:?}"
+        );
+        let first: serde_json::Value = serde_json::from_str(json.lines().next().unwrap()).unwrap();
+        assert_eq!(first["written"], "[[x\u{1b}]2;t\u{7}|l\nm]]");
+    }
+
+    /// The check names a short body, and fails on each row that it prints.
+    #[test]
+    fn rows_of_the_check_name_a_short_body() {
+        let link = |target: LinkTarget| ResolvedLink {
+            line: 1,
+            column: 1,
+            offset: 0,
+            written: "[[x]]".into(),
+            kind: LinkKind::Link,
+            target: "x".into(),
+            label: None,
+            anchor: None,
+            short: Some(12),
+            result: Ok(target),
+        };
+        let source = LinkSource {
+            part: Some("main".into()),
+            path: "a.md".into(),
+            links: Ok(Vec::new()),
+        };
+        let checkin = link(LinkTarget::Checkin {
+            hash: "ab".repeat(20),
+            part: "main".into(),
+            branch: Some("trunk".into()),
+            unavailable: Vec::new(),
+            privacy: Privacy::Public,
+        });
+        assert!(
+            link_row(&source, &checkin, false, true).ends_with("(public), a prefix of 12 digits")
+        );
+        assert!(link_row(&source, &checkin, false, false).ends_with("(public)"));
+        let task = link(LinkTarget::Task {
+            id: "k".repeat(32),
+            title: "T".into(),
+            status: "open".into(),
+            privacy: Privacy::Private,
+        });
+        assert!(
+            link_row(&source, &task, false, true).ends_with("(private), a prefix of 12 letters")
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&link_row(&source, &task, true, true)).unwrap();
+        assert_eq!(json["short"], 12);
+        let report = LinksReport {
+            sources: vec![LinkSource {
+                links: Ok(vec![task]),
+                ..source.clone()
+            }],
+        };
+        assert!(!print(&report, false, true, &mut Vec::new()).unwrap());
+        let empty = LinksReport {
+            sources: vec![source],
+        };
+        assert!(print(&empty, false, true, &mut Vec::new()).unwrap());
     }
 
     /// The parser refuses an argument or a value that is not UTF-8, and takes `--repository`

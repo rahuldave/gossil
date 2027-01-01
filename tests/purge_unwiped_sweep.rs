@@ -107,6 +107,10 @@ const CASES: &[Case] = &[
     case(&["v", "log", "--format", "text"], Kind::Read),
     case(&["v", "cat", "--path", "a.txt"], Kind::Read),
     case(&["v", "links", "--path", "a.txt", "--markdown"], Kind::Read),
+    case(
+        &["v", "links", "--private", "--path", "a.txt", "--markdown"],
+        Kind::Read,
+    ),
     case(&["v", "diff"], Kind::Read),
     case(&["v", "status", "--compartment", "main"], Kind::Read),
     case(&["v", "diff", "--compartment", "main"], Kind::Read),
@@ -350,6 +354,15 @@ const CASES: &[Case] = &[
     case(&["i", "task", "list"], Kind::Read),
     case(&["i", "task", "list", "--branch", "trunk"], Kind::Read),
     case(&["i", "task", "show", "{task}"], Kind::Read),
+    case(&["v", "links", "task:{task}"], Kind::Read),
+    // No working copy holds `source`, so the source of a task opens the SQLite file alone.
+    Case {
+        args: &["v", "links", "--repository", "{repo}", "task:{task}"],
+        dir: "source",
+        kind: Kind::Read,
+        status: 0,
+        edit: false,
+    },
     case(&["v", "change", "start", "task:{task}"], Kind::Write),
     case(
         &["v", "change", "start", "task:{task}", "--path", "{source}"],

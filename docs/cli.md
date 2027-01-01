@@ -5214,11 +5214,13 @@ or that matches two or more Git commits or check-ins. Each option of `change` al
 
 ```sh
 gos v links [--path PATH]... [-r|--revision VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]
+gos v links --private [--path PATH]... [-r|--revision VERSION] [--markdown] [--json]
+gos v links task:ID|artifact:ID|change:ID ... [-r|--revision VERSION] [--json] [--repository REPO]
 ```
 
-`gos v links` finds each wikilink of the Markdown working files of a working copy, and says what each one
-names in the SQLite file. A wikilink is text such as `[[agent:.agents/plan.md#Next steps|the plan]]`, as
-the [wikilink guide](wikilink.md) gives it. The command reads the working files of the code and of each
+`gos v links` finds each wikilink of the Markdown working files of a working copy, or of the text of a
+task, an artifact or a change. It says what each link names in the SQLite file. A wikilink is text such
+as `[[agent:.agents/plan.md#Next steps|the plan]]`, as the [wikilink guide](wikilink.md) gives it. The command reads the working files of the code and of each
 native compartment that the working copy shows. It reads them in one read snapshot. It takes no write
 lock, and writes no row and no artifact.
 
@@ -5233,10 +5235,22 @@ docs/design.md:2:73 [[checkin:3f9a01c2d4e5]] -> checkin 3f9a01c2d4 main trunk (p
 ```
 
 A row names a working file of a compartment with its compartment, as `agent:.agents/plan.md`. A row gives
-the first 10 digits of a hash, and `--json` gives each hash in full. A path of the code takes the privacy of the
-check-in that the command read it at. A path of a compartment is always private (WKL-11). So `private`
-means that the check-in, the task or the other target is private, though a public check-in may hold the
-same bytes. `public` means that a clone can hold the target.
+the first 10 digits of a hash, and `--json` gives each hash in full.
+
+Each row of the text output escapes each control character. So the text of a working file or a task
+cannot send an escape sequence to the terminal. A line feed, a carriage return and a tab print as
+`\n`, `\r` and `\t`. Each other control character, U+0000 to U+001F and U+007F to U+009F, prints as
+`\u{HEX}`, such as `\u{1b}` for an escape. Each bidirectional control prints as `\u{HEX}` too, because
+it would reorder the row on the screen. The bidirectional controls are U+061C, U+200E, U+200F, U+202A to
+U+202E and U+2066 to U+2069.
+
+The rule covers the whole row, which holds the link as written, the label, a path, a title and the words
+of a refusal. `--json` gives the exact text. JSON escapes only U+0000 to U+001F. So read `--json`
+with a JSON reader, and not on a terminal.
+
+A path of the code takes the privacy of the check-in that the command read it at. A path of a
+compartment is always private (WKL-11). So `private` means that the check-in, the task or the other
+target is private, though a public check-in may hold the same bytes. `public` means that a clone can hold the target.
 
 ### The sources
 
@@ -5265,6 +5279,81 @@ these:
 
 A `--path` that names no Markdown working file of the parts gives such a row too. So does a named
 working file that is not Markdown, with no `--markdown`. The command still reads each other source.
+
+### The text of a task, an artifact or a change
+
+`gos v links task:ID` reads the title and the description of a task. `artifact:ID` and `change:ID` read
+the title and the body of an artifact, so `change:ID` reads the description that `gos v change describe`
+wrote. ID is a full ID or a unique prefix of one, by the rules of the target of the same kind. The
+command takes several such sources, and reads them in the order given. It takes no `--path`,
+`--compartment`, `--markdown` or `--private` beside them, and exits 64 when one is given.
+
+The row of a link names the source with its full ID, as `task:ID:LINE:COLUMN`. The title is line 1 of
+the text, and the description or the body starts at line 2. Each is a Markdown text of its own, so a
+block of the description never joins the title. The byte offset counts the title and one line feed
+before the description. A source whose ID names no target, or two or more, gives the row
+`task:ID: cannot read: REASON`, and the command reads the next source.
+
+A path link of such a text resolves in the working copy where the command runs, at the version of the
+working copy, or at `-r VERSION`. A task is on no branch, so one link can give other bytes in a working
+copy on another branch. The command refuses a relative path, such as `[[./x.md]]`, because a task has
+no folder.
+
+With `--repository` and no working copy, the command refuses each path link by name, also with `-r`,
+and resolves each other link. It then does not read `-r`. Over a Git worktree, the command also refuses
+each path link by name and resolves each other link, because this build reads no path there (WKL-13 of
+the wikilinks amendment).
+
+```text
+$ gos v links task:lpsw
+task:lpswkmnopqrstuvwxyzklmnopqrstuvw:2:8 [[agent:.agents/plan.md]] -> agent .agents/plan.md at 8d41c07e2b (private)
+```
+
+### The check before a public commit
+
+`gos v links --private` reads the Markdown working files of the code, in the working copy or at `-r
+VERSION`. It lists these links, in the form of the rows above, and prints no other link:
+
+- each link whose target is private
+- each refused link
+- each link whose body is shorter than the full ID or hash of its target
+
+It also lists each source that it cannot read. It exits 1 when it lists a link or a source, and 0 when it
+lists none. So a user or a hook runs it before a commit on `trunk`, with no `-r`, because the commit
+records the working files on disk. Before a land, run `gos v links --private -r BRANCH`. A land publishes
+the tree of the tip of BRANCH, and not the working files. So with no `-r`, an unsaved edit or a working
+copy behind the tip can hide a link from the check.
+
+For the working file `docs/design.md` above, the check gives these rows:
+
+```text
+$ gos v links --private
+docs/design.md:1:28 [[agent:.agents/plan.md|the agent's plan]] -> agent .agents/plan.md at 8d41c07e2b (private)
+docs/design.md:2:13 [[task:lpswkmnopqrstuvwxyzklmnopqrstuvw]] -> task "Parser" open (private)
+docs/design.md:2:73 [[checkin:3f9a01c2d4e5]] -> checkin 3f9a01c2d4 main trunk (public), a prefix of 12 digits
+```
+
+A row of a short body ends in `, a prefix of N digits` for a check-in or a point, and `, a prefix of N
+letters` for a task, an artifact or a change. `--json` gives the length in the field `short` of each row.
+
+A path of the code counts as public when the tree that the check reads holds it. The same commit or land
+publishes the path with the source. At `-r VERSION` that tree is the tree of the version. With no `-r`,
+it is the tracked set of the working copy, with each pending add and without each path that `gos v rm`
+marked. So on a private branch the check does not list `[[src/a.rs]]`, and `-r BRANCH` can exit 0 before
+a land. The check lists a path of the code that the tree lacks as refused.
+
+The check takes `--path`, `-r`, `--markdown` and `--json` as `gos v links` takes them. A folder names
+only the working files of the code below it. No compartment and no task is public, so the check exits 64
+for `--compartment` and for a source `task:ID`, `artifact:ID` or `change:ID`. It also exits 64 for a
+`--path` of a working file of a compartment. It exits 69 over a Git worktree and with `--repository` and
+no working copy, as the other path forms do.
+
+The check is a help, and no guard. It sees only the links that `gos v links` sees. So it sees no link in
+a code span, a code block or an HTML comment. It also sees no link in a working file that is not
+Markdown, or in the comment of a commit.
+
+A commit and a land read no link. Plain text such as `see the plan in .agents/plan.md of agent` names
+the same things with no `[[`. The check writes nothing, and a link grants no access.
 
 At `-r VERSION`, the SQLite file may no longer hold the bytes of a working file of the version. Then the
 command stops with exit 1 and prints no row, as `gos v cat -r VERSION` stops. A stock `fossil
@@ -5315,23 +5404,25 @@ check the anchor of a link, and a row of a link with an anchor ends in `, anchor
 ### JSON
 
 `--json` prints one JSON object on each row of output, for each link. Its fields are `source`, `part`,
-`line`, `column`, `offset`, `written`, `kind`, `target`, `label`, `anchor`, `anchor_checked`,
+`line`, `column`, `offset`, `written`, `kind`, `target`, `label`, `anchor`, `anchor_checked`, `short`,
 `resolved` and `refusal`. `part` names the part of the source, `main` for the code, and is `null` for a
-`--path` that names no source. A pending add has no `checkin`. `resolved` is `null` for a refused link, and
-`refusal` holds its `reason` and its `candidates`. A source that the command cannot read gives one
-object with its `refusal`, and no link.
+`--path` that names no source. A pending add has no `checkin`.
+
+`resolved` is `null` for a refused link, and `refusal` holds its `reason` and its `candidates`. `short`
+is the length of a short body, or `null`. A source that the command cannot read gives one object with
+its `refusal`, and no link. The source of a task, an artifact or a change has the `source` `task:ID`,
+`artifact:ID` or `change:ID`, and the `part` `null`.
 
 ### Exit status
 
 The command exits 0 when every link resolves. It exits 1 when a link is refused or a source cannot be
-read, after it prints each row. It exits 64 for a usage error and 78 for a SQLite file that admission
-refuses.
+read, after it prints each row. With `--private` it exits 1 when it lists a link or a source. It exits 64
+for a usage error and 78 for a SQLite file that admission refuses.
 
-It exits 69 at a working copy whose root holds `.git`, because this build reads no path link over a Git
-worktree. It also exits 69 with `--repository` and no working copy, and for a VERSION that is a
-check-in C written over a Git worktree. Such a C names no check-in of the code. This build
-refuses `--private` and the sources `task:ID`, `artifact:ID` and `change:ID` with status 69, and the next
-build of the wikilinks amendment adds them.
+A path form exits 69 at a working copy whose root holds `.git`, because this build reads no path link
+over a Git worktree. It also exits 69 with `--repository` and no working copy, and for a VERSION that is
+a check-in C written over a Git worktree. Such a C names no check-in of the code. The command reads a
+source `task:ID`, `artifact:ID` or `change:ID` in both places, and refuses its path links by name.
 
 When `gos v verify` refuses the state of the compartments of the working copy, the command reads nothing
 and exits 1, because it would answer for the code alone. It does the same with `-r VERSION`.
