@@ -2481,7 +2481,7 @@ Each refusal comes before any write, and leaves the SQLite file as it was:
 | BRANCH does not start at the tip of `trunk`: the first parent of its first check-in is another check-in | 1 |
 | The land would drop a change of the notes of `trunk` | 1 |
 | L would add a path to `trunk` that a pattern of a compartment claims | 1 |
-| L would add a path to `trunk` that the walk of `add .` leaves out: a name that begins with a dot, or a path that `ignore-glob` or `clean-glob` matches | 1 |
+| L would add a path to `trunk` that the walk of `add .` leaves out: a name that begins with a dot, a path that `ignore-glob` or `clean-glob` matches, a name that Fossil reserves, the name of a copy of `gos v backup`, or a folder `.gossil` | 1 |
 | L would add a top-level folder or working file that the tip of `trunk` does not hold | 1 |
 | The tree of the tip of BRANCH is the tree of the tip of `trunk` | 1 |
 
@@ -2550,6 +2550,24 @@ gos v commit -m "Share src/.env"
 ```
 
 To keep such a path private, stop after the land, as for a new top-level name.
+
+The walk also leaves out these names, whatever the settings say:
+
+- A working file whose name Fossil reserves for its checkout database, such as `_FOSSIL_` or, at
+  the root, `.fos`.
+- A working file with the name of a copy of `gos v backup`, such as
+  `repo.fossil.before-restore-TIME`, which holds all private data.
+- A folder `.gossil`, in any letter case.
+
+A named add refuses each of them, so only a stock Fossil commit could put one on a private branch.
+The land refuses each such new path too, with the same status and in the same list.
+
+For such a path the refusal gives `gos v rm` and the land, and no add. It gives no add even when
+the dot-file rule or a pattern leaves the path out first. So the path stays in the private
+check-ins of the branch.
+
+The walk also leaves out a symbolic link and a folder that holds another working copy. The land
+does not try them yet.
 
 ## Fork a new working copy at a version
 
@@ -4316,7 +4334,7 @@ checkout.
 
 | Status | Case |
 | ------ | ---- |
-| 64 | A usage error. A name that is empty or blank, starts or ends with white space, starts with `-`, holds a control character, is longer than 255 bytes, or is `main` or `issues` in any letter case. A name that is a kind word of a [wikilink](wikilink.md), `task`, `artifact`, `change`, `checkin`, `point` or `git`, in any letter case, because `[[task:x]]` would then name two things. A role other than `agentic`. A pattern that is empty, starts or ends with `/` or a space, starts with `#` or `!`, holds a control character or a `.` or `..` part, or is given twice. A pattern whose first part, before the first `/`, can match the name `.gossil` in any letter case, such as `.gossil/*`, `[.]gossil/*`, `?gossil/*`, `.g*` or `*`, because the folder `.gossil` holds the files of Gossil. A `--paths-from` text that is not UTF-8 or is longer than 4 MiB, or a line that starts with `!`. |
+| 64 | A usage error. A name that is empty or blank, starts or ends with white space, starts with `-`, holds a control character, is longer than 255 bytes, or is `main` or `issues` in any letter case. A name that is a kind word of a [wikilink](wikilink.md), `task`, `artifact`, `change`, `checkin`, `point` or `git`, in any letter case, because `[[task:x]]` would then name two things. A name that holds `:`, `|`, `#`, `/`, `[[` or `]]`, or starts with `[`, because no wikilink could then use it as its prefix. A role other than `agentic`. A pattern that is empty, starts or ends with `/` or a space, starts with `#` or `!`, holds a control character or a `.` or `..` part, or is given twice. A pattern whose first part, before the first `/`, can match the name `.gossil` in any letter case, such as `.gossil/*`, `[.]gossil/*`, `?gossil/*`, `.g*` or `*`, because the folder `.gossil` holds the files of Gossil. A `--paths-from` text that is not UTF-8 or is longer than 4 MiB, or a line that starts with `!`. |
 | 74 | A `--paths-from` working file that cannot be read, or another failure to read or write. |
 | 78 | A checkout with no project, with a message to run `gos i init`. A name that a compartment or a Git entry already has, or that differs from such a name only in letter case. A pattern that another compartment holds, or a known path that two compartments would claim. |
 
@@ -5428,8 +5446,10 @@ holds the check-in HASH`. `git:OID` is refused, because a link to a Git commit i
 build.
 
 A kind word is one of the prefixes `task`, `artifact`, `change`, `checkin`, `point` and `git`. The
-command refuses each other prefix that is not `main` and names no native compartment. The refusal
-lists each prefix that a link may take. So `[[https://example.org]]` is refused. The command does not
+command refuses each other prefix that is not `main` and names no native compartment. So
+`[[https://example.org]]` is refused. The refusal lists each prefix that a link may take. The list leaves
+out a name of a compartment that an older build took with the syntax of a link, such as `a:b`, because
+no link can spell it. The command does not
 check the anchor of a link, and a row of a link with an anchor ends in `, anchor "TEXT" unchecked`.
 
 ### JSON

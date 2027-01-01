@@ -452,7 +452,11 @@ const TICKET_PUBLIC: &str = "SELECT EXISTS(SELECT 1 FROM ticket k JOIN tag g ON 
 /// Read the check-ins whose hash starts with a prefix, with the branch of each and whether it
 /// is private. A check-in that a stock `fossil purge` removed stays as a phantom that a
 /// parent link names.
-const CHECKINS: &str = "SELECT b.uuid,(SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b WHERE substr(b.uuid,1,length(?1))=?1 AND (EXISTS(SELECT 1 FROM event e WHERE e.objid=b.rid AND e.type='ci') OR (b.size<0 AND EXISTS(SELECT 1 FROM plink l WHERE l.pid=b.rid OR l.cid=b.rid))) ORDER BY 1 LIMIT 9";
+///
+/// The prefix is lowercase hex, and so is each hash of Fossil. So a hash starts with the prefix
+/// when it sorts at or after the prefix and before the prefix followed by `g`. The query reads
+/// that range of the index of the hashes, and does not scan every blob.
+const CHECKINS: &str = "SELECT b.uuid,(SELECT x.value FROM tagxref x WHERE x.rid=b.rid AND x.tagid=8 AND x.tagtype>0),EXISTS(SELECT 1 FROM private p WHERE p.rid=b.rid) FROM blob b WHERE b.uuid>=?1 AND b.uuid<?1||'g' AND (EXISTS(SELECT 1 FROM event e WHERE e.objid=b.rid AND e.type='ci') OR (b.size<0 AND EXISTS(SELECT 1 FROM plink l WHERE l.pid=b.rid OR l.cid=b.rid))) ORDER BY 1 LIMIT 9";
 
 /// Say whether a check-in is private.
 const PRIVATE: &str = "SELECT EXISTS(SELECT 1 FROM private WHERE rid=?1)";
@@ -485,6 +489,27 @@ struct Resolver<'a> {
     limits: AdmissionLimits,
 }
 
+/// Give each prefix that a link may take: the kind words, `main`, then the name of each native
+/// compartment that a link can spell.
+///
+/// A name that an older build took with the syntax of a link, such as `a:b`, is no prefix, by
+/// [`crate::wikilink::prefix_syntax`], so the list leaves it out.
+/// # Arguments
+/// * `names` - The registry ID and the name of each native compartment.
+/// # Returns
+/// The prefixes, in the order of a refusal.
+fn prefixes(names: &[(String, String)]) -> Vec<&str> {
+    let mut known: Vec<&str> = KindWord::ALL.iter().map(|word| word.as_str()).collect();
+    known.push("main");
+    known.extend(
+        names
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .filter(|name| crate::wikilink::prefix_syntax(name).is_none()),
+    );
+    known
+}
+
 impl Resolver<'_> {
     /// Give the name of the part of a branch.
     /// # Arguments
@@ -512,12 +537,9 @@ impl Resolver<'_> {
     /// # Returns
     /// The refusal, which lists each prefix that a link may take.
     fn unknown_prefix(&self, prefix: &str) -> LinkRefusal {
-        let mut known: Vec<&str> = KindWord::ALL.iter().map(|word| word.as_str()).collect();
-        known.push("main");
-        known.extend(self.names.iter().map(|(_, name)| name.as_str()));
         refused(format!(
             "the prefix {prefix:?} is no kind word, not main and no compartment; a prefix is one of: {}",
-            known.join(", ")
+            prefixes(self.names).join(", ")
         ))
     }
 
@@ -1865,6 +1887,97 @@ async fn working_sources(
 mod tests {
     //! Check the rules that need no repository.
     use super::*;
+
+    /// Give the plan of a query in a new SQLite file of catalog 25.
+    /// # Arguments
+    /// * `sql` - The query.
+    /// # Returns
+    /// The detail of each step of the plan.
+    async fn plan_of(sql: &str) -> Vec<String> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("repository");
+        let limits = crate::storage::Limits {
+            max_stored_bytes: 1 << 20,
+            max_output_bytes: 1 << 20,
+            max_total_stored_bytes: 1 << 20,
+            max_total_decoded_bytes: 1 << 20,
+        };
+        let owner = LocalOwnerRepository::initialize(
+            &path,
+            super::super::InitializeOptions {
+                repository_id: "0123456789abcdef0123456789abcdef01234567",
+                owner_id: "owner",
+                date: "2026-12-09 00:00:00",
+                user: b"Owner",
+                password: "secret",
+                sha1: false,
+                content_limits: limits,
+                parse_limits: crate::artifact::ParseLimits {
+                    input_bytes: 1 << 20,
+                    cards: 32,
+                    owned_bytes: 1 << 22,
+                    entries: 32,
+                },
+            },
+        )
+        .await
+        .unwrap();
+        drop(owner);
+        let database = libsql::Builder::new_local(&path).build().await.unwrap();
+        let connection = database.connect().unwrap();
+        let mut rows = connection
+            .query(&format!("EXPLAIN QUERY PLAN {sql}"), ["0123456789"])
+            .await
+            .unwrap();
+        let mut plan = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            plan.push(row.get::<String>(3).unwrap());
+        }
+        plan
+    }
+
+    /// The prefix queries of `checkin:` and `point:` read a range of an index, and scan no
+    /// table of every check-in or every point.
+    #[tokio::test]
+    async fn the_prefix_queries_read_a_range_of_an_index() {
+        let plan = plan_of(CHECKINS).await;
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH b USING ")
+                    && step.contains("(uuid>? AND uuid<?)")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.starts_with("SCAN b")),
+            "{plan:?}"
+        );
+        let plan = plan_of(super::super::change_at::POINT_CANDIDATES).await;
+        assert!(
+            plan.iter().any(|step| step.starts_with("SEARCH p USING ")
+                && step.contains("payload_hash>? AND payload_hash<?")),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|step| step.starts_with("SCAN p")),
+            "{plan:?}"
+        );
+    }
+
+    /// The list of prefixes leaves out a name that no link can spell.
+    #[test]
+    fn the_prefixes_leave_out_a_name_with_the_syntax_of_a_link() {
+        let names: Vec<(String, String)> = ["agent", "a:b", "a]b", "[x"]
+            .iter()
+            .enumerate()
+            .map(|(id, name)| (id.to_string(), (*name).to_owned()))
+            .collect();
+        assert_eq!(
+            prefixes(&names),
+            [
+                "task", "artifact", "change", "checkin", "point", "git", "main", "agent", "a]b"
+            ]
+        );
+    }
 
     /// A path simplifies from the folder of its source, and a path that names the root,
     /// climbs above it or passes the ceiling is refused.

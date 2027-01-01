@@ -100,6 +100,38 @@ impl KindWord {
     }
 }
 
+/// Say why a name of a compartment can never be the prefix of a link, by the syntax of [`parse`].
+///
+/// The parser ends a target at `]]`, and starts a new link at a later `[[`. It drops each `[`
+/// right after the opening `[[`. It takes the label after the first `|`, the anchor after the
+/// first `#`, and the prefix before the first `:`. A prefix that holds `/` is no prefix, so the
+/// text before the `:` is a path. A name with none of these forms comes back from
+/// `[[NAME:x.md]]` as the prefix, as written. The name must also have no white space at its ends
+/// and no line break, which the caller checks.
+/// # Arguments
+/// * `name` - The name of a compartment.
+/// # Returns
+/// The reason, or `None` when a link can use the name as its prefix.
+/// # Examples
+/// ```
+/// use gossil::wikilink::prefix_syntax;
+/// assert_eq!(prefix_syntax("agent"), None);
+/// assert_eq!(prefix_syntax("a]b[c"), None);
+/// assert!(prefix_syntax("a:b").is_some());
+/// assert!(prefix_syntax("[a").is_some());
+/// ```
+pub fn prefix_syntax(name: &str) -> Option<&'static str> {
+    if name.contains([':', '|', '#', '/']) {
+        Some("holds :, |, # or /, which a wikilink reads as syntax")
+    } else if name.starts_with('[') || name.contains("[[") {
+        Some("starts with [ or holds [[, which a wikilink reads as the start of a link")
+    } else if name.contains("]]") {
+        Some("holds ]], which ends a wikilink")
+    } else {
+        None
+    }
+}
+
 /// The part that a path names (WKL-02).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathPart<'a> {

@@ -1569,12 +1569,15 @@ impl WalkRules<'_> {
         }
     }
 
-    /// Say whether the walk of `gos v add .` would leave a path out by the dot-file rule
-    /// or by a pattern, for a path that holds no working file yet, such as a path of the
-    /// tree that `gos v land` would add to `trunk`.
+    /// Say whether the walk of `gos v add .` would leave a path out by the dot-file rule,
+    /// by a pattern or by the name of a working file, for a path that holds no working
+    /// file yet, such as a path of the tree that `gos v land` would add to `trunk`.
     ///
     /// The walk meets each folder of the path before the path, so this tries each
-    /// folder, from the root down, and then the path, by the rule of [`Pass::walk`].
+    /// folder, from the root down, and then the path, by the rule of [`Pass::walk`]. The
+    /// last name is a working file, so [`file_left_out`] tries it last, as the walk does.
+    /// It does not try a symbolic link, the SQLite file itself or a folder that holds
+    /// another working copy, which the walk finds on disk.
     /// # Arguments
     /// * `path` - A path from the root, such as `src/.env`.
     /// * `limits` - The path ceiling.
@@ -1596,6 +1599,16 @@ impl WalkRules<'_> {
             if let Some(rule) = self.leaves_out(name.as_bytes(), child, directory, limits)? {
                 return Ok(Some((child, rule)));
             }
+            // The walk never enters a folder `.gossil`, and tries the last name, a working
+            // file, by its name.
+            let left = if directory {
+                folder_left_out(name.as_bytes())
+            } else {
+                file_left_out(name.as_bytes(), end == name.len())
+            };
+            if let Some(rule) = left {
+                return Ok(Some((child, rule)));
+            }
             end += 1;
         }
         Ok(None)
@@ -1611,6 +1624,60 @@ pub(in crate::storage::repository) enum Left {
     Ignore,
     /// A pattern of `--clean` or of the setting `clean-glob` matches it.
     Clean,
+    /// It is a working file whose name Fossil reserves for its checkout database, by
+    /// [`fossil_reserved`].
+    Reserved,
+    /// It is a working file whose name is that of a copy of `gos v backup`, by
+    /// [`backup_copy`].
+    Backup,
+    /// It is a folder `.gossil`, in any letter case, by [`folder_left_out`].
+    Gossil,
+}
+
+/// Say whether the walk of `gos v add` leaves a folder out by its name alone, whatever the
+/// options and the settings say. It never enters a folder `.gossil`, in any letter case,
+/// which holds the locator of a working copy. A named add refuses a path in one too.
+/// # Arguments
+/// * `name` - The last name of the folder.
+/// # Returns
+/// [`Left::Gossil`] for such a name, else `None`.
+pub(in crate::storage::repository) fn folder_left_out(name: &[u8]) -> Option<Left> {
+    name.eq_ignore_ascii_case(b".gossil")
+        .then_some(Left::Gossil)
+}
+
+/// Say whether a path of a tree has a name that the walk of `gos v add` leaves out whatever
+/// the options and the settings say, and that a named add refuses too: a folder of
+/// [`folder_left_out`], or a last name of [`file_left_out`].
+/// # Arguments
+/// * `path` - A path from the root.
+/// # Returns
+/// Whether no add takes the path.
+pub(in crate::storage::repository) fn never_added(path: &str) -> bool {
+    let (folders, last) = path.rsplit_once('/').unwrap_or(("", path));
+    let folder = !folders.is_empty()
+        && folders
+            .split('/')
+            .any(|name| folder_left_out(name.as_bytes()).is_some());
+    folder || file_left_out(last.as_bytes(), folders.is_empty()).is_some()
+}
+
+/// Say whether the walk of `gos v add` leaves a working file out by its name alone,
+/// whatever the options and the settings say. A named add refuses such a name too.
+/// # Arguments
+/// * `name` - The last name of the working file.
+/// * `top` - Whether the working file is at the root of the working copy.
+/// # Returns
+/// [`Left::Reserved`] for a name that Fossil reserves, else [`Left::Backup`] for the
+/// name of a copy of `gos v backup`, else `None`.
+pub(in crate::storage::repository) fn file_left_out(name: &[u8], top: bool) -> Option<Left> {
+    if fossil_reserved(name, top) {
+        Some(Left::Reserved)
+    } else if backup_copy(name) {
+        Some(Left::Backup)
+    } else {
+        None
+    }
 }
 
 /// What a walk found below a directory.
@@ -1908,7 +1975,7 @@ impl Pass<'_> {
             // A walk never enters a `.gossil` directory below its start, at any depth:
             // it holds the locator of a checkout. Add refuses a named start in one. A
             // file of that name is tracked, as in Fossil.
-            if entry.kind == unix::Kind::Directory && name.eq_ignore_ascii_case(".gossil") {
+            if entry.kind == unix::Kind::Directory && folder_left_out(name.as_bytes()).is_some() {
                 continue;
             }
             match entry.kind {
@@ -1929,12 +1996,13 @@ impl Pass<'_> {
                     self.walk_directory(&opened, &child, rules, limits, work, found)?;
                 }
                 unix::Kind::File => {
-                    if fossil_reserved(name.as_bytes(), top)
+                    let left = file_left_out(name.as_bytes(), top);
+                    if left == Some(Left::Reserved)
                         || self.reserved((entry.device, entry.inode), entry.links, identity)?
                     {
                         continue;
                     }
-                    if backup_copy(name.as_bytes()) {
+                    if left == Some(Left::Backup) {
                         found.push(Found::Skipped(child, BACKUP_COPY, exact()));
                         continue;
                     }
@@ -3531,6 +3599,41 @@ mod tests {
         // A path over the ceiling of a path is never matched.
         let long: &'static str = Box::leak(format!("{}.o", "a".repeat(4096)).into_boxed_str());
         assert_eq!(skip(&plain, long), None);
+        // The name of a working file is tried last, whatever the settings say: a name
+        // that Fossil reserves, `.fos` only at the root, and a copy of gos v backup.
+        let backup = "repo.fossil.before-restore-20270101T000000Z";
+        assert_eq!(skip(&dots, ".fos"), Some((".fos", Left::Reserved)));
+        assert_eq!(skip(&dots, "src/.fos"), None);
+        assert_eq!(skip(&dots, backup), Some((backup, Left::Backup)));
+        assert_eq!(
+            skip(&dots, "src/.restore-12-34-wal"),
+            Some(("src/.restore-12-34-wal", Left::Backup))
+        );
+        // A folder of such a name is walked, as the walk enters it.
+        assert_eq!(skip(&dots, "_FOSSIL_/x"), None);
+        // The dot-file rule and the patterns come first, as in the walk.
+        assert_eq!(skip(&plain, ".fos"), Some((".fos", Left::Dot)));
+        let ignored = rules(true, "*Z", "");
+        assert_eq!(skip(&ignored, backup), Some((backup, Left::Ignore)));
+        // The walk never enters a folder `.gossil`, in any letter case.
+        assert_eq!(
+            skip(&dots, "src/.GOSSIL/x"),
+            Some(("src/.GOSSIL", Left::Gossil))
+        );
+        assert_eq!(skip(&dots, "src/.gossil"), None);
+        // No add takes such a path, whichever rule the walk meets first.
+        for path in [
+            ".fos",
+            "src/.restore-12-34",
+            backup,
+            "src/.gossil/x",
+            ".Gossil/a/b",
+        ] {
+            assert!(never_added(path), "{path}");
+        }
+        for path in ["src/.fos", "src/.gossil", ".env", "a/b"] {
+            assert!(!never_added(path), "{path}");
+        }
     }
 
     /// Walk a directory of a pass and sort what it found.

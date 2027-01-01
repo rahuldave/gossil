@@ -1465,6 +1465,142 @@ fn a_land_refuses_by_ignore_glob_and_clean_glob_and_takes_dot_files_with_the_set
     f.verify();
 }
 
+/// Run one SQL statement on the SQLite file, as a stock tool could.
+fn edit(repo: &Path, sql: &str) {
+    let (repo, sql) = (repo.to_owned(), sql.to_owned());
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async move {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            database.connect().unwrap().execute(&sql, ()).await.unwrap();
+        });
+}
+
+#[test]
+fn a_land_refuses_a_name_that_add_never_takes_and_gives_no_add_for_it() {
+    let (f, a1) = Fixture::new();
+    // With dot files on, the name `.fos` at the root is left out as a name that Fossil
+    // reserves, and a copy of gos v backup by its name, whatever the settings say. A named
+    // add refuses both, so the test tracks them under other names and renames the rows,
+    // as only a stock commit could bring them.
+    setting(&f.repo, "dotfiles", "1");
+    setting(&f.repo, "ignore-glob", "*.o");
+    let backup = "src/repo.fossil.before-restore-20270101T000000Z";
+    write(&f.w, "src/b.rs", "b\n");
+    write(&f.w, "src/a.o", "private\n");
+    ok(f.w(&["v", "add", "--path", "src/b.rs", "--path", "src/a.o"]));
+    for (from, to) in [("src/fos", ".fos"), ("src/copy", backup)] {
+        write(&f.w, from, "private\n");
+        ok(f.w(&["v", "add", "--path", from]));
+        std::fs::rename(f.w.join(from), f.w.join(to)).unwrap();
+        edit(
+            &f.repo,
+            &format!("UPDATE g_vfile SET pathname='{to}' WHERE pathname='{from}'"),
+        );
+    }
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    assert!(private_path(&f, ".fos") && private_path(&f, backup));
+    let before = f.state();
+    for dry in [true, false] {
+        let mut args = vec!["feat", "-m", "x"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let err = failed(f.land(&args), 1);
+        assert!(
+            err.contains(&format!("its tip holds \".fos\" (Fossil reserves its name for its checkout database), \"src/a.o\" (a pattern of the setting ignore-glob matches its name) and \"{backup}\" (its name is that of a copy of gos v backup, which holds all private data), which the tip of trunk does not hold"))
+                && err.contains(&format!("gos v add refuses \".fos\" and \"{backup}\" by name too, so no land may share such a path"))
+                && err.contains(&format!("On the branch run gos v rm --path '.fos' --path 'src/a.o' --path '{backup}' and gos v commit -m COMMENT"))
+                && err.contains("To share the others, then run gos v update trunk, gos v add --path 'src/a.o' at the root")
+                && err.trim_end().ends_with("; nothing was changed"),
+            "{err}"
+        );
+        assert_eq!(f.state(), before, "dry run {dry}");
+    }
+    // With only such names, the refusal names no add.
+    ok(f.w(&["v", "rm", "--path", "src/a.o"]));
+    ok(f.w(&["v", "commit", "-m", "B2"]));
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("so no land may share such a path") && !err.contains("gos v add --path"),
+        "{err}"
+    );
+    // The walk of the refusal lands the branch without them, and they stay private.
+    ok(f.w(&["v", "rm", "--path", ".fos", "--path", backup]));
+    ok(f.w(&["v", "commit", "-m", "B3"]));
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(f.parents(&l), [a1]);
+    assert!(private_path(&f, ".fos") && private_path(&f, backup));
+    f.verify();
+}
+
+/// Track each path under another name and rename its row, as only a stock commit could
+/// bring a path that a named add refuses, then commit the branch `feat`.
+fn feat_renamed(f: &Fixture, paths: &[&str]) {
+    write(&f.w, "src/b.rs", "b\n");
+    ok(f.w(&["v", "add", "--path", "src/b.rs"]));
+    for (index, to) in paths.iter().enumerate() {
+        let from = format!("src/renamed{index}");
+        write(&f.w, &from, "private\n");
+        ok(f.w(&["v", "add", "--path", &from]));
+        if let Some(folder) = std::path::Path::new(to).parent() {
+            std::fs::create_dir_all(f.w.join(folder)).unwrap();
+        }
+        std::fs::rename(f.w.join(&from), f.w.join(to)).unwrap();
+        edit(
+            &f.repo,
+            &format!("UPDATE g_vfile SET pathname='{to}' WHERE pathname='{from}'"),
+        );
+    }
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+}
+
+#[test]
+fn a_land_gives_no_add_for_a_name_that_add_never_takes_whichever_rule_comes_first() {
+    // With dot files off, the dot-file rule meets `.fos`, a backup copy and a folder
+    // `.gossil` first, yet a named add refuses each, so the refusal names no add.
+    let (f, _) = Fixture::new();
+    feat_renamed(&f, &[".fos", "src/.restore-12-34", "src/.gossil/x.txt"]);
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("(its name begins with a dot and the setting dotfiles is off)")
+            && err.contains("(the folder \"src/.gossil\" begins with a dot")
+            && err.contains("so no land may share such a path")
+            && !err.contains("gos v add --path"),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    f.verify();
+}
+
+#[test]
+fn a_land_refuses_a_folder_gossil_with_dot_files_on() {
+    // The walk of add . never enters a folder `.gossil`, in any letter case, even with dot
+    // files on, and update never writes one, so a land must not put one on trunk.
+    let (f, _) = Fixture::new();
+    setting(&f.repo, "dotfiles", "1");
+    feat_renamed(&f, &["src/.Gossil/x.txt"]);
+    let before = f.state();
+    for dry in [true, false] {
+        let mut args = vec!["feat", "-m", "x"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let err = failed(f.land(&args), 1);
+        assert!(
+            err.contains("its tip holds \"src/.Gossil/x.txt\" (the folder \"src/.Gossil\" is a folder .gossil, which Gossil never tracks)")
+                && err.contains("so no land may share such a path")
+                && !err.contains("gos v add --path"),
+            "{err}"
+        );
+        assert_eq!(f.state(), before, "dry run {dry}");
+    }
+    assert!(private_path(&f, "src/.Gossil/x.txt"));
+    f.verify();
+}
+
 #[test]
 fn a_first_land_on_an_empty_trunk_refuses_a_dot_file_too() {
     // The first import of add . takes every new top-level name, and still leaves out a

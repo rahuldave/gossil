@@ -568,8 +568,9 @@ fn wkl_t07_t15_check_ins_and_purged_working_files() {
         &f.w,
         "docs/c.md",
         &format!(
-            "[[checkin:{}]] [[checkin:{}]] [[checkin:{}]] [[checkin:{}]]\n",
+            "[[checkin:{}]] [[checkin:{}]] [[checkin:{}]] [[checkin:{}]] [[checkin:{}]]\n",
             short(&e.a1),
+            e.a1.to_ascii_uppercase(),
             &e.a1[..9],
             short(&e.n3),
             short(&secret),
@@ -581,6 +582,12 @@ fn wkl_t07_t15_check_ins_and_purged_working_files() {
     assert!(
         a1.ends_with(&format!("-> checkin {} main trunk (public)", short(&e.a1))),
         "{a1}"
+    );
+    // The whole hash, in upper case, is the last key of the range of the index.
+    let whole = row(&format!("[[checkin:{}]]", e.a1.to_ascii_uppercase()));
+    assert!(
+        whole.ends_with(&format!("-> checkin {} main trunk (public)", short(&e.a1))),
+        "{whole}"
     );
     assert!(row(&format!("[[checkin:{}]]", &e.a1[..9])).contains("refused: checkin:"));
     let n3 = row(&format!("[[checkin:{}]]", short(&e.n3)));
@@ -676,13 +683,22 @@ fn wkl_t08_t09_t24_points_tasks_changes_and_artifacts() {
     ok(f.w(&["v", "change", "unlink", &withdrawn]));
     let agent = f.rows("SELECT compartment_id FROM g_compartment WHERE name='agent'")[0].clone();
     let p = |address: &str| address.trim_start_matches("point:")[..10].to_owned();
+    // The whole payload hash of the live point, in upper case: the last key of the range of
+    // the index.
+    let hashes = f.rows(&format!(
+        "SELECT DISTINCT payload_hash FROM g_change_point WHERE payload_hash GLOB '{}*'",
+        p(&point)
+    ));
+    let whole_hash = hashes[0].to_ascii_uppercase();
+    assert_eq!((hashes.len(), whole_hash.len()), (1, 64));
     write(
         &f.w,
         "docs/t.md",
         &format!(
-            "[[point:{}]] [[point:{}]] [[point:{}]] [[point:{}]]\n\
+            "[[point:{}]] [[point:{}]] [[point:{}]] [[point:{}]] [[point:{}]]\n\
              [[task:{task}]] [[change:{key}]] [[artifact:{agent}]] [[change:{agent}]] [[change:task:{task}]]\n",
             p(&point),
+            whole_hash,
             &p(&point)[..9],
             p(&withdrawn),
             p(&two),
@@ -697,6 +713,14 @@ fn wkl_t08_t09_t24_points_tasks_changes_and_artifacts() {
             p(&point)
         )),
         "{live}"
+    );
+    let whole = row(format!("[[point:{whole_hash}]]"));
+    assert!(
+        whole.ends_with(&format!(
+            "-> point:{} of the change {key} (private)",
+            p(&point)
+        )),
+        "{whole}"
     );
     assert!(
         row(format!("[[point:{}]]", &p(&point)[..9]))

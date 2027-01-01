@@ -98,6 +98,32 @@ assert_eq!(KindWord::of("main"), None);
 `gos v compartment new` refuses a kind word as the name of a compartment, in any letter case, so a
 prefix is never both. In a SQLite file of an older build that holds such a name, the resolver reads the prefix as the kind word.
 
+## Tell a name that no link can spell
+
+`prefix_syntax(name)` gives the reason that no link can use a name of a compartment as its prefix, or
+`None`. The parser ends a target at `]]`, and starts a new link at a later `[[`. It drops each `[`
+right after the opening `[[`. It takes the label after the first `|`, the anchor after the first `#`,
+and the prefix before the first `:`. A prefix that holds `/` is no prefix.
+
+So the function gives a reason for a name that holds `:`, `|`, `#`, `/`, `[[` or `]]`, or that starts
+with `[`. A lone `[` or `]` after the first character is no syntax:
+
+```rust
+use gossil::wikilink::prefix_syntax;
+
+assert_eq!(prefix_syntax("agent"), None);
+assert_eq!(prefix_syntax("a]b[c"), None);
+assert!(prefix_syntax("a:b").is_some());
+assert!(prefix_syntax("[a").is_some());
+```
+
+`gos v compartment new` refuses such a name with status 64. A SQLite file of an older build may hold
+one. Each command still reads it by its name, and `gos v links` leaves it out of the list of prefixes
+in the refusal of an unknown prefix. The test
+`prefix_syntax_refuses_exactly_the_names_that_no_link_gives_as_its_prefix` checks the function against
+the parser. It puts each printable ASCII character at the start, in the middle and at the end of a
+name. For each name it parses a link, an embed and a link in a table cell.
+
 ## What stock Fossil does with a wikilink
 
 Stock Fossil reads no wikilink. A run of the pinned Fossil 2.29 on 2026-12-31 gave these facts, which

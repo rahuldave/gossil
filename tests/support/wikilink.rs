@@ -574,3 +574,40 @@ fn reference(text: &str) -> Vec<(String, bool)> {
     }
     found
 }
+
+/// A name of a compartment that [`prefix_syntax`] accepts comes back from a link, an embed and a
+/// link in a table cell as the prefix, as written, and each name that it refuses does not. The names
+/// put each printable ASCII character, and each pair of brackets, at the start, in the middle and at
+/// the end of a name.
+#[test]
+fn prefix_syntax_refuses_exactly_the_names_that_no_link_gives_as_its_prefix() {
+    let mut marks: Vec<String> = (b'!'..=b'~')
+        .map(|byte| char::from(byte).to_string())
+        .collect();
+    marks.extend(["[[", "]]", "[]", "][", "\\|", "é"].map(str::to_owned));
+    let mut names = Vec::new();
+    for mark in &marks {
+        names.extend([
+            mark.clone(),
+            format!("{mark}a"),
+            format!("a{mark}"),
+            format!("a{mark}b"),
+        ]);
+    }
+    let mut wrong = Vec::new();
+    for name in &names {
+        let texts = [
+            format!("see [[{name}:x.md]] here\n"),
+            format!("see ![[{name}:x.md]] here\n"),
+            format!("| h |\n|---|\n| [[{name}:x.md\\|l]] |\n"),
+        ];
+        let linked = texts.iter().all(|text| {
+            let links = parse(text);
+            links.len() == 1 && links[0].prefix == Some(name.as_str())
+        });
+        if prefix_syntax(name).is_none() != linked {
+            wrong.push(format!("{name:?}: {:?}", prefix_syntax(name)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

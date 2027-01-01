@@ -388,6 +388,11 @@ fn skip_words(path: &str, part: &str, rule: Left) -> String {
         Left::Dot => format!("{what} begins with a dot and the setting dotfiles is off"),
         Left::Ignore => format!("a pattern of the setting ignore-glob matches {what}"),
         Left::Clean => format!("a pattern of the setting clean-glob matches {what}"),
+        Left::Reserved => "Fossil reserves its name for its checkout database".to_owned(),
+        Left::Gossil => format!("{what} is a folder .gossil, which Gossil never tracks"),
+        Left::Backup => {
+            "its name is that of a copy of gos v backup, which holds all private data".to_owned()
+        }
     };
     format!("{path:?} ({why})")
 }
@@ -755,6 +760,9 @@ impl WriteTransaction<'_> {
     /// The walk leaves out a name that begins with `.` unless the setting `dotfiles` is on,
     /// and a path that a pattern of the setting `ignore-glob` or `clean-glob` matches. The
     /// settings are the rows of the table `config` of the SQLite file, as add reads them.
+    /// Whatever the settings say, it also leaves out a working file whose name Fossil
+    /// reserves, or whose name is that of a copy of `gos v backup`. A named add refuses
+    /// those too, so the refusal gives no add for them.
     /// # Arguments
     /// * `name` - The name of the branch.
     /// * `added` - The paths of the tree that the tip of `trunk` does not hold.
@@ -779,24 +787,48 @@ impl WriteTransaction<'_> {
             .walk_rules(&super::AddOptions::default(), tracking, None)
             .await?;
         let mut skipped = Vec::new();
-        let mut paths = String::new();
+        // The paths go into commands that the user may paste, so each is quoted for a
+        // POSIX shell, as the held-back line of add quotes it. A named add shares a path
+        // that the settings leave out, and refuses a name that the walk leaves out
+        // whatever the settings say.
+        let (mut removed, mut shared, mut never) = (String::new(), String::new(), Vec::new());
         for path in added {
             work.charge_decoded(path.len())?;
             if let Some((part, rule)) = rules.skips(path, tracking)? {
                 skipped.push(skip_words(path, part, rule));
-                // The paths go into commands that the user may paste, so each is quoted
-                // for a POSIX shell, as the held-back line of add quotes it.
-                paths.push_str(" --path ");
-                paths.push_str(&crate::vcs_tracking::shell_quote(path));
+                let quoted = format!(" --path {}", crate::vcs_tracking::shell_quote(path));
+                removed.push_str(&quoted);
+                // The first rule gives the reason, and a name that no add takes, whichever
+                // rule the walk meets first, gets no add.
+                if super::tracking::capture::never_added(path) {
+                    never.push(format!("{path:?}"));
+                } else {
+                    shared.push_str(&quoted);
+                }
             }
         }
         if skipped.is_empty() {
             return Ok(());
         }
+        let branch = crate::vcs_tracking::shell_quote(name);
+        let listed = join_words(&skipped);
+        if never.is_empty() {
+            return Err(StorageError::state(format!(
+                "land refuses {name:?}: its tip holds {listed}, which the tip of trunk does not hold. The walk of gos v add . on trunk leaves such a path out, so a land may not make it public. To share it, land the branch without it and then add it by name on trunk, since add tracks a named path whatever the settings say. On the branch run gos v rm{removed} and gos v commit -m COMMENT, which keep the working files, then gos v land {branch} -m COMMENT, unless those paths were the only change of the branch. Then run gos v update trunk, gos v add{shared} at the root of the working copy, and gos v commit -m COMMENT. To keep it private, leave it out of the land in the same way; nothing was changed"
+            )));
+        }
+        // A name that gos v add refuses can never be shared, so the way out only leaves
+        // it out of the land.
+        let share = if shared.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". To share the others, then run gos v update trunk, gos v add{shared} at the root of the working copy, and gos v commit -m COMMENT, since add tracks a named path whatever the settings say"
+            )
+        };
         Err(StorageError::state(format!(
-            "land refuses {name:?}: its tip holds {}, which the tip of trunk does not hold. The walk of gos v add . on trunk leaves such a path out, so a land may not make it public. To share it, land the branch without it and then add it by name on trunk, since add tracks a named path whatever the settings say. On the branch run gos v rm{paths} and gos v commit -m COMMENT, which keep the working files, then gos v land {} -m COMMENT, unless those paths were the only change of the branch. Then run gos v update trunk, gos v add{paths} at the root of the working copy, and gos v commit -m COMMENT. To keep it private, leave it out of the land in the same way; nothing was changed",
-            join_words(&skipped),
-            crate::vcs_tracking::shell_quote(name)
+            "land refuses {name:?}: its tip holds {listed}, which the tip of trunk does not hold. The walk of gos v add . on trunk leaves such a path out, so a land may not make it public. gos v add refuses {} by name too, so no land may share such a path. On the branch run gos v rm{removed} and gos v commit -m COMMENT, which keep the working files, then gos v land {branch} -m COMMENT, unless those paths were the only change of the branch{share}; nothing was changed",
+            join_words(&never)
         )))
     }
 
