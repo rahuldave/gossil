@@ -1596,7 +1596,7 @@ The land moves no working copy, and the branch `names` stays as it was. The land
 does not start at the tip of `trunk`, because this build has no merge. Its refusal names
 `gos v update trunk`. The land also refuses a new top-level folder or working file, which `gos v add`
 of `.` on `trunk` would hold back. It also refuses a new path that the walk would leave out, such
-as `src/.env`. Each refusal gives the steps to share the name or the path.
+as `src/.env`. Each refusal gives the steps to share the name or the path, when an add can take it.
 
 The land also brings the notes of the branch. Here the notes of `agent` are the same at both tips, so the
 land wrote no check-in of the notes. The new check-in takes the notes of the tip of `trunk`. When the

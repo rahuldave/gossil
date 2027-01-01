@@ -220,6 +220,13 @@ fn new_refuses_each_bad_request() {
         (&["new", " "][..], 64, "blank"),
         (&["new", " a"][..], 64, "white space"),
         (&["new", "a "][..], 64, "white space"),
+        (&["new", "a:b"][..], 64, "which a wikilink reads as syntax"),
+        (&["new", "a|b"][..], 64, "which a wikilink reads as syntax"),
+        (&["new", "a#b"][..], 64, "which a wikilink reads as syntax"),
+        (&["new", "a/b"][..], 64, "which a wikilink reads as syntax"),
+        (&["new", "[a"][..], 64, "the start of a link"),
+        (&["new", "a[[b"][..], 64, "the start of a link"),
+        (&["new", "a]]"][..], 64, "ends a wikilink"),
         (&["new", "a", "--path", ".gossil/*"][..], 64, ".gossil"),
         (&["new", "a", "--path", ".GOSSIL"][..], 64, ".gossil"),
         (&["new", "a", "--path", "[.]gossil/*"][..], 64, ".gossil"),
@@ -252,6 +259,11 @@ fn new_refuses_each_bad_request() {
         assert_eq!(code, Some(status), "{args:?}: {text}");
         assert!(text.contains(expected), "{args:?}: {text}");
     }
+    // A lone bracket is no syntax of a link, so a link can name such a compartment.
+    gos(
+        &home,
+        &["v", "compartment", "new", "a]b[c", "--path", "c/*"],
+    );
     gos(&home, &["v", "compartment", "new", "mine", "--path", "a/*"]);
     let before = gos(&home, &["v", "compartment", "list"]);
     for name in ["mine", "MINE", "Agent"] {

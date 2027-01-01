@@ -141,7 +141,8 @@ const NAME_BYTES: usize = 255;
 /// fixed names of the implicit compartments, in any letter case, since a reader of a list
 /// could not tell `Main` from `main`. It is no kind word of a wikilink, such as `task` or
 /// `checkin`, in any letter case, since a link `[[task:x]]` would then name two things (WKL-02
-/// of the wikilinks amendment).
+/// of the wikilinks amendment). It holds no syntax of a wikilink, by
+/// [`crate::wikilink::prefix_syntax`], since no link could then use it as its prefix.
 /// # Arguments
 /// * `name` - The name.
 /// # Returns
@@ -170,6 +171,9 @@ fn check_name(name: &str) -> Result<(), IssueFailure> {
     {
         // A link `[[task:x]]` would mean two things (WKL-02 of the wikilinks amendment).
         "is a kind word of a wikilink, task, artifact, change, checkin, point or git, in some letter case"
+    } else if let Some(reason) = crate::wikilink::prefix_syntax(name) {
+        // No link `[[NAME:PATH]]` could name the compartment (WKL-02).
+        reason
     } else {
         return Ok(());
     };
@@ -1228,6 +1232,13 @@ mod tests {
             assert!(error.message.contains("kind word"), "{}", error.message);
         }
         assert!(check_name("tasks").is_ok());
+        // No link could use a name with the syntax of a wikilink as its prefix.
+        for bad in ["a:b", "a|b", "a#b", "a/b", "[a", "a[[b", "a]]"] {
+            let error = check_name(bad).unwrap_err();
+            assert_eq!(error.status, 64, "{bad:?}");
+            assert!(error.message.contains("wikilink"), "{}", error.message);
+        }
+        assert!(check_name("a]b[c").is_ok());
     }
 
     /// `edit` parses its options, and refuses each other form with status 64.

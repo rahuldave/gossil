@@ -46,14 +46,16 @@ Read and follow @.agents/instructions/prose.md
   of an artifact or a change (`entity_sources`), as `gos v links task:ID|artifact:ID|change:ID`.
   Their path links resolve in the working copy where the command runs, and are refused by name
   with `--repository` and no working copy and over a Git worktree (WKL-08, WKL-13).
-  `LinksRequest.private` is the check `gos v links --private` (WKL-12): `listed` keeps a refused
+  `LinksRequest.private` is the check `gos v links --private` (WKL-12). Its `listed` keeps a refused
   link, a private target and a short body (`ResolvedLink.short`), and no path of the code that the
   tree of the check holds. `visible` of `vcs_links.rs` escapes the control characters and the
   bidirectional controls of each row of text. The command exits 0, 1, 64, 69 or 78. It exits 69
-  for a path form at a root that holds `.git` and with `--repository` and no working copy, and 64
-  for `--private` with `--compartment`, a source of the second form or a `--path` of a working
+  for a path form at a root that holds `.git`, and with `--repository` and no working copy. It exits
+  64 for `--private` with `--compartment`, a source of the second form or a `--path` of a working
   file of a compartment (`StorageError::usage`).
-  `check_name` of `vcs_compartment.rs` refuses each kind word as the name of a new compartment.
+  `check_name` of `vcs_compartment.rs` refuses each kind word, and each name with the syntax of a
+  link, as the name of a new compartment. The refusal of an unknown prefix lists only the names that
+  a link can spell (`prefixes` in `links.rs`).
   `tests/links_cli.rs` holds WKL-T02 to WKL-T29, and its ignored oracle of WKL-T18 and WKL-T19,
   which `just tutorial-fossil` runs, checks the clones and the backlinks with stock Fossil.
 - Gest tickets: `src/gest_ticket.rs` holds the shared emitter of creation
@@ -118,7 +120,8 @@ Read and follow @.agents/instructions/prose.md
   With no `--path`, `new` takes the four `DEFAULT_PATTERNS`, less each
   pattern that another compartment holds. A name may not be blank, have white space at
   the ends, pass 255 bytes, be `main`, `issues` or a kind word of a wikilink in any case,
-  or equal another name ignoring case. A pattern whose first part can match `.gossil` in any case is refused. Only a shared compartment, `main` or a published Git entry,
+  or equal another name ignoring case. It may not hold the syntax of a wikilink, by
+  `prefix_syntax` of `src/wikilink.rs`. A pattern whose first part can match `.gossil` in any case is refused. Only a shared compartment, `main` or a published Git entry,
   has a config row `gossil-compartment:NAME` (D3, as changed on 2026-12-09), because a
   stock clone of the SQLite file keeps every config row. `check_compartment_config` in
   `change_store.rs` refuses each other row, and `refuse_equal_patterns` refuses two
@@ -1172,8 +1175,11 @@ walk that shares it. The walk is `gos v rm` of its working files on BRANCH and a
 in a dry run too, between the refusal of a claimed path and `refuse_new_tops`. It runs `skips` of
 `WalkRules` in `tracking/capture.rs`, the dot-file rule and the patterns of `Pass::walk`, with the
 settings `dotfiles`, `ignore-glob` and `clean-glob` of the SQLite file, on each folder of the path
-and the path. It does not refuse a path that the tip of `trunk` holds, and it refuses also when
-`trunk` has no working file. The refusal lists each path, and the walk that shares it by a named add on `trunk`.
+and the path. It also runs `folder_left_out` on each folder, for a folder `.gossil`, and
+`file_left_out` on the path, for a working file whose name Fossil reserves or that is a copy of
+`gos v backup`. It does not refuse a path that the tip of `trunk` holds, and it refuses also when
+`trunk` has no working file. The refusal lists each path, and the walk that shares it by a named
+add on `trunk`. It gives no add for a path of `never_added`, whichever rule meets it first.
 
 `tests/land_cli.rs` holds the cases
 and CBR-T20, and its ignored oracle, which `just tutorial-fossil` runs, checks a rebuild, an open at
@@ -1570,7 +1576,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.91.1. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.91.2. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

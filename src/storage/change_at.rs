@@ -133,10 +133,14 @@ const POINT_PREFIX: &str = concat!(
 /// Find the points, but no withdrawal, whose payload hash starts with a prefix, with the
 /// change of each and whether a withdrawal names it, for a link `point:PREFIX`. It reads up
 /// to nine rows, so that a refusal can list eight and show that there are more.
-const POINT_CANDIDATES: &str = concat!(
+///
+/// The prefix is lowercase hex, and so is each payload hash. So a hash starts with the prefix
+/// when it sorts at or after the prefix and before the prefix followed by `g`. The query reads
+/// that range of the primary key, and does not scan every point.
+pub(super) const POINT_CANDIDATES: &str = concat!(
     "SELECT payload_hash,EXISTS(",
     withdrawn!(),
-    "),min(change_key) FROM g_change_point p WHERE scope_key='combined' AND substr(payload_hash,1,length(?1))=?1 AND ",
+    "),min(change_key) FROM g_change_point p WHERE scope_key='combined' AND payload_hash>=?1 AND payload_hash<?1||'g' AND ",
     no_withdrawal!(),
     " GROUP BY payload_hash ORDER BY 1 LIMIT 9"
 );
