@@ -2538,7 +2538,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandOutcome" class="level2">
 <h2 class="anchored" data-anchor-id="LandOutcome">struct LandOutcome</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L67" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L76" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb65"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandOutcome</code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>What <code>gos v land</code> wrote, or what a dry run would write.</p>
 <div class="sd-table">
@@ -2583,7 +2583,7 @@ Owner identity is bound to this new local file; it is not an authentication cred
 </section>
 <section id="LandRequest" class="level2">
 <h2 class="anchored" data-anchor-id="LandRequest">struct LandRequest</h2>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L47" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L53" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb66"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">struct</span> LandRequest<span class="op">&lt;</span><span class="op">&#x27;</span><span class="at">a</span><span class="op">&gt;</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>One request of <code>gos v land</code>.</p>
 <div class="sd-table">
@@ -2630,6 +2630,11 @@ Owner identity is bound to this new local file; it is not an authentication cred
 <td><code>dry_run</code></td>
 <td>bool</td>
 <td>Roll the transaction back at the end.</td>
+</tr>
+<tr>
+<td><code>tracking</code></td>
+<td>super::TrackingLimits</td>
+<td>The path ceiling of <code>gos v add</code>, by which the land tries each added path against the dot-file rule and the patterns of the walk of add.</td>
 </tr>
 </tbody>
 </table>
@@ -3986,7 +3991,7 @@ refusals of <code>branch new</code>. A shared fork also refuses while the restor
 </section>
 <section id="LocalOwnerRepository.land_branch" class="level3">
 <h3 class="anchored" data-anchor-id="LocalOwnerRepository.land_branch">LocalOwnerRepository::land_branch</h3>
-<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L791" class="source-link">source</a></p>
+<p><a href="https://github.com/rahuldave/gossil/blob/main/src/storage/repository/land.rs#L875" class="source-link">source</a></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb106"><pre class="sourceCode rust code-with-copy"><code class="sourceCode rust"><span class="kw">pub</span> <span class="kw">async</span> <span class="kw">fn</span> <span class="fu">land_branch</span>(
     <span class="op">&amp;</span><span class="kw">mut</span> <span class="va">self</span>,
     checkout: <span class="kw">&amp;</span><span class="dt">str</span>,
@@ -4015,7 +4020,9 @@ compartment, an unknown name, a shared branch (as unsupported) and a closed bran
 It refuses a tree with a purged working file, and a branch that does not start at
 the tip of <code>trunk</code>.</p>
 <p>It then refuses a land that would drop a change of the notes of <code>trunk</code>, and an added
-path that a compartment claims. It refuses a new top-level name that the tip of
+path that a compartment claims. It refuses an added path that the walk of
+<code>gos v add .</code> on <code>trunk</code> would leave out by the setting <code>dotfiles</code>, <code>ignore-glob</code> or
+<code>clean-glob</code>. It refuses a new top-level name that the tip of
 <code>trunk</code> does not hold, and a tree equal to the tree of the tip of <code>trunk</code>. It also refuses a date that does not follow every
 check-in, and gives the refusals of the put, of the write and of the proof of the
 working copy.</p>

@@ -694,7 +694,10 @@ change. The land then refuses with status 1. The refusal names each path of that
 that copies the change to the branch.</p>
 <p>The land also refuses each top-level folder or working file that the tip of <code>trunk</code> does not hold. The rule
 follows <code>gos v add</code> of <code>.</code> on <code>trunk</code>, which holds such a name back. The refusal gives the steps to land
-the branch without the name and then add the name on <code>trunk</code>. The
+the branch without the name and then add the name on <code>trunk</code>. The land also refuses each new path
+that <code>gos v add</code> of <code>.</code> on <code>trunk</code> leaves out, for example a name that begins with a dot or a path
+that <code>ignore-glob</code> or <code>clean-glob</code> matches. Its refusal gives the steps to add such a path by name on
+<code>trunk</code>. The
 <a href="cli.html#land-a-private-branch-on-trunk">command reference</a> gives every refusal.</p>
 </section>
 </section>
