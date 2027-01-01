@@ -1512,16 +1512,105 @@ impl WalkRules<'_> {
     /// # Errors
     /// Refuses a path over the candidate ceiling of the patterns.
     fn ignored(&self, path: &str) -> Result<bool, StorageError> {
-        for glob in [&self.ignore, &self.clean] {
+        Ok(self.matched(path)?.is_some())
+    }
+
+    /// Give the list whose pattern matches a path, the ignore list first.
+    /// # Arguments
+    /// * `path` - The path relative to the root; a directory ends with `/`.
+    /// # Returns
+    /// [`Left::Ignore`] or [`Left::Clean`], or `None` when no pattern matches.
+    /// # Errors
+    /// Refuses a path over the candidate ceiling of the patterns.
+    fn matched(&self, path: &str) -> Result<Option<Left>, StorageError> {
+        for (glob, list) in [(&self.ignore, Left::Ignore), (&self.clean, Left::Clean)] {
             let hit = glob
                 .glob_match(path.as_bytes())
                 .map_err(|e| StorageError::caused("add ignore pattern", e))?;
             if hit > 0 {
-                return Ok(true);
+                return Ok(Some(list));
             }
         }
-        Ok(false)
+        Ok(None)
     }
+
+    /// Say whether the walk leaves an entry out by the dot-file rule or by a pattern,
+    /// the two rules of the walk that the settings of the repository decide.
+    ///
+    /// The walk drops a name that begins with `.` unless the rules ask for dot files.
+    /// It then drops a path that a pattern matches, and a folder that a pattern matches
+    /// with a final `/`. A path over the ceiling of a path is never matched.
+    /// # Arguments
+    /// * `name` - The last name of the entry.
+    /// * `child` - The path of the entry relative to the root.
+    /// * `directory` - Whether the entry is a folder.
+    /// * `limits` - The path ceiling.
+    /// # Returns
+    /// The rule that leaves the entry out, or `None` when the walk goes on with it.
+    /// # Errors
+    /// Refuses a path over the candidate ceiling of the patterns.
+    fn leaves_out(
+        &self,
+        name: &[u8],
+        child: &str,
+        directory: bool,
+        limits: TrackingLimits,
+    ) -> Result<Option<Left>, StorageError> {
+        if name.first() == Some(&b'.') && !self.dotfiles {
+            return Ok(Some(Left::Dot));
+        }
+        if child.len() > limits.path_bytes {
+            return Ok(None);
+        }
+        match self.matched(child)? {
+            Some(list) => Ok(Some(list)),
+            None if directory => self.matched(&format!("{child}/")),
+            None => Ok(None),
+        }
+    }
+
+    /// Say whether the walk of `gos v add .` would leave a path out by the dot-file rule
+    /// or by a pattern, for a path that holds no working file yet, such as a path of the
+    /// tree that `gos v land` would add to `trunk`.
+    ///
+    /// The walk meets each folder of the path before the path, so this tries each
+    /// folder, from the root down, and then the path, by the rule of [`Pass::walk`].
+    /// # Arguments
+    /// * `path` - A path from the root, such as `src/.env`.
+    /// * `limits` - The path ceiling.
+    /// # Returns
+    /// The folder or the path that the walk leaves out, and the rule, or `None` when the
+    /// walk reaches the path.
+    /// # Errors
+    /// Refuses a path over the candidate ceiling of the patterns.
+    pub(in crate::storage::repository) fn skips<'p>(
+        &self,
+        path: &'p str,
+        limits: TrackingLimits,
+    ) -> Result<Option<(&'p str, Left)>, StorageError> {
+        let mut end = 0;
+        for name in path.split('/') {
+            end += name.len();
+            let child = &path[..end];
+            let directory = end < path.len();
+            if let Some(rule) = self.leaves_out(name.as_bytes(), child, directory, limits)? {
+                return Ok(Some((child, rule)));
+            }
+            end += 1;
+        }
+        Ok(None)
+    }
+}
+
+/// The rule by which the walk of `gos v add` leaves an entry out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::storage::repository) enum Left {
+    /// Its name begins with `.`, and the walk takes no dot files.
+    Dot,
+    /// A pattern of `--ignore` or of the setting `ignore-glob` matches it.
+    Ignore,
+    /// A pattern of `--clean` or of the setting `clean-glob` matches it.
+    Clean,
 }
 
 /// What a walk found below a directory.
@@ -1778,9 +1867,6 @@ impl Pass<'_> {
             step();
         }
         for entry in listed {
-            if entry.name.first() == Some(&b'.') && !rules.dotfiles {
-                continue;
-            }
             let lossy = String::from_utf8_lossy(&entry.name);
             let child = if top {
                 lossy.to_string()
@@ -1797,19 +1883,18 @@ impl Pass<'_> {
                 ]
                 .concat()
             };
-            // A path over the ceiling of a path cannot be matched or tracked. A
-            // pattern leaves a name out silently, even a name that is not UTF-8, as
-            // in Fossil. A directory is matched with a final `/` too.
-            if child.len() <= limits.path_bytes
-                && (rules.ignored(&child)?
-                    || (entry.kind == unix::Kind::Directory
-                        && rules.ignored(&format!("{child}/"))?))
+            // The dot-file rule, then the patterns, leave a name out silently, even a
+            // name that is not UTF-8, as in Fossil. A path over the ceiling of a path
+            // cannot be matched or tracked. A directory is matched with a final `/` too.
+            let folder = entry.kind == unix::Kind::Directory;
+            if rules
+                .leaves_out(&entry.name, &child, folder, limits)?
+                .is_some()
             {
                 continue;
             }
             // A claim of a compartment keeps a path out after the patterns of Fossil, and
             // the walk tells why.
-            let folder = entry.kind == unix::Kind::Directory;
             if child.len() <= limits.path_bytes
                 && let Some((compartment, pattern)) = rules.claimed(&child, folder)?
             {
@@ -3419,6 +3504,33 @@ mod tests {
             clean: crate::glob::glob_create(Some(clean.as_bytes()), limits).unwrap(),
             claims: None,
         }
+    }
+
+    /// The rule of the walk gives, for a path with no working file, the first folder or
+    /// the path that it leaves out, as the walk meets them from the root down.
+    #[test]
+    fn skips_tries_each_folder_from_the_root_and_then_the_path() {
+        let plain = rules(false, "*.o,gen/,out", "*.tmp");
+        let skip = |rules: &WalkRules, path: &'static str| rules.skips(path, limits()).unwrap();
+        assert_eq!(skip(&plain, "src/a.rs"), None);
+        assert_eq!(skip(&plain, ".env"), Some((".env", Left::Dot)));
+        assert_eq!(
+            skip(&plain, "src/.cache/k"),
+            Some(("src/.cache", Left::Dot))
+        );
+        assert_eq!(skip(&plain, "src/a.o"), Some(("src/a.o", Left::Ignore)));
+        // A folder matches with a final `/` too, and a working file only as it is.
+        assert_eq!(skip(&plain, "gen/x.rs"), Some(("gen", Left::Ignore)));
+        assert_eq!(skip(&plain, "gen"), None);
+        assert_eq!(skip(&plain, "out/x"), Some(("out", Left::Ignore)));
+        assert_eq!(skip(&plain, "src/t.tmp"), Some(("src/t.tmp", Left::Clean)));
+        // The dot-file rule comes before the patterns.
+        assert_eq!(skip(&plain, ".a.o"), Some((".a.o", Left::Dot)));
+        let dots = rules(true, "", "");
+        assert_eq!(skip(&dots, "src/.cache/k"), None);
+        // A path over the ceiling of a path is never matched.
+        let long: &'static str = Box::leak(format!("{}.o", "a".repeat(4096)).into_boxed_str());
+        assert_eq!(skip(&plain, long), None);
     }
 
     /// Walk a directory of a pass and sort what it found.

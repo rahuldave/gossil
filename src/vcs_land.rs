@@ -229,6 +229,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Error> {
                         date: date.as_bytes(),
                         clock,
                         dry_run: options.dry_run,
+                        tracking: crate::vcs_open::tracking_limits(),
                     },
                     crate::vcs_open::limits(),
                 )

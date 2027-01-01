@@ -2481,6 +2481,7 @@ Each refusal comes before any write, and leaves the SQLite file as it was:
 | BRANCH does not start at the tip of `trunk`: the first parent of its first check-in is another check-in | 1 |
 | The land would drop a change of the notes of `trunk` | 1 |
 | L would add a path to `trunk` that a pattern of a compartment claims | 1 |
+| L would add a path to `trunk` that the walk of `add .` leaves out: a name that begins with a dot, or a path that `ignore-glob` or `clean-glob` matches | 1 |
 | L would add a top-level folder or working file that the tip of `trunk` does not hold | 1 |
 | The tree of the tip of BRANCH is the tree of the tip of `trunk` | 1 |
 
@@ -2519,6 +2520,36 @@ refuses with `No changes`. Skip the land, and go on with `gos v update trunk`.
 
 To keep a name private, stop after the land. The name then stays in the private
 check-ins of the branch, and its working files stay in the working copy.
+
+A land also refuses each new path that the walk of `add .` on `trunk` leaves out. On a private
+branch, `add --path` takes such a path by name. The walk leaves out a name that begins with a
+dot, unless the setting `dotfiles` is on. It also leaves out a path that a pattern of the setting
+`ignore-glob` or `clean-glob` matches. The land reads these settings from the SQLite file, as add
+does.
+
+The land tries each folder of the path, from the root down, and then the path. So it refuses
+`src/.cache/k` for its folder `src/.cache`. It does not refuse a path that the tip of `trunk`
+already holds. A land onto a `trunk` with no working file refuses such a path too. This refusal comes after the
+refusal of a claimed path and before the refusal of a new top-level name. It lists each path and
+the rule that leaves it out:
+
+```text
+land refuses "feat": its tip holds "src/.env" (its name begins with a dot and the setting dotfiles is off), which the tip of trunk does not hold. The walk of gos v add . on trunk leaves such a path out, so a land may not make it public. [...]
+```
+
+To share such a path, land the branch without it, then add it by name on `trunk`. Add tracks
+a path that it names whatever the settings say:
+
+```sh
+gos v rm --path src/.env
+gos v commit -m "Leave src/.env out of the land"
+gos v land feat -m "Land feat"
+gos v update trunk
+gos v add --path src/.env
+gos v commit -m "Share src/.env"
+```
+
+To keep such a path private, stop after the land, as for a new top-level name.
 
 ## Fork a new working copy at a version
 
