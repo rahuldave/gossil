@@ -133,8 +133,8 @@ const VCS_COMMANDS: &[VcsCommand] = &[
     },
     VcsCommand {
         names: &["links"],
-        usage: "Usage: gossil vcs links [--path PATH ...] [-r|--revision VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]",
-        summary: "List the wikilinks of the Markdown working files, each with its target or the reason that it names none; with -r VERSION the code is read at one check-in and each compartment at its paired C; exits 1 when a link is refused",
+        usage: "Usage: gossil vcs links [--path PATH ...] [-r|--revision VERSION] [--compartment NAME] [--markdown] [--json] [--repository REPO]\n       gossil vcs links --private [--path PATH ...] [-r|--revision VERSION] [--markdown] [--json]\n       gossil vcs links task:ID|artifact:ID|change:ID ... [-r|--revision VERSION] [--json] [--repository REPO]",
+        summary: "List the wikilinks of the Markdown working files, or of the text of a task, an artifact or a change, each with its target or the reason that it names none; with -r VERSION the code is read at one check-in and each compartment at its paired C; exits 1 when a link is refused; --private lists only the links of the code that are private, refused or a short prefix, and exits 1 when it lists one",
         own_help: false,
     },
     VcsCommand {

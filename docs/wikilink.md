@@ -2,9 +2,11 @@
 
 The `gossil::wikilink` module finds the wikilinks of a Markdown text and splits each one into its parts.
 A wikilink is text such as `[[agent:.agents/plan.md#Next steps|the plan]]`, and an embed is the same
-text after `!`. The module reads no SQLite file and does no I/O. The command `gos v links` calls it. The
-command then reads the SQLite file to find the task, the check-in or the working file that each link
-names, as the [command reference](cli.md#list-the-wikilinks-of-the-working-files) says.
+text after `!`. The module reads no SQLite file and does no I/O. The command `gos v links` calls it, on
+a Markdown working file or on the text of a task, an artifact or a change. The command then reads the
+SQLite file to find the task, the check-in or the working file that each link names, as the [command
+reference](cli.md#list-the-wikilinks-of-the-working-files) says. Before a public commit, the check
+`gos v links --private` lists each link in the working files of the code that names a private thing.
 
 `gossil::wikilink` builds slice 1 of `wikilinks-amendment.md` of the specification. It holds the
 rules WKL-01 and WKL-07, and the parse parts of WKL-02 and WKL-03.
@@ -95,6 +97,20 @@ assert_eq!(KindWord::of("main"), None);
 
 `gos v compartment new` refuses a kind word as the name of a compartment, in any letter case, so a
 prefix is never both. In a SQLite file of an older build that holds such a name, the resolver reads the prefix as the kind word.
+
+## What stock Fossil does with a wikilink
+
+Stock Fossil reads no wikilink. A run of the pinned Fossil 2.29 on 2026-12-31 gave these facts, which
+the ignored test `wkl_t18_t19_stock_fossil_and_the_links_of_a_public_working_file` of
+`tests/links_cli.rs` checks:
+
+- In the test, a public working file holds `[[agent:.agents/plan.md]]`, `[[task:ID]]`,
+  `[[checkin:HASH]]` of a private check-in and `[[point:PREFIX]]`. A clone of either form and a push of
+  the working file hold its text. They hold no check-in C, no task, no change, no point, no artifact of
+  the private check-in and no `backlink` row.
+- A task whose description holds `[[checkin:HASH]]`, `[[agent:x.md]]` and `[HASH]` gets one `backlink`
+  row in `fossil clone --private` and in a ticket configuration import, for `[HASH]` alone. Fossil's
+  `backlink_extract` reads `[HASH]` and `[/info/HASH]`, and no `[[...]]`.
 
 ## Tests
 

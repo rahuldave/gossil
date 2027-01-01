@@ -1458,7 +1458,7 @@ and `-m TEXT` or `-M FILE` sets the description. The change keeps its key, its v
 `describe` writes them as a private ticket change, so no clone holds it:
 
 ```text
-$ gos v change describe task:nsuztslk -m 'Read the names from names.txt, and log each fix.'
+$ gos v change describe task:nsuztslk -m 'Read the names from names.txt in [[hello.py]], and log each fix.'
 described the change pwqmxorlkzsnuvtyqrklmnopqrstuvwx
 ```
 
@@ -1482,7 +1482,7 @@ done: yes, with the versions
   git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
   git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
 description:
-  Read the names from names.txt, and log each fix.
+  Read the names from names.txt in [[hello.py]], and log each fix.
 versions:
   git 3c1e9a7f5b2d4e6c8a0b1d3f5e7a9c2b4d6e8f0a
   git 9f2d4b6a8c0e1f3a5b7d9c2e4f6a8b0c1d3e5f7a
@@ -1628,6 +1628,12 @@ agent-notes/links.md:1:5 [[hello.py]] -> main hello.py at ae39c0c06c (private)
 agent-notes/links.md:1:19 [[task:nsuztslk]] -> task "Greet a list of names" open (private)
 agent-notes/links.md:1:41 [[agent:.agents/session.log]] -> agent .agents/session.log at 0d2f4b6e8a (private)
 agent-notes/links.md:2:5 [[hello.rs]] -> refused: no part holds path hello.rs in the working copy
+$ gos v links --private  # exit status 1
+agent-notes/links.md:1:19 [[task:nsuztslk]] -> task "Greet a list of names" open (private), a prefix of 8 letters
+agent-notes/links.md:1:41 [[agent:.agents/session.log]] -> agent .agents/session.log at 0d2f4b6e8a (private)
+agent-notes/links.md:2:5 [[hello.rs]] -> refused: no part holds path hello.rs in the working copy
+$ gos v links change:pwqmxorl
+change:pwqmxorlkzsnuvtyqrklmnopqrstuvwx:2:34 [[hello.py]] -> main hello.py at ae39c0c06c (private)
 $ gos v rm --path agent-notes/links.md
 Tracked paths (A: pending addition, R: recorded, E: edited, D: pending removal, !: missing):
 R	".agents/session.log"
@@ -1641,11 +1647,25 @@ $ cd ~/demo/hello
 ```
 
 Each row of the output names the working file, and the line number and the column of the link in
-it. Then it gives the link as written, and what the link names. The row of a path names the check-in that holds the
-path, by the first 10 digits of its hash. `(private)` means that this check-in or task is private. Here
+it. Then it gives the link as written, and what the link names. The row of a path names the check-in
+that holds the path, by the first 10 digits of its hash. `(private)` means that this check-in or task is private. Here
 the command reads `hello.py` at the tip of the private branch `names`, though the land put the same bytes
 on `trunk`. Write the full ID in a note that you keep, because a short prefix such as `nsuztslk` can
 name two tasks later.
+
+`gos v links --private` is the check to run before a commit on `trunk`. Before a land, run `gos v links
+--private -r BRANCH`, because a land publishes the tip of the branch and not the working files on disk.
+The check reads the Markdown working files of the code. It lists only the links that a clone would show
+to name a private thing. They are a link to a private target, a refused link, and a link by a short
+prefix of an ID or a hash.
+
+The check does not list `[[hello.py]]`, because the same commit or land makes `hello.py` public with the
+note. The check exits 1 when it lists a link. It is a help, and no guard. It sees no link in a code
+span, and no plain text that names the same things.
+
+`gos v links change:ID` reads the description of a change, and `task:ID` the title and the description
+of a task. A path link in that text resolves in the working copy where the command runs. Each row of the text
+output escapes each control character of a working file or a task, so an escape prints as `\u{1b}`.
 
 The `rm` commands at the end drop the note again. `-r VERSION` reads the working files of that version,
 and `--json` prints one JSON object for each link. The [command
@@ -2115,9 +2135,9 @@ The features below are planned, and this build does not have them. Look for them
   by its ID or from the post-commit hook. It has no post-rewrite hook. So after a rebase or an amend in
   Git, the change has the new commits, but no record links each old commit to its new one. It
   shares or publishes no change.
-- **More of the wikilinks.** `gos v links` reads the Markdown working files of a working copy in Gossil
-  alone. It does not yet read the text of a task or a change. It does not yet check the links before a
-  public commit, or read a working copy over Git.
+- **More of the wikilinks.** `gos v links` reads no working file over a Git worktree, and no link to a
+  Git commit. A commit and a land read no link, so only `gos v links --private` warns of a link to a
+  private thing. Gossil keeps no table of backlinks.
 - **A web interface and a server.** The groups `ui` and `serve` are planned.
 - **More commands for files.** Gossil has no command `ls`, `annotate`, `blame`, `finfo`, `extras` or `clean`.
   `gos v status` lists the tracked files, and `gos v cat` prints a file of any version.

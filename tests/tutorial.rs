@@ -63,6 +63,8 @@ fn covers_every_feature(steps: &[Step]) {
         "gos v checkout ",
         "gos v cat ",
         "gos v links ",
+        "gos v links --private",
+        "gos v links change:",
         "gos v diff ",
         "gos v revert ",
         "gos v undo ",

@@ -208,6 +208,20 @@ impl StorageError {
             source: Some(Arc::new(Unsupported(message))),
         }
     }
+    /// Refuse a request whose form a command does not take, such as `gos v links --private`
+    /// with a working file of a compartment.
+    /// # Arguments
+    /// * `message` - What is refused, and why.
+    /// # Returns
+    /// An error whose source is [`UsageRefused`], so that the CLI can exit 64.
+    pub(crate) fn usage(message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            operation: message.clone(),
+            cleanup: None,
+            source: Some(Arc::new(UsageRefused(message))),
+        }
+    }
     /// Refuse a write whose working copy cannot be used as it stands, such as a write of a
     /// check-in C over a Git worktree whose `HEAD` names no commit (CBR-09).
     /// # Arguments
@@ -372,6 +386,26 @@ impl std::error::Error for Unsupported {}
 /// True when the error chain holds an [`Unsupported`] refusal. The CLI then exits 69.
 pub(crate) fn unsupported(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<Unsupported>())
+}
+
+/// Reports a request whose form the command does not take, so that the CLI exits 64.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageRefused(pub(crate) String);
+impl fmt::Display for UsageRefused {
+    /// Say what is refused.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for UsageRefused {}
+
+/// Say whether a failure is a request whose form the command does not take.
+/// # Arguments
+/// * `error` - The failure.
+/// # Returns
+/// True when the error chain holds a [`UsageRefused`] refusal. The CLI then exits 64.
+pub(crate) fn usage_refused(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |current| current.source()).any(|e| e.is::<UsageRefused>())
 }
 
 /// Give the way out of a date refusal: a later date, or the clock.

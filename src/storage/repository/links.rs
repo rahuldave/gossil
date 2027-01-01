@@ -39,7 +39,8 @@ use std::collections::BTreeMap;
 /// The most candidates that a refusal lists (WKL-06).
 const CANDIDATES: usize = 8;
 
-/// One request to resolve the links of the working files of a working copy.
+/// One request to resolve the links of the working files of a working copy, or of the text of
+/// a task, an artifact or a change.
 #[derive(Clone, Copy, Debug)]
 pub struct LinksRequest<'a> {
     /// The version name of `-r`, or `None` to read the working copy (WKL-05).
@@ -54,6 +55,13 @@ pub struct LinksRequest<'a> {
     pub compartment: Option<&'a str>,
     /// Read a working file of any name as Markdown, as `--markdown` asks (WKL-08).
     pub markdown: bool,
+    /// The sources of the second form, each `task:ID`, `artifact:ID` or `change:ID` with an
+    /// ID or a unique prefix of one (WKL-08, WKL-14). When it holds one, the request reads no
+    /// working file, and `paths`, `compartment`, `markdown` and `private` must be empty.
+    pub entities: &'a [String],
+    /// Keep only the links of the check `gos v links --private` (WKL-12). The sources are
+    /// then the Markdown working files of the code alone.
+    pub private: bool,
 }
 
 /// Whether a target is private or public (WKL-11).
@@ -232,17 +240,23 @@ pub struct ResolvedLink {
     pub label: Option<String>,
     /// The anchor, or `None`. It is never checked in v1 (WKL-07).
     pub anchor: Option<String>,
+    /// The length of the body of a task, an artifact, a change, a check-in or a point that
+    /// resolves, when it is shorter than the full ID or hash of the target, such as 12 for
+    /// `[[checkin:3f9a01c2d4e5]]`. A later target can share such a prefix (WKL-06, WKL-12).
+    pub short: Option<usize>,
     /// The target that the link resolves to, or the refusal of the link.
     pub result: Result<LinkTarget, LinkRefusal>,
 }
 
-/// One source of links, which is a working file of one part.
+/// One source of links, which is a working file of one part, or a task, an artifact or a
+/// change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSource {
     /// The part, `main` for the code or the name of a compartment, or `None` for a
-    /// `--path` that names no source.
+    /// `--path` that names no source and for a task, an artifact or a change.
     pub part: Option<String>,
-    /// The path from the root of the working copy.
+    /// The path from the root of the working copy, or a source of the second form, such as
+    /// `task:ID` with the full ID, or as the request gave it when it names no one entity.
     pub path: String,
     /// The links, in the order of the text, or the reason that the source cannot be read.
     pub links: Result<Vec<ResolvedLink>, String>,
@@ -252,7 +266,8 @@ pub struct LinkSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinksReport {
     /// Each source, the code first, then each compartment in the order of its registry ID,
-    /// each in path order, then each `--path` that names no source.
+    /// each in path order, then each `--path` that names no source. A request of sources of
+    /// the second form gives them in the order of the request.
     pub sources: Vec<LinkSource>,
 }
 
@@ -452,8 +467,10 @@ const SIZE: &str = "SELECT coalesce((SELECT size FROM blob WHERE uuid=?1),-1)";
 struct Resolver<'a> {
     /// The hash of the shared root, the empty check-in of `gos v init`, which has no parent.
     root: &'a str,
-    /// The trees of the code and of each native compartment.
-    trees: &'a [PartTree],
+    /// The trees of the code and of each native compartment, or the refusal of each path
+    /// link when the command reads no working copy, as with `--repository` and no working
+    /// copy, or over a Git worktree (WKL-08, WKL-13).
+    trees: Result<&'a [PartTree], &'a str>,
     /// The registry ID and the name of each native compartment, in the order of the ID.
     names: &'a [(String, String)],
     /// The patterns of the compartments, for the refusal of a missing path.
@@ -507,7 +524,8 @@ impl Resolver<'_> {
     /// Resolve one link.
     /// # Arguments
     /// * `tx` - The read transaction.
-    /// * `source` - The path of the source, for a relative path.
+    /// * `source` - The path of the source, for a relative path, or `None` for a task, an
+    ///   artifact or a change, which has no folder.
     /// * `link` - The link.
     /// * `ledgers` - The operation and parser ledgers.
     /// # Returns
@@ -518,7 +536,7 @@ impl Resolver<'_> {
     async fn resolve(
         &self,
         tx: &mut WriteTransaction<'_>,
-        source: &str,
+        source: Option<&str>,
         link: &Wikilink<'_>,
         ledgers: (&mut Budget, &mut ParseWork),
     ) -> Result<Result<LinkTarget, LinkRefusal>, StorageError> {
@@ -549,7 +567,7 @@ impl Resolver<'_> {
     /// Resolve a path (WKL-03, WKL-04).
     /// # Arguments
     /// * `tx` - The read transaction.
-    /// * `source` - The path of the source.
+    /// * `source` - The path of the source, or `None` for a task, an artifact or a change.
     /// * `part` - The part that the prefix names.
     /// * `path` - The path as written.
     /// * `relative` - Whether the path is relative to the folder of the source.
@@ -560,17 +578,25 @@ impl Resolver<'_> {
     async fn path(
         &self,
         tx: &mut WriteTransaction<'_>,
-        source: &str,
+        source: Option<&str>,
         part: PathPart<'_>,
         path: &str,
         relative: bool,
     ) -> Result<Result<LinkTarget, LinkRefusal>, StorageError> {
-        let path = match simplified(source, path, relative, self.path_bytes) {
+        if relative && source.is_none() {
+            return Ok(Err(refused(
+                "a relative path needs the folder of a working file, and a task, an artifact or a change has none; give the path from the root of the working copy",
+            )));
+        }
+        let trees = match self.trees {
+            Ok(trees) => trees,
+            Err(words) => return Ok(Err(refused(words))),
+        };
+        let path = match simplified(source.unwrap_or(""), path, relative, self.path_bytes) {
             Ok(path) => path,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let searched: Vec<&PartTree> = self
-            .trees
+        let searched: Vec<&PartTree> = trees
             .iter()
             .filter(|tree| match part {
                 PathPart::Any => true,
@@ -873,11 +899,75 @@ fn cell(row: &[Option<String>], index: usize) -> String {
     row.get(index).cloned().flatten().unwrap_or_default()
 }
 
+/// Give the length of the body of a link that names a task, an artifact, a change, a
+/// check-in or a point by less than its full ID or hash (WKL-06, WKL-12).
+/// # Arguments
+/// * `link` - The link.
+/// * `result` - What the link resolves to.
+/// # Returns
+/// The length of the body, or `None` for a full ID or hash, a path and a refused link.
+fn short_body(link: &Wikilink<'_>, result: &Result<LinkTarget, LinkRefusal>) -> Option<usize> {
+    let Ok(Target::Entity { body, .. }) = &link.parsed else {
+        return None;
+    };
+    let full = match result {
+        Ok(LinkTarget::Task { id, .. } | LinkTarget::Artifact { id, .. }) => id.len(),
+        Ok(LinkTarget::Change { key, .. }) => key.len(),
+        Ok(LinkTarget::Checkin { hash, .. } | LinkTarget::Point { hash, .. }) => hash.len(),
+        Ok(LinkTarget::Path { .. }) | Err(_) => return None,
+    };
+    (body.len() < full).then_some(body.len())
+}
+
+/// Say whether the check `gos v links --private` lists a link (WKL-12).
+///
+/// It lists a refused link, a target that is private and a body shorter than the full ID or
+/// hash of its target. A path of the code is public when the tree that the check reads holds
+/// it, because the same commit or land publishes it with the source. The sources of the check
+/// are working files of the code, so each path of the code that resolves is in that tree.
+/// # Arguments
+/// * `link` - The resolved link.
+/// # Returns
+/// True when the check lists the link.
+fn listed(link: &ResolvedLink) -> bool {
+    match &link.result {
+        Err(_) => true,
+        Ok(LinkTarget::Path { part, .. }) if part == "main" => false,
+        Ok(target) => target_private(target) || link.short.is_some(),
+    }
+}
+
+/// Give whether a target is private.
+/// # Arguments
+/// * `target` - The target.
+/// # Returns
+/// True for a private target.
+fn target_private(target: &LinkTarget) -> bool {
+    let (LinkTarget::Path { privacy, .. }
+    | LinkTarget::Task { privacy, .. }
+    | LinkTarget::Artifact { privacy, .. }
+    | LinkTarget::Change { privacy, .. }
+    | LinkTarget::Checkin { privacy, .. }
+    | LinkTarget::Point { privacy, .. }) = target;
+    *privacy == Privacy::Private
+}
+
+/// Where the links of one text sit in its source.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    /// The path of the source, for a relative path, or `None` for a source with no folder.
+    folder: Option<&'a str>,
+    /// The number of rows of text of the source before the text.
+    rows: usize,
+    /// The number of bytes of the source before the text.
+    bytes: usize,
+}
+
 /// Turn the links of a text into resolved links.
 /// # Arguments
 /// * `resolver` - The parts of the read.
 /// * `tx` - The read transaction.
-/// * `source` - The path of the source.
+/// * `place` - Where the text sits in its source.
 /// * `text` - The Markdown text.
 /// * `ledgers` - The operation and parser ledgers.
 /// # Returns
@@ -887,7 +977,7 @@ fn cell(row: &[Option<String>], index: usize) -> String {
 async fn resolve_text(
     resolver: &Resolver<'_>,
     tx: &mut WriteTransaction<'_>,
-    source: &str,
+    place: Place<'_>,
     text: &str,
     ledgers: (&mut Budget, &mut ParseWork),
 ) -> Result<Vec<ResolvedLink>, StorageError> {
@@ -895,22 +985,52 @@ async fn resolve_text(
     let mut links = Vec::new();
     for link in crate::wikilink::parse(text) {
         let result = resolver
-            .resolve(tx, source, &link, (&mut *work, &mut *parse))
+            .resolve(tx, place.folder, &link, (&mut *work, &mut *parse))
             .await?;
         links.push(ResolvedLink {
-            line: link.line,
+            line: link.line + place.rows,
             column: link.column,
-            offset: link.offset,
+            offset: link.offset + place.bytes,
             written: link.written.to_owned(),
             kind: link.kind,
             target: link.target.to_owned(),
             label: link.label.map(str::to_owned),
             anchor: link.anchor.map(str::to_owned),
+            short: short_body(&link, &result),
             result,
         });
     }
     Ok(links)
 }
+
+/// Count the rows of text that a text ends, by the rule of the parser of wikilinks: `\n`,
+/// `\r\n` and `\r` each end a row.
+/// # Arguments
+/// * `text` - The text.
+/// # Returns
+/// The number of row ends.
+fn row_ends(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|&(index, &byte)| {
+            byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
+        })
+        .count()
+}
+
+/// Read the title and the description of a task.
+const TASK_TEXT: &str = "SELECT CAST(title AS BLOB),CAST(coalesce(description,'') AS BLOB) FROM g_gest_tasks WHERE scope_key='combined' AND id=?1";
+
+/// Read the title and the body of an artifact, such as a change.
+const ARTIFACT_TEXT: &str = "SELECT CAST(title AS BLOB),CAST(coalesce(body,'') AS BLOB) FROM g_gest_artifacts WHERE scope_key='combined' AND id=?1";
+
+/// Read the size of the text of a task.
+const TASK_SIZE: &str = "SELECT coalesce((SELECT length(CAST(title AS BLOB))+length(CAST(coalesce(description,'') AS BLOB)) FROM g_gest_tasks WHERE scope_key='combined' AND id=?1),-1)";
+
+/// Read the size of the text of an artifact.
+const ARTIFACT_SIZE: &str = "SELECT coalesce((SELECT length(CAST(title AS BLOB))+length(CAST(coalesce(body,'') AS BLOB)) FROM g_gest_artifacts WHERE scope_key='combined' AND id=?1),-1)";
 
 /// Build the tree of one part from its commit.
 /// # Arguments
@@ -1003,32 +1123,389 @@ fn working_text(
     })
 }
 
+/// The words of the path forms with `--repository` and no working copy (WKL-14).
+const NO_WORKING_COPY_FORMS: &str = "gos v links reads the working files of a working copy, and no working copy holds the current folder; with --repository and no working copy it reads only a source task:ID, artifact:ID or change:ID (WKL-14 of the wikilinks amendment)";
+
+/// The words of a path link with no working copy (WKL-08).
+const NO_WORKING_COPY_LINK: &str = "the link names a path, and no working copy holds the current folder, so gos v links reads no path; run it in a working copy (WKL-08 of the wikilinks amendment)";
+
+/// The words of the path forms over a Git worktree (WKL-13).
+const GIT_FORMS: &str = "gos v links reads no working file over a Git worktree in this build, because no code card pairs a check-in C with a Git commit yet; WKL-13 of the wikilinks amendment says so; nothing was read";
+
+/// The words of a path link over a Git worktree (WKL-13).
+const GIT_LINK: &str = "the link names a path, and gos v links reads no path over a Git worktree in this build, because no code card pairs a check-in C with a Git commit yet (WKL-13 of the wikilinks amendment)";
+
+/// What the read of a working copy in Gossil alone found.
+struct WorkingRead {
+    /// The trees of the code and of each native compartment, the code first.
+    trees: Vec<PartTree>,
+    /// The parts whose working files are sources.
+    scope: ReadScope,
+    /// The words that say where the paths were read, such as `at -r trunk`.
+    at: String,
+}
+
+/// Read the trees of a working copy in Gossil alone at the version of a request (WKL-05).
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `principal` - The authenticated owner.
+/// * `checkout` - The working copy.
+/// * `request` - The request.
+/// * `tracking` - The path ceilings.
+/// * `limits` - The ceilings of one artifact and one row.
+/// * `ledgers` - The operation and parser ledgers.
+/// # Returns
+/// The trees, the scope of the sources and the words of the place.
+/// # Errors
+/// Refuses an unknown compartment, a refused state of the compartments, an unknown or
+/// ambiguous version, a version that names no one version of a part and a C written over a
+/// Git worktree.
+async fn working_read(
+    tx: &mut WriteTransaction<'_>,
+    principal: &Principal,
+    checkout: &str,
+    request: LinksRequest<'_>,
+    tracking: TrackingLimits,
+    limits: AdmissionLimits,
+    ledgers: (&mut Budget, &mut ParseWork),
+) -> Result<WorkingRead, StorageError> {
+    let (work, parse) = ledgers;
+    // The check reads the working files of the code alone (WKL-12).
+    let scope = if request.private {
+        ReadScope::Code
+    } else {
+        tx.read_scope("links", request.compartment, work).await?
+    };
+    // A link searches every part, whatever part the sources come from.
+    let ReadParts { shown, note, .. } = read_parts(
+        tx,
+        principal,
+        checkout,
+        ReadScope::Every,
+        limits,
+        (&mut *work, &mut *parse),
+    )
+    .await?;
+    // A read that leaves the compartments out would answer for one working copy alone, so the
+    // command refuses it (WKL-05).
+    if let Some(note) = &note {
+        let cause = note
+            .split_once("compartments: ")
+            .map_or(note.as_str(), |(_, cause)| cause);
+        return Err(StorageError::state(format!(
+            "links cannot read the compartments of this working copy, and reads nothing, because gos v verify refuses their state: {cause}"
+        )));
+    }
+    let line = Line::read(tx, principal, checkout, limits, work, parse).await?;
+    let mut commits = Vec::new();
+    {
+        let mut read = ReadWork {
+            principal,
+            limits,
+            work: &mut *work,
+            parse: &mut *parse,
+        };
+        let version = match request.version {
+            Some(name) => Some(read_version(tx, &line, name, &mut read).await?),
+            None => None,
+        };
+        if let Some(version) = &version {
+            // A point refuses the scopes that `cat` refuses with it.
+            super::compartment_read::point_parts("links", &scope, None, &[Some(version)])?;
+            // A C of a working copy over Git names no code check-in, so a read at it would
+            // depend on the head of this working copy (WKL-05, WKL-13).
+            if version.point.is_none() && version.owner.is_some() {
+                let card = tx.code_card(version.commit.rid, read.work).await?;
+                if card.map(|(_, kind, _)| kind) != Some(super::recording_manifest::CardKind::Code)
+                {
+                    return Err(StorageError::unsupported(format!(
+                        "{} is a check-in C that names no check-in of the code, as a working copy over Git writes it; gos v links reads no version over a Git worktree yet (WKL-13 of the wikilinks amendment)",
+                        version.commit.hash
+                    )));
+                }
+            }
+        }
+        for part in std::iter::once(None).chain(shown.iter().map(Some)) {
+            commits.push(match (&version, part) {
+                // The paired C, also at the head (WKL-05).
+                (Some(version), _) => {
+                    part_at(tx, &line, part, Some(version), &mut read, AtHead::Paired).await?
+                }
+                (None, None) => part_at(tx, &line, None, None, &mut read, AtHead::Shown).await?,
+                (None, Some(compartment)) => compartment.whole(),
+            });
+        }
+    }
+    let mut trees = Vec::new();
+    for (part, commit) in std::iter::once(None)
+        .chain(shown.iter().map(Some))
+        .zip(commits)
+    {
+        trees.push(tree_of(tx, part, commit, work).await?);
+    }
+    if request.version.is_none() {
+        // The working copy: each pending add counts, and each path that `gos v rm` marked does
+        // not (WKL-05).
+        let rows = bounded_rows(
+            tx,
+            ROWS,
+            vec![Value::Text(checkout.into())],
+            tracking.paths.saturating_add(1),
+            tracking.path_bytes.saturating_add(256),
+            work,
+        )
+        .await?;
+        for row in &rows {
+            let [path, hash, deleted, owner] =
+                super::update::columns(row, "link working file shape")?;
+            let path = text_value(path, "link working file shape")?;
+            let pending = text_value(hash, "link working file shape")?.is_empty();
+            let owner = match owner {
+                Value::Null => None,
+                other => Some(text_value(other, "link working file shape")?),
+            };
+            // A row of a part that the command does not read changes no tree.
+            for tree in trees.iter_mut().filter(|tree| tree.id == owner) {
+                if *deleted == Value::Integer(1) {
+                    tree.files.remove(&path);
+                } else if pending {
+                    // A pending add, also over a working file that a purge removed from the C
+                    // that the working copy shows.
+                    tree.files.insert(path.clone(), Entry { file: None });
+                } else {
+                    tree.files
+                        .entry(path.clone())
+                        .or_insert(Entry { file: None });
+                }
+            }
+        }
+    }
+    let at = match request.version {
+        Some(name) => format!("at -r {name}"),
+        None => "in the working copy".to_owned(),
+    };
+    Ok(WorkingRead { trees, scope, at })
+}
+
+/// The words of a resolved source that names no task, artifact or change.
+const SOURCE_KIND: &str = "a link source names no task or artifact";
+
+/// Give the name of a source and the queries of its size and its text (WKL-08).
+/// # Arguments
+/// * `target` - The resolved target of the source.
+/// # Returns
+/// The name, such as `task:FULLID`, the full ID, and the queries of the size and the text,
+/// or `None` for a target that is no task, artifact or change.
+fn source_of(target: &LinkTarget) -> Option<(String, &str, &'static str, &'static str)> {
+    match target {
+        LinkTarget::Task { id, .. } => Some((format!("task:{id}"), id, TASK_SIZE, TASK_TEXT)),
+        LinkTarget::Artifact { id, .. } => {
+            Some((format!("artifact:{id}"), id, ARTIFACT_SIZE, ARTIFACT_TEXT))
+        }
+        LinkTarget::Change { key, .. } => {
+            Some((format!("change:{key}"), key, ARTIFACT_SIZE, ARTIFACT_TEXT))
+        }
+        _ => None,
+    }
+}
+
+/// Give the text of one column as UTF-8.
+/// # Arguments
+/// * `value` - The column, which the query casts to a blob.
+/// # Returns
+/// The text, or `None` for bytes that are not UTF-8 or a value that is no blob.
+fn blob_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Blob(bytes) => String::from_utf8(bytes.clone()).ok(),
+        _ => None,
+    }
+}
+
+/// Give the title and the body of a source, or the reason that they cannot be read.
+/// # Arguments
+/// * `title` - The column of the title.
+/// * `body` - The column of the description or the body.
+/// # Returns
+/// Both texts, or the reason when one is not UTF-8.
+fn text_of(title: &Value, body: &Value) -> Result<(String, String), String> {
+    match (blob_text(title), blob_text(body)) {
+        (Some(title), Some(body)) => Ok((title, body)),
+        _ => Err("the text is not UTF-8".to_owned()),
+    }
+}
+
+/// Read the text of a task, an artifact or a change, by its full ID (WKL-08).
+/// # Arguments
+/// * `tx` - The read transaction.
+/// * `id` - The full ID of the source.
+/// * `queries` - The queries of the size and of the text.
+/// * `ceiling` - The ceiling of one artifact, in bytes.
+/// * `work` - The operation ledger.
+/// # Returns
+/// The title and the description or the body, or the reason that the source cannot be read.
+/// # Errors
+/// Refuses SQL failures and exhausted ceilings.
+async fn entity_text(
+    tx: &mut WriteTransaction<'_>,
+    id: &str,
+    queries: (&str, &str),
+    ceiling: u64,
+    work: &mut Budget,
+) -> Result<Result<(String, String), String>, StorageError> {
+    let (size, text) = queries;
+    let bytes =
+        super::recorded_history::bounded_scalar(tx, size, vec![Value::Text(id.to_owned())], work)
+            .await?;
+    let bytes = u64::try_from(bytes)
+        .ok()
+        .ok_or(StorageError::state("a link source has no text row"))?;
+    if bytes > ceiling {
+        return Ok(Err(format!(
+            "the text is larger than the ceiling of one artifact, {ceiling} bytes"
+        )));
+    }
+    let width = usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_add(64);
+    let rows = bounded_rows(tx, text, vec![Value::Text(id.to_owned())], 1, width, work).await?;
+    let row = rows
+        .first()
+        .ok_or(StorageError::state("a link source has no text row"))?;
+    let [title, body] = super::update::columns(row, "link source text shape")?;
+    Ok(text_of(title, body))
+}
+
+/// Read the sources of the second form and resolve their links (WKL-08).
+/// # Arguments
+/// * `resolver` - The parts of the read.
+/// * `tx` - The read transaction.
+/// * `entities` - Each source, such as `task:lpsw`.
+/// * `ceiling` - The ceiling of one artifact, in bytes.
+/// * `ledgers` - The operation and parser ledgers.
+/// # Returns
+/// Each source, in the order of the request.
+/// # Errors
+/// Refuses a source of another kind, SQL failures and exhausted ceilings.
+async fn entity_sources(
+    resolver: &Resolver<'_>,
+    tx: &mut WriteTransaction<'_>,
+    entities: &[String],
+    ceiling: u64,
+    ledgers: (&mut Budget, &mut ParseWork),
+) -> Result<Vec<LinkSource>, StorageError> {
+    let (work, parse) = ledgers;
+    let mut sources = Vec::new();
+    for entity in entities {
+        let kind = entity
+            .split_once(':')
+            .and_then(|(word, body)| Some((KindWord::of(word)?, body)))
+            .filter(|(kind, _)| {
+                matches!(kind, KindWord::Task | KindWord::Artifact | KindWord::Change)
+            });
+        let Some((kind, body)) = kind else {
+            return Err(StorageError::usage(format!(
+                "links takes a source task:ID, artifact:ID or change:ID, not {entity:?}"
+            )));
+        };
+        let target = match resolver
+            .entity(tx, kind, body, (&mut *work, &mut *parse))
+            .await?
+        {
+            Ok(target) => target,
+            Err(refusal) => {
+                let mut reason = refusal.reason;
+                if !refusal.candidates.is_empty() {
+                    reason.push_str(&format!("; candidates: {}", refusal.candidates.join(", ")));
+                }
+                sources.push(LinkSource {
+                    part: None,
+                    path: entity.clone(),
+                    links: Err(reason),
+                });
+                continue;
+            }
+        };
+        let (name, id, size, text) = source_of(&target).ok_or(StorageError::state(SOURCE_KIND))?;
+        let links = match entity_text(tx, id, (size, text), ceiling, work).await? {
+            // The title is the first row of text of the source, and the description or the
+            // body starts on the next row. Each is a Markdown text of its own.
+            Ok((title, body)) => {
+                let mut links = resolve_text(
+                    resolver,
+                    tx,
+                    Place {
+                        folder: None,
+                        rows: 0,
+                        bytes: 0,
+                    },
+                    &title,
+                    (&mut *work, &mut *parse),
+                )
+                .await?;
+                links.extend(
+                    resolve_text(
+                        resolver,
+                        tx,
+                        Place {
+                            folder: None,
+                            rows: row_ends(&title) + 1,
+                            bytes: title.len() + 1,
+                        },
+                        &body,
+                        (&mut *work, &mut *parse),
+                    )
+                    .await?,
+                );
+                Ok(links)
+            }
+            Err(reason) => Err(reason),
+        };
+        sources.push(LinkSource {
+            part: None,
+            path: name,
+            links,
+        });
+    }
+    Ok(sources)
+}
+
 impl LocalOwnerRepository {
-    /// Resolve the wikilinks of the Markdown working files of a working copy, and change
-    /// nothing.
+    /// Resolve the wikilinks of the Markdown working files of a working copy, or of the text
+    /// of a task, an artifact or a change, and change nothing.
     ///
     /// In one read snapshot, the method makes the checks of each read command, reads the parts
     /// at the version of the request, reads each source and resolves each of its links (WKL-02
-    /// to WKL-11). A source that cannot be read gives its reason, and the read goes on with the
+    /// to WKL-12). A source that cannot be read gives its reason, and the read goes on with the
     /// next source.
+    ///
+    /// A source of the second form, `task:ID`, `artifact:ID` or `change:ID`, resolves its path
+    /// links in the working copy where the command runs. With no working copy, or over a Git
+    /// worktree, each of its path links is refused by name, and each other link resolves
+    /// (WKL-08, WKL-13). With `private`, the report keeps only the links of the check of
+    /// WKL-12, and each source that cannot be read.
     /// # Arguments
-    /// * `checkout` - The admitted checkout.
-    /// * `request` - The version, the paths, the part and `--markdown`.
+    /// * `checkout` - The admitted checkout, or `None` for a SQLite file with no working copy.
+    /// * `request` - The version, the paths, the part, `--markdown`, the sources of the second
+    ///   form and `--private`.
     /// * `limits` - The ceilings of one artifact and one row.
     /// * `tracking` - The path ceilings.
     /// # Returns
     /// Each source with its links.
     /// # Errors
     /// Refuses an invalid path, an unknown or ambiguous version name, a version that names no
-    /// one version of a part, an unknown compartment, and the checks of each command.
+    /// one version of a part, an unknown compartment, and the checks of each command. Refuses
+    /// the path forms as unsupported with no working copy and over a Git worktree. Refuses as a
+    /// usage error a request that mixes the two forms, `private` with `compartment`, and
+    /// `private` with a `--path` of a working file of a compartment.
     /// # Examples
     /// ```no_run
     /// async fn links(owner: &mut gossil::storage::LocalOwnerRepository,
     ///     limits: gossil::storage::AdmissionLimits, tracking: gossil::storage::TrackingLimits) {
     ///     let request = gossil::storage::LinksRequest {
     ///         version: None, paths: &[], compartment: None, markdown: false,
+    ///         entities: &[], private: false,
     ///     };
-    ///     let report = owner.resolve_links("work", request, limits, tracking).await.unwrap();
+    ///     let report = owner.resolve_links(Some("work"), request, limits, tracking).await.unwrap();
     ///     for source in &report.sources {
     ///         println!("{} {}", source.path, source.links.is_ok());
     ///     }
@@ -1036,11 +1513,30 @@ impl LocalOwnerRepository {
     /// ```
     pub async fn resolve_links(
         &mut self,
-        checkout: &str,
+        checkout: Option<&str>,
         request: LinksRequest<'_>,
         limits: AdmissionLimits,
         tracking: TrackingLimits,
     ) -> Result<LinksReport, StorageError> {
+        let entities = !request.entities.is_empty();
+        if entities
+            && (!request.paths.is_empty()
+                || request.compartment.is_some()
+                || request.markdown
+                || request.private)
+        {
+            return Err(StorageError::usage(
+                "links reads a source task:ID, artifact:ID or change:ID with no --path, --compartment, --markdown or --private: --private checks the working files of the code, and no task is public",
+            ));
+        }
+        if request.private && request.compartment.is_some() {
+            return Err(StorageError::usage(
+                "links --private reads the working files of the code alone, and takes no --compartment, because no compartment is public",
+            ));
+        }
+        if checkout.is_none() && !entities {
+            return Err(StorageError::unsupported(NO_WORKING_COPY_FORMS));
+        }
         // Each name is simplified as `diff` and Fossil's `file_tree_name` simplify it, so
         // `./d` is `d` and `d/` is `d`.
         let bounds = crate::file_path::Limits {
@@ -1074,126 +1570,37 @@ impl LocalOwnerRepository {
             tx.require_native_checkout().await?;
             tx.check_recording_state(&self.principal, limits, &mut work)
                 .await?;
-            let view = tx
-                .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
-                .await?;
-            let scope = tx
-                .read_scope("links", request.compartment, &mut work)
-                .await?;
-            // A link searches every part, whatever part the sources come from.
-            let ReadParts { shown, note, .. } = read_parts(
-                &mut tx,
-                &self.principal,
-                checkout,
-                ReadScope::Every,
-                limits,
-                (&mut work, &mut parse),
-            )
-            .await?;
-            // A read that leaves the compartments out would answer for one working copy alone,
-            // so the command refuses it (WKL-05).
-            if let Some(note) = &note {
-                let cause = note.split_once("compartments: ").map_or(note.as_str(), |(_, cause)| cause);
-                return Err(StorageError::state(format!(
-                    "links cannot read the compartments of this working copy, and reads nothing, because gos v verify refuses their state: {cause}"
-                )));
-            }
-            let line = Line::read(
-                &mut tx,
-                &self.principal,
-                checkout,
-                limits,
-                &mut work,
-                &mut parse,
-            )
-            .await?;
-            let mut commits = Vec::new();
-            {
-                let mut read = ReadWork {
-                    principal: &self.principal,
-                    limits,
-                    work: &mut work,
-                    parse: &mut parse,
-                };
-                let version = match request.version {
-                    Some(name) => Some(read_version(&mut tx, &line, name, &mut read).await?),
-                    None => None,
-                };
-                if let Some(version) = &version {
-                    // A point refuses the scopes that `cat` refuses with it.
-                    super::compartment_read::point_parts("links", &scope, None, &[Some(version)])?;
-                    // A C of a working copy over Git names no code check-in, so a read at it
-                    // would depend on the head of this working copy (WKL-05, WKL-13).
-                    if version.point.is_none() && version.owner.is_some() {
-                        let card = tx.code_card(version.commit.rid, read.work).await?;
-                        if card.map(|(_, kind, _)| kind)
-                            != Some(super::recording_manifest::CardKind::Code)
-                        {
-                            return Err(StorageError::unsupported(format!(
-                                "{} is a check-in C that names no check-in of the code, as a working copy over Git writes it; gos v links reads no version over a Git worktree yet (WKL-13 of the wikilinks amendment)",
-                                version.commit.hash
-                            )));
+            let root = tx.public_root().await?;
+            // The working copy where the command runs, in Gossil alone, or the refusal of each
+            // path link.
+            let (read, view) = match checkout {
+                None => (Err(NO_WORKING_COPY_LINK), None),
+                Some(checkout) => {
+                    let view = tx
+                        .read_checkout_view_budgeted(&self.principal, checkout, &mut work)
+                        .await?;
+                    if tx.checkout_targets(checkout, &mut work).await?
+                        == super::compartment_branch::Targets::Git
+                    {
+                        if !entities {
+                            return Err(StorageError::unsupported(GIT_FORMS));
                         }
+                        (Err(GIT_LINK), Some(view))
+                    } else {
+                        let read = working_read(
+                            &mut tx,
+                            &self.principal,
+                            checkout,
+                            request,
+                            tracking,
+                            limits,
+                            (&mut work, &mut parse),
+                        )
+                        .await?;
+                        (Ok(read), Some(view))
                     }
                 }
-                for part in std::iter::once(None).chain(shown.iter().map(Some)) {
-                    commits.push(match (&version, part) {
-                        // The paired C, also at the head (WKL-05).
-                        (Some(version), _) => {
-                            part_at(&mut tx, &line, part, Some(version), &mut read, AtHead::Paired)
-                                .await?
-                        }
-                        (None, None) => {
-                            part_at(&mut tx, &line, None, None, &mut read, AtHead::Shown).await?
-                        }
-                        (None, Some(compartment)) => compartment.whole(),
-                    });
-                }
-            }
-            let mut trees = Vec::new();
-            for (part, commit) in std::iter::once(None)
-                .chain(shown.iter().map(Some))
-                .zip(commits)
-            {
-                trees.push(tree_of(&mut tx, part, commit, &mut work).await?);
-            }
-            if request.version.is_none() {
-                // The working copy: each pending add counts, and each path that `gos v rm`
-                // marked does not (WKL-05).
-                let rows = bounded_rows(
-                    &mut tx,
-                    ROWS,
-                    vec![Value::Text(checkout.into())],
-                    tracking.paths.saturating_add(1),
-                    tracking.path_bytes.saturating_add(256),
-                    &mut work,
-                )
-                .await?;
-                for row in &rows {
-                    let [path, hash, deleted, owner] =
-                        super::update::columns(row, "link working file shape")?;
-                    let path = text_value(path, "link working file shape")?;
-                    let pending = text_value(hash, "link working file shape")?.is_empty();
-                    let owner = match owner {
-                        Value::Null => None,
-                        other => Some(text_value(other, "link working file shape")?),
-                    };
-                    // A row of a part that the command does not read changes no tree.
-                    for tree in trees.iter_mut().filter(|tree| tree.id == owner) {
-                        if *deleted == Value::Integer(1) {
-                            tree.files.remove(&path);
-                        } else if pending {
-                            // A pending add, also over a working file that a purge removed
-                            // from the C that the working copy shows.
-                            tree.files.insert(path.clone(), Entry { file: None });
-                        } else {
-                            tree.files
-                                .entry(path.clone())
-                                .or_insert(Entry { file: None });
-                        }
-                    }
-                }
-            }
+            };
             let natives = tx.native_claims(&mut work).await?;
             let claims = crate::compartment_paths::Claims::with_ids(&natives)
                 .map_err(StorageError::state)?;
@@ -1201,165 +1608,52 @@ impl LocalOwnerRepository {
                 .iter()
                 .map(|(id, name, _)| (id.clone(), name.clone()))
                 .collect();
-            let at = match request.version {
-                Some(name) => format!("at -r {name}"),
-                None => "in the working copy".to_owned(),
-            };
             let resolver = Resolver {
-                root: &line.walk.shared.hash,
-                trees: &trees,
+                root: &root,
+                trees: read
+                    .as_ref()
+                    .map(|read| read.trees.as_slice())
+                    .map_err(|words| *words),
                 names: &names,
                 claims: &claims,
                 path_bytes: tracking.path_bytes,
-                at: &at,
+                at: read.as_ref().map_or("", |read| read.at.as_str()),
                 principal: &self.principal,
                 limits,
             };
-            // The sources: each path of a part that the request covers, less each captured
-            // path and each purged working file of the working copy, which are no working
-            // files.
-            let mut chosen: Vec<(usize, String)> = Vec::new();
-            let mut used = vec![false; request.paths.len()];
-            let mut refusals: Vec<LinkSource> = Vec::new();
-            for (index, tree) in trees.iter().enumerate() {
-                if !scope.covers(tree.id.as_deref()) {
-                    continue;
-                }
-                for (path, entry) in &tree.files {
-                    if request.version.is_none()
-                        && (captured(path) || entry.file.as_ref().is_some_and(|f| f.rid == 0))
-                    {
-                        continue;
-                    }
-                    let take = if named.is_empty() {
-                        markdown_name(path)
-                    } else {
-                        let mut take = false;
-                        for (named, used) in named.iter().zip(used.iter_mut()) {
-                            let exact = named == path;
-                            let below = named == "." || path.starts_with(&format!("{named}/"));
-                            if (exact || below) && (request.markdown || markdown_name(path)) {
-                                *used = true;
-                                take = true;
-                            } else if exact {
-                                *used = true;
-                                refusals.push(LinkSource {
-                                    part: Some(tree.name.clone()),
-                                    path: path.clone(),
-                                    links: Err(
-                                        "the working file is not Markdown: gos v links reads a name that ends in .md or .markdown, and another name with --markdown".to_owned(),
-                                    ),
-                                });
-                            }
-                        }
-                        take
-                    };
-                    if take {
-                        chosen.push((index, path.clone()));
-                    }
-                }
-            }
-            for (named, used) in request.paths.iter().zip(&used) {
-                if !used {
-                    refusals.push(LinkSource {
-                        part: None,
-                        path: named.clone(),
-                        links: Err(if request.markdown {
-                            format!(
-                                "no working file of the parts that the command reads is at or below {named} {at}"
-                            )
-                        } else {
-                            format!(
-                                "no Markdown working file of the parts that the command reads is at or below {named} {at}; --markdown reads every working file"
-                            )
-                        }),
-                    });
-                }
-            }
-            let mut sources = Vec::new();
-            let opened = if request.version.is_none() && !chosen.is_empty() {
-                let root = tx
-                    .open_tracking_root(checkout, &view.registered_root, &mut work)
-                    .await?;
-                let protected = tx.tracking_protected_paths()?;
-                let guard = tx.tracking_guard(&root)?;
-                Some((root, protected, guard))
-            } else {
-                None
-            };
-            let pass = match &opened {
-                Some((root, protected, guard)) => {
-                    let protected: Vec<&std::path::Path> =
-                        protected.iter().map(|p| p.as_path()).collect();
-                    Some(capture::Pass::guarded(root, &protected, guard)?)
-                }
-                None => None,
-            };
-            for (index, path) in chosen {
-                let tree = &trees[index];
-                let text: SourceText = match &pass {
-                    // A working file that cannot be read gives the refusal of its source, and
-                    // the command goes on with the next source (WKL-08).
-                    Some(pass) => working_text(pass, &path, tracking, ceiling, &mut work)
-                        .unwrap_or_else(|error| Err(error.to_string())),
-                    None => {
-                        // At a version each path of a tree names its recorded file.
-                        let file = tree
-                            .files
-                            .get(&path)
-                            .and_then(|entry| entry.file.clone())
-                            .ok_or(StorageError::state("a source of a version names no file"))?;
-                        match tx.purge_time(&file).await? {
-                            Some(at) => Err(super::purge::purged_line(&path, &at)),
-                            None => {
-                                let size = super::recorded_history::bounded_scalar(
-                                    &mut tx,
-                                    SIZE,
-                                    vec![Value::Text(file.hash.clone())],
-                                    &mut work,
-                                )
-                                .await?;
-                                // The read of the version stops first at a phantom of
-                                // one of its working files, as it does for `cat`.
-                                if u64::try_from(size).is_ok_and(|size| size > ceiling) {
-                                    Err(format!(
-                                        "the working file is larger than the ceiling of one artifact, {ceiling} bytes"
-                                    ))
-                                } else {
-                                    utf8(
-                                        tx.read_recording_content_budget(
-                                            &self.principal,
-                                            &file.hash,
-                                            &mut work,
-                                        )
-                                        .await?,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                };
-                let links = match text {
-                    Ok(text) => Ok(resolve_text(
+            // A path form returned above unless it has a working copy in Gossil alone, so
+            // each request with no source of the second form takes the first arm.
+            let mut sources = match (&read, &view, checkout) {
+                (Ok(read), Some(view), Some(checkout)) if !entities => {
+                    working_sources(
                         &resolver,
                         &mut tx,
-                        &path,
-                        &text,
+                        read,
+                        (checkout, &view.registered_root),
+                        (request, &named),
+                        (tracking, ceiling),
+                        (&self.principal, &mut work, &mut parse),
+                    )
+                    .await?
+                }
+                _ => {
+                    entity_sources(
+                        &resolver,
+                        &mut tx,
+                        request.entities,
+                        ceiling,
                         (&mut work, &mut parse),
                     )
-                    .await?),
-                    Err(reason) => Err(reason),
-                };
-                sources.push(LinkSource {
-                    part: Some(tree.name.clone()),
-                    path,
-                    links,
-                });
+                    .await?
+                }
+            };
+            if request.private {
+                for source in &mut sources {
+                    if let Ok(links) = &mut source.links {
+                        links.retain(listed);
+                    }
+                }
             }
-            if let Some(pass) = pass {
-                pass.finish()?;
-            }
-            sources.extend(refusals);
             Ok(LinksReport { sources })
         }
         .await;
@@ -1367,6 +1661,204 @@ impl LocalOwnerRepository {
         tx.commit().await?;
         result
     }
+}
+
+/// Read the Markdown working files of a working copy that a request names, and resolve their
+/// links (WKL-08).
+/// # Arguments
+/// * `resolver` - The parts of the read.
+/// * `tx` - The read transaction.
+/// * `read` - The trees of the working copy.
+/// * `copy` - The working copy and its registered root.
+/// * `asked` - The request and its paths from the root.
+/// * `ceilings` - The path ceilings and the ceiling of one artifact.
+/// * `ledgers` - The owner and the operation and parser ledgers.
+/// # Returns
+/// Each source, the code first, then each `--path` that names no source.
+/// # Errors
+/// Refuses with `private` a `--path` of a working file of a compartment as a usage error, SQL
+/// failures, exhausted ceilings and the failures of the disk outside a source.
+async fn working_sources(
+    resolver: &Resolver<'_>,
+    tx: &mut WriteTransaction<'_>,
+    read: &WorkingRead,
+    copy: (&str, &std::path::Path),
+    asked: (LinksRequest<'_>, &[String]),
+    ceilings: (TrackingLimits, u64),
+    ledgers: (&Principal, &mut Budget, &mut ParseWork),
+) -> Result<Vec<LinkSource>, StorageError> {
+    let (checkout, registered_root) = copy;
+    let (request, named) = asked;
+    let (tracking, ceiling) = ceilings;
+    let (principal, work, parse) = ledgers;
+    let trees = &read.trees;
+    let at = &read.at;
+    if request.private {
+        // The check reads no working file of a compartment, and says so for one that a
+        // `--path` names (WKL-12).
+        for path in named {
+            let code = trees
+                .iter()
+                .find(|tree| tree.id.is_none())
+                .is_some_and(|tree| tree.files.contains_key(path) || tree.folder(path));
+            if code || path == "." {
+                continue;
+            }
+            if let Some(tree) = trees
+                .iter()
+                .find(|tree| tree.id.is_some() && tree.files.contains_key(path))
+            {
+                let name = &tree.name;
+                return Err(StorageError::usage(format!(
+                    "links --private reads the working files of the code alone, and {path} is a working file of the compartment {name}, which is private"
+                )));
+            }
+        }
+    }
+    // The sources: each path of a part that the request covers, less each captured path and
+    // each purged working file of the working copy, which are no working files.
+    let mut chosen: Vec<(usize, String)> = Vec::new();
+    let mut used = vec![false; named.len()];
+    let mut refusals: Vec<LinkSource> = Vec::new();
+    for (index, tree) in trees.iter().enumerate() {
+        if !read.scope.covers(tree.id.as_deref()) {
+            continue;
+        }
+        for (path, entry) in &tree.files {
+            if request.version.is_none()
+                && (captured(path) || entry.file.as_ref().is_some_and(|f| f.rid == 0))
+            {
+                continue;
+            }
+            let take = if named.is_empty() {
+                markdown_name(path)
+            } else {
+                let mut take = false;
+                for (named, used) in named.iter().zip(used.iter_mut()) {
+                    let exact = named == path;
+                    let below = named == "." || path.starts_with(&format!("{named}/"));
+                    if (exact || below) && (request.markdown || markdown_name(path)) {
+                        *used = true;
+                        take = true;
+                    } else if exact {
+                        *used = true;
+                        refusals.push(LinkSource {
+                            part: Some(tree.name.clone()),
+                            path: path.clone(),
+                            links: Err(
+                                "the working file is not Markdown: gos v links reads a name that ends in .md or .markdown, and another name with --markdown".to_owned(),
+                            ),
+                        });
+                    }
+                }
+                take
+            };
+            if take {
+                chosen.push((index, path.clone()));
+            }
+        }
+    }
+    for (named, used) in request.paths.iter().zip(&used) {
+        if !used {
+            refusals.push(LinkSource {
+                part: None,
+                path: named.clone(),
+                links: Err(if request.markdown {
+                    format!(
+                        "no working file of the parts that the command reads is at or below {named} {at}"
+                    )
+                } else {
+                    format!(
+                        "no Markdown working file of the parts that the command reads is at or below {named} {at}; --markdown reads every working file"
+                    )
+                }),
+            });
+        }
+    }
+    let mut sources = Vec::new();
+    let opened = if request.version.is_none() && !chosen.is_empty() {
+        let root = tx
+            .open_tracking_root(checkout, registered_root, work)
+            .await?;
+        let protected = tx.tracking_protected_paths()?;
+        let guard = tx.tracking_guard(&root)?;
+        Some((root, protected, guard))
+    } else {
+        None
+    };
+    let pass = match &opened {
+        Some((root, protected, guard)) => {
+            let protected: Vec<&std::path::Path> = protected.iter().map(|p| p.as_path()).collect();
+            Some(capture::Pass::guarded(root, &protected, guard)?)
+        }
+        None => None,
+    };
+    for (index, path) in chosen {
+        let tree = &trees[index];
+        let text: SourceText = match &pass {
+            // A working file that cannot be read gives the refusal of its source, and the
+            // command goes on with the next source (WKL-08).
+            Some(pass) => working_text(pass, &path, tracking, ceiling, work)
+                .unwrap_or_else(|error| Err(error.to_string())),
+            None => {
+                // At a version each path of a tree names its recorded file.
+                let file = tree
+                    .files
+                    .get(&path)
+                    .and_then(|entry| entry.file.clone())
+                    .ok_or(StorageError::state("a source of a version names no file"))?;
+                match tx.purge_time(&file).await? {
+                    Some(at) => Err(super::purge::purged_line(&path, &at)),
+                    None => {
+                        let size = super::recorded_history::bounded_scalar(
+                            tx,
+                            SIZE,
+                            vec![Value::Text(file.hash.clone())],
+                            work,
+                        )
+                        .await?;
+                        // The read of the version stops first at a phantom of one of its
+                        // working files, as it does for `cat`.
+                        if u64::try_from(size).is_ok_and(|size| size > ceiling) {
+                            Err(format!(
+                                "the working file is larger than the ceiling of one artifact, {ceiling} bytes"
+                            ))
+                        } else {
+                            utf8(
+                                tx.read_recording_content_budget(principal, &file.hash, work)
+                                    .await?,
+                            )
+                        }
+                    }
+                }
+            }
+        };
+        let links = match text {
+            Ok(text) => Ok(resolve_text(
+                resolver,
+                tx,
+                Place {
+                    folder: Some(&path),
+                    rows: 0,
+                    bytes: 0,
+                },
+                &text,
+                (&mut *work, &mut *parse),
+            )
+            .await?),
+            Err(reason) => Err(reason),
+        };
+        sources.push(LinkSource {
+            part: Some(tree.name.clone()),
+            path,
+            links,
+        });
+    }
+    if let Some(pass) = pass {
+        pass.finish()?;
+    }
+    sources.extend(refusals);
+    Ok(sources)
 }
 
 #[cfg(test)]
@@ -1438,6 +1930,150 @@ mod tests {
         for bad in ["", "abc", "LPSW", &"k".repeat(33), "lp:sw"] {
             assert!(!gest_id(bad), "{bad}");
         }
+    }
+
+    /// A source names a task, an artifact or a change by its kind, and no other target is a
+    /// source (WKL-08).
+    #[test]
+    fn a_source_is_a_task_an_artifact_or_a_change() {
+        let task = LinkTarget::Task {
+            id: "lpsw".to_owned(),
+            title: String::new(),
+            status: "open".to_owned(),
+            privacy: Privacy::of(true),
+        };
+        assert_eq!(
+            source_of(&task),
+            Some(("task:lpsw".to_owned(), "lpsw", TASK_SIZE, TASK_TEXT))
+        );
+        let artifact = LinkTarget::Artifact {
+            id: "kkkk".to_owned(),
+            kind: "artifact".to_owned(),
+            title: String::new(),
+            privacy: Privacy::of(true),
+        };
+        assert_eq!(
+            source_of(&artifact),
+            Some((
+                "artifact:kkkk".to_owned(),
+                "kkkk",
+                ARTIFACT_SIZE,
+                ARTIFACT_TEXT
+            ))
+        );
+        let change = LinkTarget::Change {
+            key: "mmmm".to_owned(),
+            title: String::new(),
+            done: false,
+            privacy: Privacy::of(true),
+        };
+        assert_eq!(
+            source_of(&change),
+            Some((
+                "change:mmmm".to_owned(),
+                "mmmm",
+                ARTIFACT_SIZE,
+                ARTIFACT_TEXT
+            ))
+        );
+        let point = LinkTarget::Point {
+            hash: "ab".repeat(32),
+            change: "mmmm".to_owned(),
+            privacy: Privacy::of(true),
+        };
+        assert_eq!(source_of(&point), None);
+    }
+
+    /// A text is read only when both columns are UTF-8 blobs, as the query casts them.
+    #[test]
+    fn a_text_that_is_not_utf8_is_refused_by_its_reason() {
+        let blob = |bytes: &[u8]| Value::Blob(bytes.to_vec());
+        assert_eq!(
+            text_of(&blob(b"title"), &blob(b"body")),
+            Ok(("title".to_owned(), "body".to_owned()))
+        );
+        for (title, body) in [
+            (blob(b"title"), blob(&[0xff, 0xfe])),
+            (blob(&[0xc3]), blob(b"body")),
+            (Value::Null, blob(b"body")),
+        ] {
+            assert_eq!(
+                text_of(&title, &body),
+                Err("the text is not UTF-8".to_owned())
+            );
+        }
+    }
+
+    /// Rows end at a line feed, a carriage return and both together, as the parser counts
+    /// them.
+    #[test]
+    fn row_ends_count_each_end_of_a_row_once() {
+        assert_eq!(row_ends("title"), 0);
+        assert_eq!(row_ends("a\nb\r\nc\rd\n"), 4);
+        assert_eq!(row_ends("\r\r\n"), 2);
+    }
+
+    /// A body shorter than the full ID or hash of its target is short, and the check lists
+    /// it, a private target and a refused link, and no path of the code.
+    #[test]
+    fn the_check_lists_a_short_body_a_private_target_and_a_refusal() {
+        let full = "k".repeat(32);
+        let task = |id: &str| LinkTarget::Task {
+            id: id.to_owned(),
+            title: "T".into(),
+            status: "open".into(),
+            privacy: Privacy::Public,
+        };
+        let text = format!("[[task:kkkk]] [[task:{full}]] [[a.md]] [[checkin:abababababab]]");
+        let links = crate::wikilink::parse(&text);
+        assert_eq!(short_body(&links[0], &Ok(task(&full))), Some(4));
+        assert_eq!(short_body(&links[1], &Ok(task(&full))), None);
+        assert_eq!(short_body(&links[0], &Err(refused("no"))), None);
+        let checkin = LinkTarget::Checkin {
+            hash: "ab".repeat(32),
+            part: "main".into(),
+            branch: None,
+            unavailable: Vec::new(),
+            privacy: Privacy::Public,
+        };
+        assert_eq!(short_body(&links[3], &Ok(checkin.clone())), Some(12));
+        let resolved =
+            |result: Result<LinkTarget, LinkRefusal>, short: Option<usize>| ResolvedLink {
+                line: 1,
+                column: 1,
+                offset: 0,
+                written: String::new(),
+                kind: LinkKind::Link,
+                target: String::new(),
+                label: None,
+                anchor: None,
+                short,
+                result,
+            };
+        let path = |part: &str, privacy| LinkTarget::Path {
+            part: part.to_owned(),
+            path: "a.md".into(),
+            kind: PathKind::File,
+            checkin: None,
+            artifact: None,
+            pending: true,
+            purged: None,
+            privacy,
+        };
+        assert!(listed(&resolved(Err(refused("no")), None)));
+        assert!(!listed(&resolved(Ok(path("main", Privacy::Private)), None)));
+        assert!(listed(&resolved(Ok(path("agent", Privacy::Private)), None)));
+        assert!(!listed(&resolved(Ok(task(&full)), None)));
+        assert!(listed(&resolved(Ok(task(&full)), Some(4))));
+        assert!(!listed(&resolved(Ok(checkin), None)));
+        let private = LinkTarget::Checkin {
+            hash: "ab".repeat(32),
+            part: "main".into(),
+            branch: None,
+            unavailable: Vec::new(),
+            privacy: Privacy::Private,
+        };
+        assert!(listed(&resolved(Ok(private), None)));
     }
 
     /// A tree finds a folder of its paths, and not a path that only shares a start.
