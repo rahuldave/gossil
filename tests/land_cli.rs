@@ -1365,6 +1365,147 @@ fn a_top_level_name_compares_by_kind_and_by_bytes() {
     f.verify();
 }
 
+/// Set a setting of the SQLite file, a row of the table `config`, as `fossil settings`
+/// does.
+fn setting(repo: &Path, name: &str, value: &str) {
+    let (repo, name, value) = (repo.to_owned(), name.to_owned(), value.to_owned());
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async move {
+            let database = libsql::Builder::new_local(repo).build().await.unwrap();
+            let connection = database.connect().unwrap();
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO config(name,value,mtime) VALUES(?1,?2,unixepoch())",
+                    libsql::params![name, value],
+                )
+                .await
+                .unwrap();
+        });
+}
+
+/// Start the private branch `feat` at A1 with the code `src/b.rs` and each named path,
+/// which a named add tracks whatever the settings say.
+fn feat_with(f: &Fixture, paths: &[&str]) {
+    write(&f.w, "src/b.rs", "b\n");
+    ok(f.w(&["v", "add", "--path", "src/b.rs"]));
+    for path in paths {
+        write(&f.w, path, "private\n");
+        ok(f.w(&["v", "add", "--path", path]));
+    }
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+}
+
+#[test]
+fn a_path_that_add_would_skip_is_refused_and_a_named_add_shares_it() {
+    let (f, a1) = Fixture::new();
+    // A named add takes a dot file and a path in a dot folder, which the walk of add .
+    // leaves out.
+    feat_with(&f, &["src/.env", "src/.cache/k"]);
+    let before = f.state();
+    for dry in [true, false] {
+        let mut args = vec!["feat", "-m", "x"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let err = failed(f.land(&args), 1);
+        assert!(
+            err.contains("land refuses \"feat\": its tip holds \"src/.cache/k\" (the folder \"src/.cache\" begins with a dot and the setting dotfiles is off) and \"src/.env\" (its name begins with a dot and the setting dotfiles is off), which the tip of trunk does not hold")
+                && err.contains("On the branch run gos v rm --path 'src/.cache/k' --path 'src/.env' and gos v commit -m COMMENT")
+                && err.contains("then gos v land 'feat' -m COMMENT")
+                && err.contains("gos v add --path 'src/.cache/k' --path 'src/.env' at the root")
+                && !err.contains("src/b.rs"),
+            "{err}"
+        );
+        assert_eq!(f.state(), before, "dry run {dry}");
+    }
+    assert!(private_path(&f, "src/.env") && private_path(&f, "src/.cache/k"));
+    // The walk of the refusal lands the branch without them and adds them on trunk.
+    ok(f.w(&["v", "rm", "--path", "src/.cache/k", "--path", "src/.env"]));
+    ok(f.w(&["v", "commit", "-m", "B2"]));
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(f.parents(&l), [a1]);
+    assert!(private_path(&f, "src/.env") && private_path(&f, "src/.cache/k"));
+    ok(f.w(&["v", "update", "trunk"]));
+    ok(f.w(&["v", "add", "--path", "src/.cache/k", "--path", "src/.env"]));
+    let a2 = code(&ok(f.w(&["v", "commit", "-m", "Share them"])));
+    assert!(!f.private(&a2));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &a2, "--path", "src/.env"])),
+        "private\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_land_refuses_by_ignore_glob_and_clean_glob_and_takes_dot_files_with_the_setting() {
+    let (f, _) = Fixture::new();
+    setting(&f.repo, "ignore-glob", "*.o,src/gen");
+    setting(&f.repo, "clean-glob", "*.tmp");
+    feat_with(&f, &["src/a.o", "src/gen/x.rs", "src/t.tmp", "src/.env"]);
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x", "--dry-run"]), 1);
+    assert!(
+        err.contains("its tip holds \"src/.env\" (its name begins with a dot and the setting dotfiles is off), \"src/a.o\" (a pattern of the setting ignore-glob matches its name), \"src/gen/x.rs\" (a pattern of the setting ignore-glob matches the folder \"src/gen\") and \"src/t.tmp\" (a pattern of the setting clean-glob matches its name), which"),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    // With the setting dotfiles on and no patterns, add . takes each path, and so does
+    // the land.
+    setting(&f.repo, "dotfiles", "1");
+    setting(&f.repo, "ignore-glob", "");
+    setting(&f.repo, "clean-glob", "");
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert!(!f.private(&l));
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &l, "--path", "src/.env"])),
+        "private\n"
+    );
+    f.verify();
+}
+
+#[test]
+fn a_first_land_on_an_empty_trunk_refuses_a_dot_file_too() {
+    // The first import of add . takes every new top-level name, and still leaves out a
+    // dot file, so a land onto the shared root refuses it.
+    let f = Fixture::open();
+    ok(f.w(&["v", "branch", "new", "feat", "trunk"]));
+    ok(f.w(&["v", "update", "feat"]));
+    for path in ["a.rs", ".env"] {
+        write(&f.w, path, "1\n");
+        ok(f.w(&["v", "add", "--path", path]));
+    }
+    ok(f.w(&["v", "commit", "-m", "B1"]));
+    let before = f.state();
+    let err = failed(f.land(&["feat", "-m", "x"]), 1);
+    assert!(
+        err.contains("its tip holds \".env\" (its name begins with a dot and the setting dotfiles is off), which the tip of trunk does not hold"),
+        "{err}"
+    );
+    assert_eq!(f.state(), before);
+    f.verify();
+}
+
+#[test]
+fn a_path_that_trunk_holds_already_lands_though_add_would_skip_it() {
+    let f = Fixture::open();
+    for path in ["src/a.rs", "src/.cfg"] {
+        write(&f.w, path, "1\n");
+        ok(f.w(&["v", "add", "--path", path]));
+    }
+    let a1 = code(&ok(f.w(&["v", "commit", "-m", "A1"])));
+    write(&f.w, "src/.cfg", "2\n");
+    ok(f.w(&["v", "commit", "--branch", "feat", "-m", "B1"]));
+    let l = code(&ok(f.land(&["feat", "-m", "Land feat"])));
+    assert_eq!(f.parents(&l), [a1]);
+    assert_eq!(
+        ok(f.w(&["v", "cat", "-r", &l, "--path", "src/.cfg"])),
+        "2\n"
+    );
+    f.verify();
+}
+
 #[test]
 fn a_tree_with_a_purged_file_is_refused() {
     let (f, _) = Fixture::new();

@@ -20,6 +20,11 @@
 //! does not hold. The rule is that of the walk of `gos v add .` on `trunk`, so a land makes
 //! public no name that the walk holds back (owner decision of 2026-12-31).
 //!
+//! A new path is a path of the tree of the branch that the tip of `trunk` does not hold.
+//! The land also refuses each new path that the same walk leaves out because of the setting
+//! `dotfiles`, `ignore-glob` or `clean-glob`. So a land makes public no working file that
+//! add would skip (owner decision of 2026-12-31).
+//!
 //! The design is the section "Land" of `compartment-branches-amendment.md` of the
 //! specification, with the calls of its section "Calls of the developer for slice 5, the
 //! land of the code".
@@ -35,6 +40,7 @@ use super::recording::{
 use super::recording_deltas::DeltaPlan;
 use super::recording_manifest::{CardKind, CodeCard};
 use super::recording_manifest::{PrivateManifestSpec, PrivateParents};
+use super::tracking::capture::Left;
 use super::update::ensure;
 use super::{AdmissionLimits, CheckoutView, LocalOwnerRepository, ParseWork, StorageError};
 use crate::storage::WriteTransaction;
@@ -60,6 +66,9 @@ pub struct LandRequest<'a> {
     pub clock: Option<super::ClockDate>,
     /// Roll the transaction back at the end.
     pub dry_run: bool,
+    /// The path ceiling of `gos v add`, by which the land tries each added path against
+    /// the dot-file rule and the patterns of the walk of add.
+    pub tracking: super::TrackingLimits,
 }
 
 /// What `gos v land` wrote, or what a dry run would write.
@@ -360,6 +369,27 @@ fn refuse_new_tops(
         join_words(&words),
         crate::vcs_tracking::shell_quote(name)
     )))
+}
+
+/// Say why the walk of add leaves out one added path of a land.
+/// # Arguments
+/// * `path` - The added path.
+/// * `part` - The folder of the path, or the path, that the walk leaves out.
+/// * `rule` - The rule that leaves it out.
+/// # Returns
+/// The path, then the reason in parentheses.
+fn skip_words(path: &str, part: &str, rule: Left) -> String {
+    let what = if part == path {
+        "its name".to_owned()
+    } else {
+        format!("the folder {part:?}")
+    };
+    let why = match rule {
+        Left::Dot => format!("{what} begins with a dot and the setting dotfiles is off"),
+        Left::Ignore => format!("a pattern of the setting ignore-glob matches {what}"),
+        Left::Clean => format!("a pattern of the setting clean-glob matches {what}"),
+    };
+    format!("{path:?} ({why})")
 }
 
 /// Join phrases as a list in English: `a`, `a and b`, or `a, b and c`.
@@ -718,6 +748,58 @@ impl WriteTransaction<'_> {
         text_cell(rows.concat().as_slice())
     }
 
+    /// Refuse each path that L adds to `trunk` and that the walk of `gos v add .` on
+    /// `trunk` would leave out, by the rule of that walk, so a land makes public no working
+    /// file that add would skip (owner decision of 2026-12-31).
+    ///
+    /// The walk leaves out a name that begins with `.` unless the setting `dotfiles` is on,
+    /// and a path that a pattern of the setting `ignore-glob` or `clean-glob` matches. The
+    /// settings are the rows of the table `config` of the SQLite file, as add reads them.
+    /// # Arguments
+    /// * `name` - The name of the branch.
+    /// * `added` - The paths of the tree that the tip of `trunk` does not hold.
+    /// * `tracking` - The path ceiling of add.
+    /// * `work` - The operation ledger.
+    /// # Returns
+    /// Success when the walk would reach each added path.
+    /// # Errors
+    /// Refuses with every such path, the rule that leaves each out, and the way to share
+    /// it; a pattern failure and SQL failures.
+    async fn refuse_skipped_land(
+        &mut self,
+        name: &str,
+        added: &[&str],
+        tracking: super::TrackingLimits,
+        work: &mut Budget,
+    ) -> Result<(), StorageError> {
+        if added.is_empty() {
+            return Ok(());
+        }
+        let rules = self
+            .walk_rules(&super::AddOptions::default(), tracking, None)
+            .await?;
+        let mut skipped = Vec::new();
+        let mut paths = String::new();
+        for path in added {
+            work.charge_decoded(path.len())?;
+            if let Some((part, rule)) = rules.skips(path, tracking)? {
+                skipped.push(skip_words(path, part, rule));
+                // The paths go into commands that the user may paste, so each is quoted
+                // for a POSIX shell, as the held-back line of add quotes it.
+                paths.push_str(" --path ");
+                paths.push_str(&crate::vcs_tracking::shell_quote(path));
+            }
+        }
+        if skipped.is_empty() {
+            return Ok(());
+        }
+        Err(StorageError::state(format!(
+            "land refuses {name:?}: its tip holds {}, which the tip of trunk does not hold. The walk of gos v add . on trunk leaves such a path out, so a land may not make it public. To share it, land the branch without it and then add it by name on trunk, since add tracks a named path whatever the settings say. On the branch run gos v rm{paths} and gos v commit -m COMMENT, which keep the working files, then gos v land {} -m COMMENT, unless those paths were the only change of the branch. Then run gos v update trunk, gos v add{paths} at the root of the working copy, and gos v commit -m COMMENT. To keep it private, leave it out of the land in the same way; nothing was changed",
+            join_words(&skipped),
+            crate::vcs_tracking::shell_quote(name)
+        )))
+    }
+
     /// Refuse a path that L adds to `trunk` and that a pattern of a compartment claims,
     /// by the rule of add, as a commit refuses a pending add of such a path.
     /// # Arguments
@@ -784,7 +866,9 @@ impl LocalOwnerRepository {
     /// the tip of `trunk`.
     ///
     /// It then refuses a land that would drop a change of the notes of `trunk`, and an added
-    /// path that a compartment claims. It refuses a new top-level name that the tip of
+    /// path that a compartment claims. It refuses an added path that the walk of
+    /// `gos v add .` on `trunk` would leave out by the setting `dotfiles`, `ignore-glob` or
+    /// `clean-glob`. It refuses a new top-level name that the tip of
     /// `trunk` does not hold, and a tree equal to the tree of the tip of `trunk`. It also refuses a date that does not follow every
     /// check-in, and gives the refusals of the put, of the write and of the proof of the
     /// working copy.
@@ -870,6 +954,8 @@ impl LocalOwnerRepository {
                 .map(|file| file.path.as_str())
                 .collect();
             tx.refuse_claimed_land(request.branch, &added, &mut work)
+                .await?;
+            tx.refuse_skipped_land(request.branch, &added, request.tracking, &mut work)
                 .await?;
             refuse_new_tops(request.branch, &trunk.files, &added, &mut work)?;
             if same {

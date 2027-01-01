@@ -1168,6 +1168,13 @@ working file takes every name, as the first import of add does. The refusal list
 walk that shares it. The walk is `gos v rm` of its working files on BRANCH and a commit, the land, then
 `gos v update trunk`, `gos v add --path NAME` and a commit.
 
+`refuse_skipped_land` refuses with 1 each new path that the walk of `add .` on `trunk` leaves out,
+in a dry run too, between the refusal of a claimed path and `refuse_new_tops`. It runs `skips` of
+`WalkRules` in `tracking/capture.rs`, the dot-file rule and the patterns of `Pass::walk`, with the
+settings `dotfiles`, `ignore-glob` and `clean-glob` of the SQLite file, on each folder of the path
+and the path. It does not refuse a path that the tip of `trunk` holds, and it refuses also when
+`trunk` has no working file. The refusal lists each path, and the walk that shares it by a named add on `trunk`.
+
 `tests/land_cli.rs` holds the cases
 and CBR-T20, and its ignored oracle, which `just tutorial-fossil` runs, checks a rebuild, an open at
 L, both clone forms and a push.
@@ -1563,7 +1570,7 @@ existing global-state control), and all 20 unchanged Tcl assertions. Its graph
 comparison retained all 126 nonroot packages and edges/features with one
 `libsql-ffi` 0.10.0 provider. At that checkpoint the Gossil crate version in
 `Cargo.toml` was 0.9.0, since released as `v0.9.0`. The current Gossil crate
-version is 0.91.0. The libSQL provider version 0.10.0 and the Gossil crate
+version is 0.91.1. The libSQL provider version 0.10.0 and the Gossil crate
 version are separate numbers. Each version of the crate from 0.10.0 to 0.28.9
 was released with its own tag, from `v0.10.0` to `v0.28.9`.
 

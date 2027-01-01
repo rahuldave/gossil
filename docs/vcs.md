@@ -872,7 +872,10 @@ that copies the change to the branch.
 
 The land also refuses each top-level folder or working file that the tip of `trunk` does not hold. The rule
 follows `gos v add` of `.` on `trunk`, which holds such a name back. The refusal gives the steps to land
-the branch without the name and then add the name on `trunk`. The
+the branch without the name and then add the name on `trunk`. The land also refuses each new path
+that `gos v add` of `.` on `trunk` leaves out, for example a name that begins with a dot or a path
+that `ignore-glob` or `clean-glob` matches. Its refusal gives the steps to add such a path by name on
+`trunk`. The
 [command reference](cli.md#land-a-private-branch-on-trunk) gives every refusal.
 
 ## Remove a secret from a private branch

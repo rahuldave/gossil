@@ -439,7 +439,7 @@ impl LocalOwnerRepository {
             folders.extend(head_folders.iter().map(String::as_str));
             // One lookup of each named path; a failed lookup counts as a file.
             let directories: Vec<bool> = paths.iter().map(|path| *path == CHECKOUT_ROOT || matches!(pass.is_directory(path), Ok(true))).collect();
-            let rules = if directories.contains(&true) { Some(tx.walk_rules(options, tracking, &claims).await?) } else { None };
+            let rules = if directories.contains(&true) { Some(tx.walk_rules(options, tracking, Some(&claims)).await?) } else { None };
             // Fossil add.c add_cmd: each named file goes into sfile, and vfile_scan adds
             // each file below a named directory that vfile does not hold yet.
             let mut named = BTreeSet::new();
@@ -976,7 +976,7 @@ impl WriteTransaction<'_> {
             dotfiles: true,
             ..AddOptions::default()
         };
-        let rules = self.walk_rules(&options, tracking, &claims).await?;
+        let rules = self.walk_rules(&options, tracking, Some(&claims)).await?;
         let rows = self
             .query_bound(
                 "SELECT CAST(pathname AS BLOB),rid,deleted,compartment IS NOT NULL FROM g_vfile WHERE checkout_id=?1",
@@ -1094,16 +1094,17 @@ impl WriteTransaction<'_> {
     /// # Arguments
     /// * `options` - The options of the add.
     /// * `tracking` - The path ceiling, which bounds each path that a pattern matches.
-    /// * `claims` - The paths that the compartments claim.
+    /// * `claims` - The paths that the compartments claim, or `None` for rules that
+    ///   claim no path.
     /// # Returns
     /// The dot-file rule and the parsed patterns.
     /// # Errors
     /// Refuses a list over 1 MiB or of more than 65,536 patterns, and SQL failures.
-    async fn walk_rules<'a>(
+    pub(super) async fn walk_rules<'a>(
         &mut self,
         options: &AddOptions,
         tracking: TrackingLimits,
-        claims: &'a crate::compartment_paths::Claims,
+        claims: Option<&'a crate::compartment_paths::Claims>,
     ) -> Result<capture::WalkRules<'a>, StorageError> {
         let ignore = match &options.ignore {
             Some(list) => Some(list.as_bytes().to_vec()),
@@ -1133,7 +1134,7 @@ impl WriteTransaction<'_> {
             dotfiles,
             ignore: glob(ignore)?,
             clean: glob(clean)?,
-            claims: Some(claims),
+            claims,
         })
     }
 
